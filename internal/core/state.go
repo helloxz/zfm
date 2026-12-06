@@ -1,12 +1,16 @@
 package core
 
 import (
-	"os"
+	"context"
+	"errors"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"zfm/assets/icons"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
 
@@ -31,7 +35,7 @@ type SidebarEntry struct {
 	ID          string
 	Path        string
 	LabelKey    i18n.Key
-	CustomLabel string // 非空时优先展示自定义名称（如外置卷名）
+	CustomLabel string // 非空时优先展示自定义名称（如外置卷名或盘符卷标）
 	Icon        icons.Name
 	Group       SidebarGroup
 }
@@ -44,52 +48,82 @@ func (e SidebarEntry) Label(lang i18n.Lang) string {
 	return i18n.T(lang, e.LabelKey)
 }
 
+// Breadcrumb 表示路径栏中的单个可点击节点。
+type Breadcrumb struct {
+	Label string
+	Path  string
+}
+
+// loadResult 封装后台目录扫描完成后的只读结果，通过线程安全队列交回主 UI 线程应用。
+type loadResult struct {
+	paneID     uint64
+	seq        uint64
+	path       string
+	showHidden bool
+	query      string
+	sortBy     fsops.SortField
+	sortAsc    bool
+	entries    []fsops.Entry
+	visible    []fsops.Entry
+	err        error
+}
+
 // PaneState 独立封装单个文件浏览面板的运行状态。
 // 一期每个 Tab 持有 1 个 PaneState；二期扩展为最多 2 个即可无缝支持左右双栏分屏。
 type PaneState struct {
+	ID          uint64
 	Path        string
 	History     []string
 	HistoryIdx  int
 	SearchQuery string
-	// SelectedIDs 保存当前面板选中的条目路径，关闭 Tab 时随 PaneState 一并释放。
-	SelectedIDs map[string]struct{}
-	ScrollY     float32
+
+	// 排序状态（默认按名称升序，文件夹始终置顶）
+	SortBy  fsops.SortField
+	SortAsc bool
+
+	// 路径栏手动编辑状态
+	EditingPath    bool
+	PathInput      string
+	FocusPathInput bool // 一次性聚焦信号，渲染层消费后复位
+
+	// 异步加载与目录快照（渲染帧仅只读消费 Visible，不做任何排序/过滤重计算）
+	Loading    bool
+	ErrMsg     string
+	Entries    []fsops.Entry
+	Visible    []fsops.Entry
+	Version    uint64 // 目录切换或快照更新时递增，供 UI 层按需重置滚动与选中态
+	NavVersion uint64 // 仅在路径切换时递增，用于区分切目录与排序/过滤
+
+	// 当前主选中行索引（-1 表示未选中）；多选集合由 UI 层 ui.Selection[string] 维护并按需统计
+	SelectedRow int
+
+	loadSeq    uint64
+	cancelLoad context.CancelFunc
 }
 
 // NewPaneState 创建并初始化单个浏览面板状态。
-func NewPaneState(initialPath string) *PaneState {
+func NewPaneState(id uint64, initialPath string) *PaneState {
 	clean := filepath.Clean(initialPath)
 	return &PaneState{
+		ID:          id,
 		Path:        clean,
 		History:     []string{clean},
 		HistoryIdx:  0,
-		SelectedIDs: make(map[string]struct{}),
+		SortBy:      fsops.SortName,
+		SortAsc:     true,
+		SelectedRow: -1,
 	}
 }
 
-// Navigate 切换到新目录，并维护前进/后退历史栈。
-func (p *PaneState) Navigate(target string) {
-	if target == "" {
-		return
+// dispose 在关闭 Tab 时立即取消未完成扫描任务并清空大对象切片引用，加速 GC 回收。
+func (p *PaneState) dispose() {
+	if p.cancelLoad != nil {
+		p.cancelLoad()
+		p.cancelLoad = nil
 	}
-	clean := filepath.Clean(target)
-	if clean == p.Path {
-		return
-	}
-	// 截断当前索引之后的前进历史，控制历史栈长度避免无限增长。
-	if p.HistoryIdx+1 < len(p.History) {
-		p.History = p.History[:p.HistoryIdx+1]
-	}
-	p.History = append(p.History, clean)
-	const maxHistory = 64
-	if len(p.History) > maxHistory {
-		p.History = p.History[len(p.History)-maxHistory:]
-	}
-	p.HistoryIdx = len(p.History) - 1
-	p.Path = clean
-	p.SearchQuery = ""
-	clear(p.SelectedIDs)
-	p.ScrollY = 0
+	p.Entries = nil
+	p.Visible = nil
+	p.History = nil
 }
 
 // CanBack 返回是否可以后退。
@@ -100,42 +134,6 @@ func (p *PaneState) CanBack() bool {
 // CanForward 返回是否可以前进。
 func (p *PaneState) CanForward() bool {
 	return p.HistoryIdx >= 0 && p.HistoryIdx+1 < len(p.History)
-}
-
-// Back 后退到上一条浏览历史。
-func (p *PaneState) Back() bool {
-	if !p.CanBack() {
-		return false
-	}
-	p.HistoryIdx--
-	p.Path = p.History[p.HistoryIdx]
-	p.SearchQuery = ""
-	clear(p.SelectedIDs)
-	p.ScrollY = 0
-	return true
-}
-
-// Forward 前进到下一条浏览历史。
-func (p *PaneState) Forward() bool {
-	if !p.CanForward() {
-		return false
-	}
-	p.HistoryIdx++
-	p.Path = p.History[p.HistoryIdx]
-	p.SearchQuery = ""
-	clear(p.SelectedIDs)
-	p.ScrollY = 0
-	return true
-}
-
-// GoUp 跳转到当前路径的父目录。
-func (p *PaneState) GoUp() bool {
-	parent := filepath.Dir(p.Path)
-	if parent == p.Path {
-		return false
-	}
-	p.Navigate(parent)
-	return true
 }
 
 // DisplayName 提取当前目录的末级展示名称，用于 Tab 标题展示。
@@ -185,10 +183,13 @@ func (p *PaneState) Breadcrumbs() []Breadcrumb {
 	return crumbs
 }
 
-// Breadcrumb 表示路径栏中的单个可点击节点。
-type Breadcrumb struct {
-	Label string
-	Path  string
+// RebuildVisible 在排序、过滤关键字或隐藏文件开关变化时，基于内存中的 Entries 重建可视快照。
+func (p *PaneState) RebuildVisible(showHidden bool) {
+	p.Visible = fsops.FilterAndSort(p.Entries, showHidden, p.SearchQuery, p.SortBy, p.SortAsc)
+	p.Version++
+	if p.SelectedRow >= len(p.Visible) {
+		p.SelectedRow = len(p.Visible) - 1
+	}
 }
 
 // Tab 表示顶栏中的一个标签页，内部持有独立的 PaneState 列表（二期双栏预留）。
@@ -214,6 +215,7 @@ type AppState struct {
 	Tabs        []*Tab
 	ActiveTabID int
 	nextTabID   int
+	nextPaneID  uint64
 
 	// 侧边栏导航项与选中状态
 	Favorites       []SidebarEntry
@@ -227,25 +229,34 @@ type AppState struct {
 	Lang         i18n.Lang
 	SettingsOpen bool
 
-	// M1 阶段用于现场实测中文输入法（IME）的轻量输入状态，M2 将替换为真实列表内容。
-	IMETestText string
-	HomeDir     string
+	HomeDir string
+
+	// 后台目录扫描结果队列与主线程唤醒回调（避免在渲染帧内持重锁）
+	asyncMu   sync.Mutex
+	pending   []loadResult
+	onWake    func()
+	loadGroup sync.WaitGroup
 }
 
-// NewAppState 构建默认应用状态，自动探测当前用户主目录作为初始路径。
+// NewAppState 构建默认应用状态，自动探测当前用户主目录与系统卷/盘符。
 func NewAppState() *AppState {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		home = string(filepath.Separator)
+	return NewAppStateWithPath(platform.HomeDir())
+}
+
+// NewAppStateWithPath 使用指定初始目录创建应用状态（便于单测与无头 UI 测试隔离文件系统）。
+func NewAppStateWithPath(initialPath string) *AppState {
+	home := platform.HomeDir()
+	if initialPath == "" {
+		initialPath = home
 	}
-	home = filepath.Clean(home)
 
 	s := &AppState{
-		nextTabID: 1,
-		ViewMode:  ViewList,
-		ThemeMode: theme.ModeSystem,
-		Lang:      i18n.LangZH,
-		HomeDir:   home,
+		nextTabID:  1,
+		nextPaneID: 1,
+		ViewMode:   ViewList,
+		ThemeMode:  theme.ModeSystem,
+		Lang:       i18n.LangZH,
+		HomeDir:    home,
 	}
 
 	s.Favorites = []SidebarEntry{
@@ -255,17 +266,33 @@ func NewAppState() *AppState {
 		{ID: "downloads", Path: filepath.Join(home, "Downloads"), LabelKey: i18n.Downloads, Icon: icons.Download, Group: GroupFavorites},
 	}
 
-	rootPath := string(filepath.Separator)
-	if vol := filepath.VolumeName(home); vol != "" {
-		rootPath = vol + string(filepath.Separator)
-	}
-	s.Locations = []SidebarEntry{
-		{ID: "root-disk", Path: rootPath, LabelKey: i18n.LocalDisk, Icon: icons.HardDrive, Group: GroupLocations},
-	}
-
-	s.NewTab(home)
-	s.syncSidebarHighlight()
+	s.RefreshVolumes()
+	s.NewTab(initialPath)
 	return s
+}
+
+// SetOnWake 注册后台 I/O 完成后的 UI 刷新回调（例如 mygo Window.Invalidate）。
+func (s *AppState) SetOnWake(fn func()) {
+	s.asyncMu.Lock()
+	s.onWake = fn
+	s.asyncMu.Unlock()
+}
+
+// RefreshVolumes 重新枚举当前系统的磁盘卷/盘符。
+func (s *AppState) RefreshVolumes() {
+	vols := platform.Volumes()
+	locs := make([]SidebarEntry, 0, len(vols))
+	for _, v := range vols {
+		locs = append(locs, SidebarEntry{
+			ID:          v.ID,
+			Path:        v.Path,
+			LabelKey:    i18n.LocalDisk,
+			CustomLabel: v.Name,
+			Icon:        icons.HardDrive,
+			Group:       GroupLocations,
+		})
+	}
+	s.Locations = locs
 }
 
 // ActiveTab 返回当前激活的标签页。
@@ -291,20 +318,28 @@ func (s *AppState) ActivePane() *PaneState {
 	return tb.Active()
 }
 
-// NewTab 新建一个标签页并切换为当前激活标签。
+// NewTab 新建一个标签页、切换为当前激活标签并异步加载目录内容。
 func (s *AppState) NewTab(path string) *Tab {
 	if path == "" {
-		path = s.HomeDir
+		if cur := s.ActivePane(); cur != nil && cur.Path != "" {
+			path = cur.Path
+		} else {
+			path = s.HomeDir
+		}
 	}
+	p := NewPaneState(s.nextPaneID, path)
+	s.nextPaneID++
+
 	tb := &Tab{
 		ID:         s.nextTabID,
-		Panes:      []*PaneState{NewPaneState(path)},
+		Panes:      []*PaneState{p},
 		ActivePane: 0,
 	}
 	s.nextTabID++
 	s.Tabs = append(s.Tabs, tb)
 	s.ActiveTabID = tb.ID
 	s.syncSidebarHighlight()
+	s.triggerLoad(p)
 	return tb
 }
 
@@ -319,7 +354,7 @@ func (s *AppState) SwitchTab(id int) {
 	}
 }
 
-// CloseTab 关闭指定 ID 的标签页；至少保留 1 个标签页，并及时释放关闭标签页的引用以便 GC 回收。
+// CloseTab 关闭指定 ID 的标签页；至少保留 1 个标签页，取消其后台任务并释放引用。
 func (s *AppState) CloseTab(id int) bool {
 	if len(s.Tabs) <= 1 {
 		return false
@@ -327,6 +362,9 @@ func (s *AppState) CloseTab(id int) bool {
 	for i, tb := range s.Tabs {
 		if tb.ID != id {
 			continue
+		}
+		for _, p := range tb.Panes {
+			p.dispose()
 		}
 		// 显式置空尾部元素，避免底层切片继续持有已关闭 Tab 的 PaneState 内存引用。
 		copy(s.Tabs[i:], s.Tabs[i+1:])
@@ -346,14 +384,103 @@ func (s *AppState) CloseTab(id int) bool {
 	return false
 }
 
-// NavigateCurrent 导航当前激活面板到目标路径。
-func (s *AppState) NavigateCurrent(path string) {
+// NavigateCurrent 导航当前激活面板到目标路径并触发异步加载。
+func (s *AppState) NavigateCurrent(target string) {
 	p := s.ActivePane()
-	if p == nil {
+	if p == nil || target == "" {
 		return
 	}
-	p.Navigate(path)
+	clean := platform.ExpandPath(target)
+	if clean == "" {
+		return
+	}
+	p.EditingPath = false
+	if clean == p.Path && p.ErrMsg == "" && !p.Loading {
+		return
+	}
+
+	if clean != p.Path {
+		if p.HistoryIdx+1 < len(p.History) {
+			p.History = p.History[:p.HistoryIdx+1]
+		}
+		p.History = append(p.History, clean)
+		const maxHistory = 64
+		if len(p.History) > maxHistory {
+			p.History = p.History[len(p.History)-maxHistory:]
+		}
+		p.HistoryIdx = len(p.History) - 1
+		p.Path = clean
+		p.SearchQuery = ""
+		p.SelectedRow = -1
+		p.NavVersion++
+	}
+
 	s.syncSidebarHighlight()
+	s.triggerLoad(p)
+}
+
+// BackCurrent 当前激活面板后退并加载历史目录。
+func (s *AppState) BackCurrent() bool {
+	p := s.ActivePane()
+	if p == nil || !p.CanBack() {
+		return false
+	}
+	p.HistoryIdx--
+	p.Path = p.History[p.HistoryIdx]
+	p.SearchQuery = ""
+	p.EditingPath = false
+	p.SelectedRow = -1
+	p.NavVersion++
+	s.syncSidebarHighlight()
+	s.triggerLoad(p)
+	return true
+}
+
+// ForwardCurrent 当前激活面板前进并加载历史目录。
+func (s *AppState) ForwardCurrent() bool {
+	p := s.ActivePane()
+	if p == nil || !p.CanForward() {
+		return false
+	}
+	p.HistoryIdx++
+	p.Path = p.History[p.HistoryIdx]
+	p.SearchQuery = ""
+	p.EditingPath = false
+	p.SelectedRow = -1
+	p.NavVersion++
+	s.syncSidebarHighlight()
+	s.triggerLoad(p)
+	return true
+}
+
+// GoUpCurrent 当前激活面板返回父目录。
+func (s *AppState) GoUpCurrent() bool {
+	p := s.ActivePane()
+	if p == nil {
+		return false
+	}
+	parent := filepath.Dir(p.Path)
+	if parent == p.Path {
+		return false
+	}
+	s.NavigateCurrent(parent)
+	return true
+}
+
+// RefreshCurrent 重新异步读取当前激活面板目录。
+func (s *AppState) RefreshCurrent() {
+	if p := s.ActivePane(); p != nil {
+		s.triggerLoad(p)
+	}
+}
+
+// OpenEntry 打开指定文件条目：目录则进入导航，文件则交由系统默认关联程序打开。
+func (s *AppState) OpenEntry(entry fsops.Entry) error {
+	if entry.IsDir {
+		s.NavigateCurrent(entry.Path)
+		return nil
+	}
+	return platform.OpenDefault(entry.Path)
 }
 
 // SelectSidebar 处理侧边栏点击事件。
@@ -362,14 +489,77 @@ func (s *AppState) SelectSidebar(entry SidebarEntry) {
 	s.NavigateCurrent(entry.Path)
 }
 
+// StartEditPath 进入当前面板的路径编辑模式。
+func (s *AppState) StartEditPath() {
+	p := s.ActivePane()
+	if p == nil {
+		return
+	}
+	p.EditingPath = true
+	p.PathInput = p.Path
+	p.FocusPathInput = true
+}
+
+// CancelEditPath 退出路径编辑模式。
+func (s *AppState) CancelEditPath() {
+	if p := s.ActivePane(); p != nil {
+		p.EditingPath = false
+		p.FocusPathInput = false
+	}
+}
+
+// CommitEditPath 提交用户输入的路径并跳转。
+func (s *AppState) CommitEditPath() {
+	p := s.ActivePane()
+	if p == nil {
+		return
+	}
+	raw := strings.TrimSpace(p.PathInput)
+	p.EditingPath = false
+	p.FocusPathInput = false
+	if raw == "" {
+		return
+	}
+	s.NavigateCurrent(raw)
+}
+
+// SetSort 更新当前激活面板的排序字段与顺序，并重建内存可视快照。
+func (s *AppState) SetSort(field fsops.SortField, asc bool) {
+	p := s.ActivePane()
+	if p == nil {
+		return
+	}
+	if p.SortBy == field && p.SortAsc == asc {
+		return
+	}
+	p.SortBy = field
+	p.SortAsc = asc
+	p.RebuildVisible(s.ShowHidden)
+}
+
+// SetSearchQuery 更新当前面板过滤关键字，并重建内存可视快照。
+func (s *AppState) SetSearchQuery(query string) {
+	p := s.ActivePane()
+	if p == nil || p.SearchQuery == query {
+		return
+	}
+	p.SearchQuery = query
+	p.RebuildVisible(s.ShowHidden)
+}
+
 // SetViewMode 切换详细列表或网格视图。
 func (s *AppState) SetViewMode(mode ViewMode) {
 	s.ViewMode = mode
 }
 
-// ToggleHidden 切换隐藏文件显示开关。
+// ToggleHidden 切换隐藏文件显示开关，并刷新所有已打开标签页的内存过滤快照。
 func (s *AppState) ToggleHidden() {
 	s.ShowHidden = !s.ShowHidden
+	for _, tb := range s.Tabs {
+		for _, p := range tb.Panes {
+			p.RebuildVisible(s.ShowHidden)
+		}
+	}
 }
 
 // SetLang 直接设置界面语言。
@@ -395,6 +585,116 @@ func (s *AppState) ToggleTheme(curDark bool) {
 // ToggleSettings 打开或关闭设置弹窗。
 func (s *AppState) ToggleSettings() {
 	s.SettingsOpen = !s.SettingsOpen
+}
+
+// triggerLoad 取消该面板上一次未完成的读取任务，并在后台 goroutine 异步扫描新目录。
+func (s *AppState) triggerLoad(p *PaneState) {
+	if p.cancelLoad != nil {
+		p.cancelLoad()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancelLoad = cancel
+	p.loadSeq++
+	p.Loading = true
+	p.ErrMsg = ""
+
+	paneID := p.ID
+	seq := p.loadSeq
+	targetPath := p.Path
+	showHidden := s.ShowHidden
+	query := p.SearchQuery
+	sortBy := p.SortBy
+	sortAsc := p.SortAsc
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		entries, err := fsops.ReadDir(ctx, targetPath)
+		if errors.Is(err, context.Canceled) {
+			return
+		}
+		// 过滤与排序均在后台 goroutine 提前完成，主线程拿到结果后直接替换切片指针即可。
+		var visible []fsops.Entry
+		if err == nil {
+			visible = fsops.FilterAndSort(entries, showHidden, query, sortBy, sortAsc)
+		}
+
+		s.asyncMu.Lock()
+		s.pending = append(s.pending, loadResult{
+			paneID:     paneID,
+			seq:        seq,
+			path:       targetPath,
+			showHidden: showHidden,
+			query:      query,
+			sortBy:     sortBy,
+			sortAsc:    sortAsc,
+			entries:    entries,
+			visible:    visible,
+			err:        err,
+		})
+		wake := s.onWake
+		s.asyncMu.Unlock()
+
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+// DrainAsync 在主 UI 线程渲染前批量应用已完成的异步目录加载结果。
+// 自动丢弃已关闭面板或已被新导航覆盖的过期结果（通过 paneID + loadSeq 校验）。
+func (s *AppState) DrainAsync() bool {
+	s.asyncMu.Lock()
+	if len(s.pending) == 0 {
+		s.asyncMu.Unlock()
+		return false
+	}
+	batch := s.pending
+	s.pending = nil
+	s.asyncMu.Unlock()
+
+	applied := false
+	for _, res := range batch {
+		p := s.findPane(res.paneID)
+		if p == nil || p.loadSeq != res.seq {
+			continue
+		}
+		p.Loading = false
+		if res.err != nil {
+			p.Entries = nil
+			p.Visible = nil
+			p.ErrMsg = res.err.Error()
+		} else {
+			p.ErrMsg = ""
+			p.Entries = res.entries
+			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
+			if res.showHidden == s.ShowHidden && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
+				p.Visible = res.visible
+			} else {
+				p.Visible = fsops.FilterAndSort(res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc)
+			}
+		}
+		p.Version++
+		applied = true
+	}
+	return applied
+}
+
+// WaitAsync 等待当前所有后台扫描任务完成并应用结果（主要供单元测试使用，避免 sleep）。
+func (s *AppState) WaitAsync() {
+	s.loadGroup.Wait()
+	s.DrainAsync()
+}
+
+func (s *AppState) findPane(id uint64) *PaneState {
+	for _, tb := range s.Tabs {
+		for _, p := range tb.Panes {
+			if p.ID == id {
+				return p
+			}
+		}
+	}
+	return nil
 }
 
 // syncSidebarHighlight 根据当前激活面板路径同步侧边栏选中态。

@@ -1,0 +1,113 @@
+//go:build windows
+
+package platform
+
+import (
+	"fmt"
+	"os/exec"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+var (
+	kernel32               = syscall.NewLazyDLL("kernel32.dll")
+	procGetLogicalDrives   = kernel32.NewProc("GetLogicalDrives")
+	procGetVolumeInfoW     = kernel32.NewProc("GetVolumeInformationW")
+	shell32                = syscall.NewLazyDLL("shell32.dll")
+	procShellExecuteW      = shell32.NewProc("ShellExecuteW")
+)
+
+// RootDir 返回 Windows 默认系统盘根目录。
+func RootDir() string {
+	return `C:\`
+}
+
+// Volumes 通过纯 Go 调用 Win32 GetLogicalDrives / GetVolumeInformationW 枚举可用盘符（无 CGO）。
+func Volumes() []Volume {
+	mask, _, _ := procGetLogicalDrives.Call()
+	if mask == 0 {
+		return []Volume{{ID: "vol-C", Name: "Local Disk (C:)", Path: `C:\`}}
+	}
+
+	var out []Volume
+	for i := 0; i < 26; i++ {
+		if mask&(1<<uint(i)) == 0 {
+			continue
+		}
+		letter := byte('A' + i)
+		root := fmt.Sprintf(`%c:\`, letter)
+		label := volumeLabel(root)
+		display := fmt.Sprintf("%c:", letter)
+		if label != "" {
+			display = fmt.Sprintf("%s (%c:)", label, letter)
+		}
+		out = append(out, Volume{
+			ID:   fmt.Sprintf("vol-%c", letter),
+			Name: display,
+			Path: root,
+		})
+	}
+	return out
+}
+
+func volumeLabel(root string) string {
+	rootPtr, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return ""
+	}
+	var buf [261]uint16
+	r1, _, _ := procGetVolumeInfoW.Call(
+		uintptr(unsafe.Pointer(rootPtr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+		0, 0, 0, 0, 0,
+	)
+	if r1 == 0 {
+		return ""
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(buf[:]))
+}
+
+// IsHidden 在 Windows 下同时识别 FILE_ATTRIBUTE_HIDDEN 与以 "." 开头的隐藏文件。
+func IsHidden(name, fullPath string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	p, err := syscall.UTF16PtrFromString(fullPath)
+	if err != nil {
+		return false
+	}
+	attrs, err := syscall.GetFileAttributes(p)
+	if err != nil {
+		return false
+	}
+	const fileAttributeHidden = 0x2
+	return attrs&fileAttributeHidden != 0
+}
+
+// OpenDefault 调用 Windows ShellExecuteW 以系统默认程序异步打开文件。
+func OpenDefault(path string) error {
+	verb, _ := syscall.UTF16PtrFromString("open")
+	target, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	const swShowNormal = 1
+	r1, _, callErr := procShellExecuteW.Call(
+		0,
+		uintptr(unsafe.Pointer(verb)),
+		uintptr(unsafe.Pointer(target)),
+		0,
+		0,
+		swShowNormal,
+	)
+	if r1 <= 32 {
+		// 回退到 rundll32，避免部分特殊路径触发 ShellExecute 错误码
+		if fallbackErr := exec.Command("rundll32", "url.dll,FileProtocolHandler", path).Start(); fallbackErr == nil {
+			return nil
+		}
+		return callErr
+	}
+	return nil
+}

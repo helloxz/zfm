@@ -1,41 +1,106 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
 
-func TestPaneHistoryAndNavigation(t *testing.T) {
-	p := NewPaneState("/tmp")
-	if p.CanBack() || p.CanForward() {
-		t.Fatalf("initial pane should not have back/forward history")
+func TestAsyncNavigationHistoryAndFilters(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("package a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".secret"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "note.md"), []byte("# hi"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
-	p.Navigate("/tmp/a")
-	p.Navigate("/tmp/a/b")
-	if !p.CanBack() || p.CanForward() {
-		t.Fatalf("expected CanBack=true, CanForward=false")
+	s := NewAppStateWithPath(root)
+	s.WaitAsync()
+
+	p := s.ActivePane()
+	if p == nil || p.ErrMsg != "" {
+		t.Fatalf("expected clean initial load, pane=%+v", p)
+	}
+	// 默认不含隐藏文件：sub + a.go
+	if len(p.Visible) != 2 {
+		t.Fatalf("expected 2 visible items, got %d", len(p.Visible))
 	}
 
-	if !p.Back() || p.Path != filepath.Clean("/tmp/a") {
-		t.Fatalf("expected back to /tmp/a, got %q", p.Path)
+	// 开启隐藏文件：sub + a.go + .secret
+	s.ToggleHidden()
+	if len(p.Visible) != 3 {
+		t.Fatalf("expected 3 visible items with hidden shown, got %d", len(p.Visible))
 	}
-	if !p.CanForward() {
-		t.Fatalf("expected CanForward=true after Back")
+
+	// 关键字过滤
+	s.SetSearchQuery("sec")
+	if len(p.Visible) != 1 || p.Visible[0].Name != ".secret" {
+		t.Fatalf("expected .secret after filter, got %+v", p.Visible)
 	}
-	if !p.Forward() || p.Path != filepath.Clean("/tmp/a/b") {
-		t.Fatalf("expected forward to /tmp/a/b, got %q", p.Path)
+
+	// 导航进入子目录并测试前进/后退/返回上级
+	s.NavigateCurrent(sub)
+	s.WaitAsync()
+	if p.Path != sub || len(p.Visible) != 1 || p.Visible[0].Name != "note.md" {
+		t.Fatalf("expected sub loaded with note.md, got path=%q visible=%+v", p.Path, p.Visible)
 	}
-	if !p.GoUp() || p.Path != filepath.Clean("/tmp/a") {
-		t.Fatalf("expected GoUp to /tmp/a, got %q", p.Path)
+
+	if !s.BackCurrent() {
+		t.Fatalf("expected BackCurrent to succeed")
+	}
+	s.WaitAsync()
+	if p.Path != root {
+		t.Fatalf("expected back to root %q, got %q", root, p.Path)
+	}
+
+	if !s.ForwardCurrent() {
+		t.Fatalf("expected ForwardCurrent to succeed")
+	}
+	s.WaitAsync()
+	if p.Path != sub {
+		t.Fatalf("expected forward to sub %q, got %q", sub, p.Path)
+	}
+
+	if !s.GoUpCurrent() {
+		t.Fatalf("expected GoUpCurrent to succeed")
+	}
+	s.WaitAsync()
+	if p.Path != root {
+		t.Fatalf("expected GoUp to root %q, got %q", root, p.Path)
+	}
+
+	// 验证手动编辑路径提交
+	s.StartEditPath()
+	p.PathInput = sub
+	s.CommitEditPath()
+	s.WaitAsync()
+	if p.Path != sub {
+		t.Fatalf("expected CommitEditPath to navigate to %q, got %q", sub, p.Path)
+	}
+
+	// 验证排序切换
+	s.SetSort(fsops.SortSize, false)
+	if p.SortBy != fsops.SortSize || p.SortAsc {
+		t.Fatalf("expected SortSize desc")
 	}
 }
 
 func TestAppStateTabsAndToggles(t *testing.T) {
-	s := NewAppState()
+	root := t.TempDir()
+	s := NewAppStateWithPath(root)
+	s.WaitAsync()
 	if len(s.Tabs) != 1 {
 		t.Fatalf("expected 1 initial tab, got %d", len(s.Tabs))
 	}
@@ -45,7 +110,8 @@ func TestAppStateTabsAndToggles(t *testing.T) {
 		t.Fatalf("closing the last tab should fail")
 	}
 
-	tb2 := s.NewTab(filepath.Join(s.HomeDir, "Downloads"))
+	tb2 := s.NewTab(root)
+	s.WaitAsync()
 	if len(s.Tabs) != 2 || s.ActiveTabID != tb2.ID {
 		t.Fatalf("expected 2 tabs with second active")
 	}
@@ -54,7 +120,7 @@ func TestAppStateTabsAndToggles(t *testing.T) {
 		t.Fatalf("expected closing second tab to succeed")
 	}
 
-	// 验证双语、视图模式、隐藏文件与主题切换
+	// 验证双语、视图模式、主题与设置开关
 	s.ToggleLang()
 	if s.Lang != i18n.LangEN {
 		t.Fatalf("expected LangEN after ToggleLang")
@@ -63,12 +129,12 @@ func TestAppStateTabsAndToggles(t *testing.T) {
 	if s.ViewMode != ViewGrid {
 		t.Fatalf("expected ViewGrid")
 	}
-	s.ToggleHidden()
-	if !s.ShowHidden {
-		t.Fatalf("expected ShowHidden=true")
-	}
-	s.ToggleTheme(true)
+	s.SetThemeMode(theme.ModeLight)
 	if s.ThemeMode != theme.ModeLight {
-		t.Fatalf("expected ModeLight when toggling from dark")
+		t.Fatalf("expected ModeLight")
+	}
+	s.ToggleSettings()
+	if !s.SettingsOpen {
+		t.Fatalf("expected SettingsOpen=true")
 	}
 }

@@ -38,6 +38,11 @@ const (
 	Globe
 	FolderPlus
 	Settings
+	FileCode
+	Image
+	Archive
+	Edit
+	Refresh
 	iconCount
 )
 
@@ -64,6 +69,11 @@ var fileNames = [iconCount]string{
 	Globe:        "globe.svg",
 	FolderPlus:   "folder-plus.svg",
 	Settings:     "settings.svg",
+	FileCode:     "file-code.svg",
+	Image:        "image.svg",
+	Archive:      "archive.svg",
+	Edit:         "edit.svg",
+	Refresh:      "refresh.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

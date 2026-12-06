@@ -40,13 +40,28 @@ const (
 	LangZHName
 	LangENName
 	Close
-	M1BannerTitle
-	M1BannerDesc
-	M1IMELabel
-	M1IMEPlaceholder
-	M1IMEPreviewPrefix
-	M1StatusReady
-	M1PhaseHint
+	ColName
+	ColModified
+	ColKind
+	ColSize
+	KindFolder
+	KindCode
+	KindDoc
+	KindImage
+	KindArchive
+	KindFile
+	LoadingDir
+	EmptyDir
+	EmptyFilterDir
+	ReadDirError
+	Retry
+	EditPath
+	PathPlaceholder
+	RefreshDir
+	GridComingSoon
+	ItemsUnit
+	SelectedPrefix
+	SelectedUnit
 	keyCount
 )
 
@@ -79,13 +94,28 @@ var zhTable = [keyCount]string{
 	LangZHName:         "简体中文",
 	LangENName:         "English",
 	Close:              "关闭",
-	M1BannerTitle:      "M1 骨架与基础能力已就绪",
-	M1BannerDesc:       "当前为方案 A（原生极简）外壳阶段：已接入自定义标题栏、多标签、侧边栏、暗/亮色主题与中英文双语。下一步 M2 将接入真实异步文件系统与详细列表视图。",
-	M1IMELabel:         "中文输入法（IME）实测区",
-	M1IMEPlaceholder:   "请在此输入中文、英文或标点，验证候选框跟随与光标定位...",
-	M1IMEPreviewPrefix: "当前输入内容：",
-	M1StatusReady:      "M1 就绪",
-	M1PhaseHint:        "方案 A · 原生 GPU 渲染（零 WebView）",
+	ColName:            "名称",
+	ColModified:        "修改日期",
+	ColKind:            "类型",
+	ColSize:            "大小",
+	KindFolder:         "文件夹",
+	KindCode:           "源代码",
+	KindDoc:            "文档",
+	KindImage:          "图像",
+	KindArchive:        "归档文件",
+	KindFile:           "文件",
+	LoadingDir:         "正在读取目录...",
+	EmptyDir:           "此文件夹为空",
+	EmptyFilterDir:     "当前目录没有匹配项",
+	ReadDirError:       "无法读取该目录",
+	Retry:              "重试",
+	EditPath:           "编辑路径 (Cmd/Ctrl+L)",
+	PathPlaceholder:    "输入路径并按回车跳转...",
+	RefreshDir:         "刷新目录",
+	GridComingSoon:     "网格视图将在 M3 阶段接入，当前先使用详细列表视图",
+	ItemsUnit:          "个项目",
+	SelectedPrefix:     "已选",
+	SelectedUnit:       "项",
 }
 
 var enTable = [keyCount]string{
@@ -117,13 +147,28 @@ var enTable = [keyCount]string{
 	LangZHName:         "简体中文",
 	LangENName:         "English",
 	Close:              "Close",
-	M1BannerTitle:      "M1 Shell & Foundations Ready",
-	M1BannerDesc:       "Scheme A (Native Minimalist) shell is running with custom titlebar, tabs, sidebar, light/dark themes, and bilingual support. M2 will connect async local filesystem and virtualized list view.",
-	M1IMELabel:         "IME / Text Input Verification",
-	M1IMEPlaceholder:   "Type Chinese, English, or symbols here to verify IME composition...",
-	M1IMEPreviewPrefix: "Current input: ",
-	M1StatusReady:      "M1 Ready",
-	M1PhaseHint:        "Scheme A · Native GPU Rendering (Zero WebView)",
+	ColName:            "Name",
+	ColModified:        "Date Modified",
+	ColKind:            "Kind",
+	ColSize:            "Size",
+	KindFolder:         "Folder",
+	KindCode:           "Source Code",
+	KindDoc:            "Document",
+	KindImage:          "Image",
+	KindArchive:        "Archive",
+	KindFile:           "File",
+	LoadingDir:         "Loading folder...",
+	EmptyDir:           "This folder is empty",
+	EmptyFilterDir:     "No matching items",
+	ReadDirError:       "Cannot open folder",
+	Retry:              "Retry",
+	EditPath:           "Edit Path (Cmd/Ctrl+L)",
+	PathPlaceholder:    "Enter path and press Enter...",
+	RefreshDir:         "Refresh",
+	GridComingSoon:     "Grid view arrives in M3; showing Detailed List view",
+	ItemsUnit:          "items",
+	SelectedPrefix:     "Selected",
+	SelectedUnit:       "items",
 }
 
 // T 返回指定语言和键对应的静态文案。
