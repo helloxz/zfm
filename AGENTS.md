@@ -1,0 +1,43 @@
+# ZFM 开发协作指南（AGENTS.md）
+
+## 1. 项目定位与技术栈
+- **目标**：纯原生渲染的现代桌面文件管理器（零 WebView、无 CGO）。
+- **框架**：Go + [MyGo](https://mygo.run)（`github.com/egoist/mygo v0.11.0`，纯原生 GPU 渲染 `package ui`：macOS Metal / Windows D3D11）。
+- **平台优先级**：一期优先 macOS，同时保障 Windows 可编译可用；Linux 延后。
+- **详细迭代计划**：见 [docs/phase1-plan.md](docs/phase1-plan.md)。
+
+## 2. 常用命令
+```bash
+go tool mygo dev                          # 热重载开发启动（推荐，自动构建 .app 并保留窗口位置）
+go tool mygo vet .                        # Go vet + MyGo 原生 UI 生命周期静态检查
+go test -count=1 ./...                    # 运行单测与无头 UI 测试（ui.NewTester）
+GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
+```
+
+## 3. 目录架构与职责边界
+- `cmd/zfm/`：程序入口、原生窗口配置（`TitleBarHidden`）与系统主题同步。
+- `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState`），**禁止引入 UI 渲染依赖**。
+- `internal/fsops/`：异步目录扫描、排序过滤、文件增删改查与复制/移动队列（M2+）。
+- `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、默认打开等）。
+- `internal/theme/`：暗色/亮色语义色板单例（零帧分配）。
+- `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
+- `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `settings_modal` / `widgets` 拆分）。
+- `assets/icons/`：`go:embed` 内嵌精简 SVG 图标，全局 `sync.Once` 一次解析复用。
+
+### 二期双栏预留约定
+- 一期**不做分屏**；每个 `Tab` 持有一个 `Panes []*PaneState` 切片（一期长度为 1），二期扩展为最多 2 个即可无缝支持**左右双栏分屏**（不做上下/嵌套分屏）。
+
+## 4. 已定稿的 UI 与交互规范
+- **风格**：方案 A（原生极简）——通栏左侧边栏（顶部仅保留交通灯安全区与拖拽区，不显示多余应用名文字）+ 顶部一体化多 Tab 栏 + 导航/面包屑/过滤/视图切换/新建工具栏 + 主内容区 + 底部状态栏。
+- **底栏对齐**：左侧底部栏（废纸篓 + 设置齿轮图标）与右侧状态栏统一固定 `36px` 高度，保证 1px 顶部分割线水平对齐。
+- **全局偏好收口**：暗色/亮色/跟随系统、中文/English 统一放入**设置弹窗**（由废纸篓右侧齿轮按钮或 `Cmd/Ctrl+,` 打开），不堆砌在窗口右上角。
+- **视图模式**：一期同时支持**详细列表视图**与**网格视图**。
+- **删除策略**：默认**移入系统回收站**；右键菜单额外提供**永久删除…**并弹出二次确认框。
+
+## 5. 性能、内存与代码红线
+1. **零阻塞 UI 线程**：所有目录读取与文件 I/O 必须在后台 goroutine 异步执行，切目录通过 `context.Context` 取消过期任务。
+2. **渲染帧零重计算**：`View(c *ui.Context)` 每帧只消费已准备好的快照与静态单例（色板、图标、文案），禁止在渲染帧内读盘、排序、ParseSVG 或频繁分配临时大对象。
+3. **可视区虚拟化**：详细列表与网格视图均须按视口虚拟化渲染，大目录不得全量构建节点。
+4. **及时释放内存**：关闭 Tab 立即置空切片尾部指针并释放其文件条目快照，控制历史栈上限。
+5. **可维护性**：核心架构边界、并发取消与平台适配处必须写清晰中文注释；公共组件与工具函数合理抽离复用。
+6. **变更必检**：每次改完 UI 或核心逻辑，至少执行 `go tool mygo vet .` 与 `go test ./...`。

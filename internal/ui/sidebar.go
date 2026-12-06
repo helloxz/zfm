@@ -1,0 +1,141 @@
+package zfmui
+
+import (
+	"github.com/egoist/mygo/ui"
+
+	"zfm/assets/icons"
+	"zfm/internal/core"
+	"zfm/internal/i18n"
+	"zfm/internal/theme"
+)
+
+const (
+	sidebarWidth  float32 = 216
+	headerHeight  float32 = 42
+	toolbarHeight float32 = 44
+	// 左侧底栏（废纸篓 + 设置）与右侧状态栏共用统一高度，确保底部 1px 分割线严丝合缝对齐。
+	statusHeight float32 = 36
+)
+
+// renderSidebar 渲染方案 A 的左侧通栏边栏：
+// 顶部保留干净的 macOS 交通灯避让与拖拽区，中部为个人收藏与位置/设备，底部为废纸篓与设置入口。
+func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
+	lang := v.state.Lang
+	topH := max(bar.Height, headerHeight)
+
+	ui.Column(c).
+		Width(sidebarWidth).
+		Shrink(0).
+		Background(pal.SidebarBg).
+		BorderWidth(0, 1, 0, 0).
+		BorderColor(pal.Border).
+		Children(func() {
+			// 顶部纯拖拽区：避开 macOS 左侧红黄绿交通灯，不堆叠多余文字
+			ui.Row(c).
+				Height(topH).
+				DragWindow().
+				Shrink(0)
+
+			// 中部可滚动导航分组
+			ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
+				ui.Column(c).Padding(6, 10, 10, 10).Gap(14).Children(func() {
+					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.Favorites), v.state.Favorites)
+					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.Locations), v.state.Locations)
+				})
+			})
+
+			// 底部辅助栏：与右侧状态栏保持相同 36px 高度以对齐分割线，左废纸篓、右设置入口
+			ui.Row(c).
+				Height(statusHeight).
+				Padding(0, 8).
+				Gap(4).
+				AlignItems(ui.Center).
+				BorderWidth(1, 0, 0, 0).
+				BorderColor(pal.Border).
+				Shrink(0).
+				Children(func() {
+					trashBtn := ui.ButtonBase(c.Key("sidebar-trash")).
+						Grow(1).
+						Height(26).
+						Padding(0, 8).
+						Gap(8).
+						Radius(6).
+						AlignItems(ui.Center).
+						Justify(ui.Start).
+						Cursor(ui.CursorPointer).
+						Label(i18n.T(lang, i18n.Trash))
+					if trashBtn.Pressed() {
+						trashBtn.Background(pal.SurfaceActive)
+					} else if trashBtn.Hovered() {
+						trashBtn.Background(pal.SurfaceHover)
+					}
+					trashBtn.Children(func() {
+						ui.Icon(c, icons.Get(icons.Trash)).FontSize(14).TextColor(pal.TextMuted)
+						ui.Text(c, i18n.T(lang, i18n.Trash)).
+							FontSize(12).
+							TextColor(pal.TextSecondary).
+							SingleLine()
+					})
+
+					if iconButton(c.Key("open-settings"), pal, icons.Settings, i18n.T(lang, i18n.Settings), 26, false) {
+						v.state.ToggleSettings()
+					}
+				})
+		})
+}
+
+func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title string, entries []core.SidebarEntry) {
+	lang := v.state.Lang
+	ui.Column(c).Gap(2).Children(func() {
+		ui.Row(c).Padding(2, 10, 4, 10).Children(func() {
+			ui.Text(c, title).
+				FontSize(11).
+				Bold().
+				TextColor(pal.TextMuted).
+				SingleLine()
+		})
+
+		for _, entry := range entries {
+			entry := entry
+			active := v.state.SidebarSelected == entry.ID
+			item := ui.ButtonBase(c.Key(entry.ID)).
+				Height(30).
+				Padding(0, 10).
+				Gap(8).
+				Radius(7).
+				AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).
+				Label(entry.Label(lang))
+
+			iconColor := pal.TextMuted
+			textColor := pal.TextSecondary
+			if active {
+				item.Background(pal.AccentSoft)
+				iconColor = pal.Accent
+				textColor = pal.TextPrimary
+			} else if item.Pressed() {
+				item.Background(pal.SurfaceActive)
+			} else if item.Hovered() {
+				item.Background(pal.SurfaceHover)
+				textColor = pal.TextPrimary
+			}
+
+			item.Children(func() {
+				ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor)
+				t := ui.Text(c, entry.Label(lang)).
+					FontSize(13).
+					TextColor(textColor).
+					SingleLine().
+					Grow(1).
+					MinWidth(0)
+				if active {
+					t.FontWeight(500)
+				}
+			})
+
+			if item.Clicked() {
+				v.state.SelectSidebar(entry)
+			}
+		}
+	})
+}

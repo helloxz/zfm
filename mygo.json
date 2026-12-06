@@ -1,0 +1,11 @@
+{
+  "name": "ZFM",
+  "slug": "zfm",
+  "identifier": "dev.zfm.app",
+  "version": "0.1.0",
+  "main": "./cmd/zfm",
+  "out": "dist",
+  "macos": {
+    "minimumSystemVersion": "13.0"
+  }
+}

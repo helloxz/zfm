@@ -1,0 +1,93 @@
+package icons
+
+import (
+	"embed"
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// 将精简矢量图标直接编译进二进制，避免运行时依赖外部文件路径。
+//
+//go:embed *.svg
+var svgFS embed.FS
+
+// Name 表示内嵌图标的唯一标识。
+type Name uint8
+
+const (
+	Folder Name = iota
+	File
+	Home
+	Desktop
+	Download
+	HardDrive
+	Trash
+	ChevronLeft
+	ChevronRight
+	ArrowUp
+	Search
+	List
+	Grid
+	Plus
+	Close
+	Eye
+	EyeOff
+	Sun
+	Moon
+	Globe
+	FolderPlus
+	Settings
+	iconCount
+)
+
+var fileNames = [iconCount]string{
+	Folder:       "folder.svg",
+	File:         "file.svg",
+	Home:         "home.svg",
+	Desktop:      "desktop.svg",
+	Download:     "download.svg",
+	HardDrive:    "hard-drive.svg",
+	Trash:        "trash.svg",
+	ChevronLeft:  "chevron-left.svg",
+	ChevronRight: "chevron-right.svg",
+	ArrowUp:      "arrow-up.svg",
+	Search:       "search.svg",
+	List:         "list.svg",
+	Grid:         "grid.svg",
+	Plus:         "plus.svg",
+	Close:        "x.svg",
+	Eye:          "eye.svg",
+	EyeOff:       "eye-off.svg",
+	Sun:          "sun.svg",
+	Moon:         "moon.svg",
+	Globe:        "globe.svg",
+	FolderPlus:   "folder-plus.svg",
+	Settings:     "settings.svg",
+}
+
+// 使用固定数组 + sync.Once 全局缓存解析结果：
+// MyGo 会按渲染尺寸把同一 *ui.SVG 光栅化进 GPU 纹理图集复用，禁止在每帧重新 ParseSVG。
+var (
+	loadOnce sync.Once
+	cache    [iconCount]*ui.SVG
+)
+
+// Get 返回已解析并缓存的 *ui.SVG 实例。
+func Get(name Name) *ui.SVG {
+	if int(name) >= int(iconCount) {
+		return nil
+	}
+	loadOnce.Do(loadAll)
+	return cache[name]
+}
+
+func loadAll() {
+	for i := Name(0); i < iconCount; i++ {
+		data, err := svgFS.ReadFile(fileNames[i])
+		if err != nil {
+			panic("icons: missing embedded svg " + fileNames[i] + ": " + err.Error())
+		}
+		cache[i] = ui.MustParseSVG(data)
+	}
+}

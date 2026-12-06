@@ -1,0 +1,186 @@
+package theme
+
+import (
+	"github.com/egoist/mygo/ui"
+)
+
+// Mode 表示应用的主题模式：跟随系统、亮色或暗色。
+type Mode uint8
+
+const (
+	ModeSystem Mode = iota
+	ModeLight
+	ModeDark
+)
+
+// Palette 定义方案 A（原生极简）的语义化色板。
+// 在初始化阶段预先构建为静态单例，避免在每帧渲染时重复分配 Theme 对象。
+type Palette struct {
+	Dark bool
+	// UI 为注入 MyGo 上下文的基础主题配置，确保内置控件（输入框、滚动条、焦点环等）风格一致。
+	UI *ui.Theme
+
+	// 方案 A 专属层级背景色
+	ShellBg       ui.Color // 顶部 Tab 栏背景
+	SidebarBg     ui.Color // 通栏左侧边栏背景
+	CanvasBg      ui.Color // 主工作区内容背景
+	SurfaceBg     ui.Color // 输入框、分段控件底色
+	SurfaceHover  ui.Color // 悬停态底色
+	SurfaceActive ui.Color // 按下/轻激活态底色
+
+	// 分割线与边框
+	Border       ui.Color
+	BorderStrong ui.Color
+
+	// 文本层级
+	TextPrimary   ui.Color
+	TextSecondary ui.Color
+	TextMuted     ui.Color
+
+	// 主题强调色与危险色
+	Accent       ui.Color
+	AccentHover  ui.Color
+	AccentSoft   ui.Color
+	AccentBorder ui.Color
+	AccentText   ui.Color
+	Danger       ui.Color
+	DangerSoft   ui.Color
+
+	// 文件分类语义色（用于图标着色）
+	FolderColor  ui.Color
+	CodeColor    ui.Color
+	DocColor     ui.Color
+	ImageColor   ui.Color
+	ArchiveColor ui.Color
+}
+
+// 预构建暗/亮两套只读色板单例，保证每帧 Resolve 零内存分配。
+var (
+	darkPalette  = buildDarkPalette()
+	lightPalette = buildLightPalette()
+)
+
+// Resolve 根据用户选择的主题模式与当前系统是否暗色，返回对应的静态色板指针。
+func Resolve(mode Mode, systemDark bool) *Palette {
+	switch mode {
+	case ModeLight:
+		return lightPalette
+	case ModeDark:
+		return darkPalette
+	default:
+		if systemDark {
+			return darkPalette
+		}
+		return lightPalette
+	}
+}
+
+// NextMode 在“跟随系统 -> 暗色 -> 亮色”之间循环切换。
+func NextMode(cur Mode) Mode {
+	switch cur {
+	case ModeSystem:
+		return ModeDark
+	case ModeDark:
+		return ModeLight
+	default:
+		return ModeSystem
+	}
+}
+
+// ToggleDarkLight 直接在暗色与亮色之间切换（基于当前实际呈现状态）。
+func ToggleDarkLight(curDark bool) Mode {
+	if curDark {
+		return ModeLight
+	}
+	return ModeDark
+}
+
+func buildDarkPalette() *Palette {
+	t := ui.DarkTheme()
+	t.Background = ui.Hex("#1e1e22")
+	t.Surface = ui.Hex("#26262c")
+	t.SurfaceHover = ui.Hex("#2e2e36")
+	t.SurfacePressed = ui.Hex("#363640")
+	t.Border = ui.RGBA(255, 255, 255, 0.10)
+	t.Text = ui.Hex("#f4f4f5")
+	t.TextMuted = ui.Hex("#a1a1aa")
+	t.Accent = ui.Hex("#3b82f6")
+	t.AccentHover = ui.Hex("#60a5fa")
+	t.AccentPressed = ui.Hex("#2563eb")
+	t.AccentText = ui.Hex("#ffffff")
+	t.Radius = 7
+	t.Spacing = 4
+
+	return &Palette{
+		Dark:          true,
+		UI:            t,
+		ShellBg:       ui.Hex("#18181b"),
+		SidebarBg:     ui.Hex("#141417"),
+		CanvasBg:      ui.Hex("#1e1e22"),
+		SurfaceBg:     ui.Hex("#26262c"),
+		SurfaceHover:  ui.Hex("#2d2d35"),
+		SurfaceActive: ui.Hex("#35353f"),
+		Border:        ui.RGBA(255, 255, 255, 0.09),
+		BorderStrong:  ui.RGBA(255, 255, 255, 0.16),
+		TextPrimary:   ui.Hex("#f4f4f5"),
+		TextSecondary: ui.Hex("#a1a1aa"),
+		TextMuted:     ui.Hex("#71717a"),
+		Accent:        ui.Hex("#3b82f6"),
+		AccentHover:   ui.Hex("#60a5fa"),
+		AccentSoft:    ui.RGBA(59, 130, 246, 0.18),
+		AccentBorder:  ui.RGBA(59, 130, 246, 0.45),
+		AccentText:    ui.Hex("#ffffff"),
+		Danger:        ui.Hex("#f87171"),
+		DangerSoft:    ui.RGBA(248, 113, 113, 0.15),
+		FolderColor:   ui.Hex("#60a5fa"),
+		CodeColor:     ui.Hex("#34d399"),
+		DocColor:      ui.Hex("#fbbf24"),
+		ImageColor:    ui.Hex("#c084fc"),
+		ArchiveColor:  ui.Hex("#fb923c"),
+	}
+}
+
+func buildLightPalette() *Palette {
+	t := ui.LightTheme()
+	t.Background = ui.Hex("#ffffff")
+	t.Surface = ui.Hex("#f4f4f6")
+	t.SurfaceHover = ui.Hex("#eaecef")
+	t.SurfacePressed = ui.Hex("#dfe2e7")
+	t.Border = ui.RGBA(15, 23, 42, 0.09)
+	t.Text = ui.Hex("#18181b")
+	t.TextMuted = ui.Hex("#71717a")
+	t.Accent = ui.Hex("#2563eb")
+	t.AccentHover = ui.Hex("#1d4ed8")
+	t.AccentPressed = ui.Hex("#1e40af")
+	t.AccentText = ui.Hex("#ffffff")
+	t.Radius = 7
+	t.Spacing = 4
+
+	return &Palette{
+		Dark:          false,
+		UI:            t,
+		ShellBg:       ui.Hex("#ededf0"),
+		SidebarBg:     ui.Hex("#f5f5f7"),
+		CanvasBg:      ui.Hex("#ffffff"),
+		SurfaceBg:     ui.Hex("#f4f4f6"),
+		SurfaceHover:  ui.Hex("#eaecef"),
+		SurfaceActive: ui.Hex("#e2e5ea"),
+		Border:        ui.RGBA(15, 23, 42, 0.09),
+		BorderStrong:  ui.RGBA(15, 23, 42, 0.16),
+		TextPrimary:   ui.Hex("#18181b"),
+		TextSecondary: ui.Hex("#52525b"),
+		TextMuted:     ui.Hex("#71717a"),
+		Accent:        ui.Hex("#2563eb"),
+		AccentHover:   ui.Hex("#1d4ed8"),
+		AccentSoft:    ui.RGBA(37, 99, 235, 0.11),
+		AccentBorder:  ui.RGBA(37, 99, 235, 0.35),
+		AccentText:    ui.Hex("#ffffff"),
+		Danger:        ui.Hex("#dc2626"),
+		DangerSoft:    ui.RGBA(220, 38, 38, 0.10),
+		FolderColor:   ui.Hex("#3b82f6"),
+		CodeColor:     ui.Hex("#059669"),
+		DocColor:      ui.Hex("#d97706"),
+		ImageColor:    ui.Hex("#9333ea"),
+		ArchiveColor:  ui.Hex("#ea580c"),
+	}
+}
