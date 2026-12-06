@@ -94,6 +94,11 @@ func IsHidden(name, _ string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
+// IsAppBundle 判断目录项是否为 macOS .app 应用程序包。
+func IsAppBundle(name string, isDir bool) bool {
+	return isDir && len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".app")
+}
+
 // OpenDefault 调用 macOS 默认关联程序异步打开文件或目录。
 func OpenDefault(path string) error {
 	return exec.Command("open", path).Start()

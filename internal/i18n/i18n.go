@@ -46,6 +46,7 @@ const (
 	ColKind
 	ColSize
 	KindFolder
+	KindApp
 	KindCode
 	KindDoc
 	KindImage
@@ -131,6 +132,7 @@ var zhTable = [keyCount]string{
 	ColKind:            "类型",
 	ColSize:            "大小",
 	KindFolder:         "文件夹",
+	KindApp:            "应用程序",
 	KindCode:           "源代码",
 	KindDoc:            "文档",
 	KindImage:          "图像",
@@ -215,6 +217,7 @@ var enTable = [keyCount]string{
 	ColKind:            "Kind",
 	ColSize:            "Size",
 	KindFolder:         "Folder",
+	KindApp:            "Application",
 	KindCode:           "Source Code",
 	KindDoc:            "Document",
 	KindImage:          "Image",

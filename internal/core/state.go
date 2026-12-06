@@ -322,6 +322,16 @@ func (s *AppState) SetOnWake(fn func()) {
 	s.asyncMu.Unlock()
 }
 
+// Wake 线程安全地触发已注册的 UI 刷新回调，供异步图标加载等后台任务完成后请求重绘。
+func (s *AppState) Wake() {
+	s.asyncMu.Lock()
+	wake := s.onWake
+	s.asyncMu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
 // SetOnPrefsChange 注册用户偏好变更回调（主题、语言、视图模式、隐藏文件），供入口层异步落盘保存。
 func (s *AppState) SetOnPrefsChange(fn func()) {
 	s.onPrefsChange = fn

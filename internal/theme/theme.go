@@ -19,6 +19,8 @@ type Palette struct {
 	Dark bool
 	// UI 为注入 MyGo 上下文的基础主题配置，确保内置控件（输入框、滚动条、焦点环等）风格一致。
 	UI *ui.Theme
+	// WorkspaceUI 为文件列表与网格工作区专用静态主题（关闭悬停灰底，避免滚屏浏览文件时 hover 背景高频跳闪）。
+	WorkspaceUI *ui.Theme
 
 	// 方案 A 专属层级背景色
 	ShellBg       ui.Color // 顶部 Tab 栏背景
@@ -111,9 +113,13 @@ func buildDarkPalette() *Palette {
 	t.Radius = 7
 	t.Spacing = 4
 
+	ws := *t
+	ws.SurfaceHover = ui.Transparent
+
 	return &Palette{
 		Dark:          true,
 		UI:            t,
+		WorkspaceUI:   &ws,
 		ShellBg:       ui.Hex("#18181b"),
 		SidebarBg:     ui.Hex("#141417"),
 		CanvasBg:      ui.Hex("#1e1e22"),
@@ -156,9 +162,13 @@ func buildLightPalette() *Palette {
 	t.Radius = 7
 	t.Spacing = 4
 
+	ws := *t
+	ws.SurfaceHover = ui.Transparent
+
 	return &Palette{
 		Dark:          false,
 		UI:            t,
+		WorkspaceUI:   &ws,
 		ShellBg:       ui.Hex("#ededf0"),
 		SidebarBg:     ui.Hex("#f5f5f7"),
 		CanvasBg:      ui.Hex("#ffffff"),

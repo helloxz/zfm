@@ -1,10 +1,14 @@
 package zfmui
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -707,6 +711,101 @@ func TestTabOverflowFixedPlusAndNoNewTabFlicker(t *testing.T) {
 	}
 	if state.ActivePane().Path != dirs[0] {
 		t.Fatalf("expected switched to %q via overflow menu, got %q", dirs[0], state.ActivePane().Path)
+	}
+}
+
+func TestGridNewTabZeroLayoutShiftAndAppIcons(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	// 创建模拟 macOS .app 应用包
+	appDir := filepath.Join(root, "ZFM Studio.app")
+	if err := os.MkdirAll(filepath.Join(appDir, "Contents"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 构造真实 PNG 图标字节流注入 FileIconHandler，隔离宿主 GUI 循环并验证异步解码渲染
+	var iconBuf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 52, G: 132, B: 245, A: 255})
+		}
+	}
+	if err := png.Encode(&iconBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := iconBuf.Bytes()
+
+	iconCalls := 0
+	platform.SetFileIconHandler(func(path string, size int) ([]byte, error) {
+		iconCalls++
+		return pngBytes, nil
+	})
+	defer platform.SetFileIconHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.SetViewMode(core.ViewGrid)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 1. 验证网格视图点击 "+" 新建 Tab 时复用固定槽位 GridState，卡片位置零列数跳闪
+	beforeRect, ok := tt.Find("main.go")
+	if !ok {
+		t.Fatalf("expected main.go card visible before new tab")
+	}
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.NewTab)); err != nil {
+		t.Fatalf("click new tab in grid view: %v", err)
+	}
+	afterRect, ok := tt.Find("main.go")
+	if !ok {
+		t.Fatalf("expected main.go card immediately visible on new tab")
+	}
+	if beforeRect.X != afterRect.X || beforeRect.W != afterRect.W {
+		t.Fatalf("expected zero grid column shift on new tab: before=%+v after=%+v", beforeRect, afterRect)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	// 2. macOS 下验证 .app 被识别为应用程序包（非目录），网格与列表视图均异步渲染真实应用图标
+	if runtime.GOOS == "darwin" {
+		var appEntry *fsops.Entry
+		for i := range state.ActivePane().Visible {
+			if state.ActivePane().Visible[i].Name == "ZFM Studio.app" {
+				appEntry = &state.ActivePane().Visible[i]
+				break
+			}
+		}
+		if appEntry == nil {
+			t.Fatalf("expected ZFM Studio.app in visible entries")
+		}
+		if appEntry.IsDir || appEntry.Kind != fsops.KindApp {
+			t.Fatalf("expected .app recognized as KindApp with IsDir=false, got IsDir=%v Kind=%v", appEntry.IsDir, appEntry.Kind)
+		}
+
+		v.appIcons.WaitIdle()
+		tt.Frame()
+		if iconCalls == 0 {
+			t.Fatalf("expected FileIcon handler called for .app bundle")
+		}
+		if v.appIcons.Get(appEntry.Path, appEntry.ModTime) == nil {
+			t.Fatalf("expected decoded app bitmap cached after WaitIdle")
+		}
+		if !tt.HasText(i18n.T(i18n.LangZH, i18n.KindApp)) {
+			t.Fatalf("expected Application kind label rendered in grid")
+		}
+		saveSnapshot(t, tt, "app_icon_grid.png")
+
+		// 切到列表视图验证同样渲染图标与「应用程序」类型
+		state.SetViewMode(core.ViewList)
+		tt.Frame()
+		if !tt.HasText(i18n.T(i18n.LangZH, i18n.KindApp)) {
+			t.Fatalf("expected Application kind label rendered in list")
+		}
+		saveSnapshot(t, tt, "app_icon_list.png")
 	}
 }
 

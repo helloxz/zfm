@@ -29,6 +29,11 @@ func IsHidden(name, _ string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
+// IsAppBundle 在非 macOS 平台下恒为 false。
+func IsAppBundle(_ string, _ bool) bool {
+	return false
+}
+
 // OpenDefault 调用 xdg-open 打开文件。
 func OpenDefault(path string) error {
 	return exec.Command("xdg-open", path).Start()

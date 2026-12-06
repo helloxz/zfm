@@ -56,7 +56,7 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 112, MinWidth: 84, Align: ui.End, Sortable: true},
 	}
 
-	tbl := ui.Table(c.Key(pane.ID), &pv.table, cols, len(entries), func(row, col int) {
+	tbl := ui.Table(c.Key("workspace-table"), pv.table, cols, len(entries), func(row, col int) {
 		entry := entries[row]
 		isCut := v.state.IsCutPath(entry.Path)
 		switch col {
@@ -68,10 +68,21 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 				rowBox.Opacity(0.62)
 			}
 			rowBox.Children(func() {
-				ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
-					FontSize(15).
-					TextColor(entryColor(pal, entry.Kind)).
-					Shrink(0)
+				if entry.Kind == fsops.KindApp {
+					if bmp := v.appIcons.Get(entry.Path, entry.ModTime); bmp != nil {
+						ui.Image(c, bmp).Size(16, 16).Fit(ui.Contain).Shrink(0)
+					} else {
+						ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
+							FontSize(15).
+							TextColor(entryColor(pal, entry.Kind)).
+							Shrink(0)
+					}
+				} else {
+					ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
+						FontSize(15).
+						TextColor(entryColor(pal, entry.Kind)).
+						Shrink(0)
+				}
 				if pane.RenamingPath == entry.Path {
 					v.renderRenameInput(c, pal, pane, pv, false)
 				} else {
@@ -146,6 +157,8 @@ func entryColor(pal *theme.Palette, kind fsops.EntryKind) ui.Color {
 	switch kind {
 	case fsops.KindFolder:
 		return pal.FolderColor
+	case fsops.KindApp:
+		return pal.Accent
 	case fsops.KindCode:
 		return pal.CodeColor
 	case fsops.KindDoc:
@@ -163,6 +176,8 @@ func entryKindLabel(lang i18n.Lang, kind fsops.EntryKind) string {
 	switch kind {
 	case fsops.KindFolder:
 		return i18n.T(lang, i18n.KindFolder)
+	case fsops.KindApp:
+		return i18n.T(lang, i18n.KindApp)
 	case fsops.KindCode:
 		return i18n.T(lang, i18n.KindCode)
 	case fsops.KindDoc:

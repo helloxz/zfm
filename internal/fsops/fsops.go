@@ -19,6 +19,7 @@ type EntryKind uint8
 
 const (
 	KindFolder EntryKind = iota
+	KindApp
 	KindCode
 	KindDoc
 	KindImage
@@ -132,7 +133,12 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 	ext := ""
 	sizeText := "--"
 	kind := KindFolder
-	if !isDir {
+	// macOS .app 实质为目录包，将其识别为应用程序条目（IsDir=false），使双击/回车直接启动应用而非钻入 Contents/。
+	if platform.IsAppBundle(name, isDir) {
+		isDir = false
+		ext = "app"
+		kind = KindApp
+	} else if !isDir {
 		if rawExt := filepath.Ext(name); len(rawExt) > 1 {
 			ext = strings.ToLower(rawExt[1:])
 		}

@@ -21,9 +21,14 @@ const maxSavedDirPositions = 32
 // paneViewState 保存单个 Pane 在 UI 层的瞬态控件状态（列表/网格滚动、共享多选、列宽、输入框句柄与路径索引）。
 // 独立于 core.PaneState，保证 core 层零 UI 依赖；关闭 Tab 时同步清理以释放内存。
 type paneViewState struct {
-	table              ui.ListState
-	grid               ui.GridState
-	gridScroll         ui.ScrollState
+	// table / grid / gridScroll 指向 AppView 的常驻槽位控件句柄：
+	// 切换或新建 Tab 时复用同一底层虚拟化视图与已测量宽高，彻底避免首帧重建导致的列数与滚动条跳闪。
+	table              *ui.ListState
+	grid               *ui.GridState
+	gridScroll         *ui.ScrollState
+	savedTableFirst    int
+	savedGridScrollY   float32
+	hasSavedTabScroll  bool
 	selection          ui.Selection[string]
 	sort               ui.SortOrder
 	pathHandle         ui.Handle
@@ -206,6 +211,11 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 type AppView struct {
 	state            *core.AppState
 	paneViews        map[uint64]*paneViewState
+	appIcons         *appIconCache
+	slotTable        ui.ListState
+	slotGrid         ui.GridState
+	slotGridScroll   ui.ScrollState
+	activeSlotPaneID uint64
 	tabScroll        ui.ScrollState
 	lastActiveTabID  int
 	windowActiveSet  bool
@@ -219,6 +229,7 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 	return &AppView{
 		state:         state,
 		paneViews:     make(map[uint64]*paneViewState),
+		appIcons:      newAppIconCache(state.Wake),
 		OnThemeChange: onThemeChange,
 	}
 }
@@ -289,6 +300,10 @@ func (v *AppView) View(c *ui.Context) {
 				AlignItems(ui.Stretch).
 				Children(func() {
 					v.renderTabBar(c, pal, bar)
+					// 若 Tab 栏当帧触发了新建/切换/关闭标签页，立刻同步本帧的激活面板与复用槽位，避免错位半帧
+					pane = v.state.ActivePane()
+					pv = v.paneViewFor(pane)
+					v.syncSlotPane(pane, pv)
 					v.renderToolbar(c, pal, pane, pv)
 					v.renderWorkspace(c, pal, pane, pv)
 					v.renderStatusBar(c, pal, pane, pv)
@@ -307,6 +322,9 @@ func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
 	pv := v.paneViews[pane.ID]
 	if pv == nil {
 		pv = &paneViewState{
+			table:          &v.slotTable,
+			grid:           &v.slotGrid,
+			gridScroll:     &v.slotGridScroll,
 			lastNavVersion: pane.NavVersion,
 			lastViewMode:   v.state.ViewMode,
 		}
@@ -318,6 +336,7 @@ func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
 		pv.selection.Clear()
 		clear(pv.entryIndex)
 		pv.activePath = ""
+		pv.hasSavedTabScroll = false
 
 		if _, remembered := pv.dirMemory[pane.Path]; remembered {
 			pv.pendingRestorePath = pane.Path
@@ -329,6 +348,39 @@ func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
 		}
 	}
 	return pv
+}
+
+// syncSlotPane 在激活 Tab 切换时保存离开 Tab 的视口滚动位置，并为目标 Tab 恢复滚动位置；
+// 由于底层始终复用同一个 slotTable / slotGrid，切换或新建 Tab 时不会丢弃已测量的容器宽高，彻底消除首帧列数/滚动条跳闪。
+func (v *AppView) syncSlotPane(pane *core.PaneState, pv *paneViewState) {
+	if pane == nil || pv == nil || v.activeSlotPaneID == pane.ID {
+		return
+	}
+	if v.activeSlotPaneID != 0 {
+		if oldPV := v.paneViews[v.activeSlotPaneID]; oldPV != nil {
+			first, _ := v.slotTable.Visible()
+			if first < 0 {
+				first = 0
+			}
+			oldPV.savedTableFirst = first
+			oldPV.savedGridScrollY = v.slotGridScroll.Y
+			oldPV.hasSavedTabScroll = true
+		}
+	}
+	v.activeSlotPaneID = pane.ID
+	if pv.hasSavedTabScroll {
+		v.slotTable.ScrollTo(pv.savedTableFirst, ui.Start)
+		v.slotGridScroll.Y = pv.savedGridScrollY
+	} else {
+		// 仅当当前视口未处于顶部时才归零，避免顶部新建 Tab 触发多余的滚动重排
+		if first, _ := v.slotTable.Visible(); first > 0 {
+			v.slotTable.ScrollTo(0, ui.Start)
+		}
+		if v.slotGridScroll.Y != 0 {
+			v.slotGrid.ScrollTo(0, ui.Start)
+			v.slotGridScroll.Y = 0
+		}
+	}
 }
 
 func (v *AppView) prunePaneViews() {

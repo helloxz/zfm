@@ -5,6 +5,7 @@ import (
 
 	"zfm/assets/icons"
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/theme"
 )
 
@@ -24,7 +25,7 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.grid.Key = func(i int) any { return entries[i].Path }
 	pv.grid.Label = func(i int) string { return entries[i].Name }
 
-	grid := ui.GridView(c.Key(pane.ID), &pv.grid, len(entries), gridMinCardWidth, gridCardHeight, func(i int) {
+	grid := ui.GridView(c.Key("workspace-grid"), pv.grid, len(entries), gridMinCardWidth, gridCardHeight, func(i int) {
 		entry := entries[i]
 		card := ui.Column(c).
 			Fill().
@@ -49,20 +50,31 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 
 		card.Children(func() {
-			// 大号语义图标容器（44x44 圆角轻底板）
-			ui.Box(c).
-				Width(44).
-				Height(44).
-				Radius(10).
-				Background(pal.SurfaceBg).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Shrink(0).
-				Children(func() {
-					ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
-						FontSize(24).
-						TextColor(entryColor(pal, entry.Kind))
-				})
+			// macOS .app 命中原生应用图标后直接展示高清图标本体（无灰底衬框），否则展示 44x44 语义图标容器
+			var appBmp *ui.Bitmap
+			if entry.Kind == fsops.KindApp {
+				appBmp = v.appIcons.Get(entry.Path, entry.ModTime)
+			}
+			if appBmp != nil {
+				ui.Image(c, appBmp).
+					Size(44, 44).
+					Fit(ui.Contain).
+					Shrink(0)
+			} else {
+				ui.Box(c).
+					Width(44).
+					Height(44).
+					Radius(10).
+					Background(pal.SurfaceBg).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0).
+					Children(func() {
+						ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
+							FontSize(24).
+							TextColor(entryColor(pal, entry.Kind))
+					})
+			}
 
 			// 文件名或行内重命名输入框（FillWidth + MinWidth(0) + Clip 防止超长无空格英文/数字溢出卡片）
 			if pane.RenamingPath == entry.Path {
@@ -83,9 +95,9 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 			}
 
-			// 轻量元信息：文件夹显示类型，文件显示预格式化大小
+			// 轻量元信息：文件夹与应用显示类型，普通文件显示预格式化大小
 			meta := entry.SizeText
-			if entry.IsDir {
+			if entry.IsDir || entry.Kind == fsops.KindApp {
 				meta = entryKindLabel(lang, entry.Kind)
 			}
 			ui.Text(c, meta).
@@ -96,7 +108,7 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				TextAlign(ui.Center).
 				SingleLine()
 		})
-	}).Padding(10, 14).Grow(1).MinHeight(0).TrackScroll(&pv.gridScroll).ContextMenu(v.buildBackgroundMenu)
+	}).Padding(10, 14).Grow(1).MinHeight(0).TrackScroll(pv.gridScroll).ContextMenu(v.buildBackgroundMenu)
 
 	// 双击或按回车打开当前卡片（行内重命名中不触发打开）
 	if pane.RenamingPath == "" && grid.Submitted() && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries) {

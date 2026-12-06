@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,13 +9,18 @@ import (
 )
 
 var (
-	trashMu   sync.RWMutex
-	trashFn   func(path string) error
-	ejectMu   sync.RWMutex
-	ejectFn   func(path string) error
-	volumesMu sync.RWMutex
-	volumesFn func() []Volume
+	trashMu    sync.RWMutex
+	trashFn    func(path string) error
+	ejectMu    sync.RWMutex
+	ejectFn    func(path string) error
+	volumesMu  sync.RWMutex
+	volumesFn  func() []Volume
+	fileIconMu sync.RWMutex
+	fileIconFn func(path string, size int) ([]byte, error)
 )
+
+// ErrFileIconUnsupported 表示当前运行环境未注入宿主文件图标处理器。
+var ErrFileIconUnsupported = errors.New("file icon handler unavailable")
 
 // SetTrashHandler 允许入口层注入宿主框架的原生回收站实现（例如 mygo.Shell.TrashItem，
 // 可在 macOS 上保留 Finder“放回原处”元数据）；未注入时使用平台默认纯 Go 实现，便于单测隔离。
@@ -69,6 +75,32 @@ func Volumes() []Volume {
 		return fn()
 	}
 	return listVolumesPlatform()
+}
+
+// SetFileIconHandler 允许入口层注入宿主框架原生文件图标实现（如 mygo.Shell.FileIcon）。
+func SetFileIconHandler(fn func(path string, size int) ([]byte, error)) {
+	fileIconMu.Lock()
+	fileIconFn = fn
+	fileIconMu.Unlock()
+}
+
+// HasFileIconHandler 返回是否已注册原生文件图标处理器，便于渲染层快速跳过无效异步请求。
+func HasFileIconHandler() bool {
+	fileIconMu.RLock()
+	ok := fileIconFn != nil
+	fileIconMu.RUnlock()
+	return ok
+}
+
+// FileIcon 获取指定路径（如 macOS .app 应用包）的原生 PNG 图标字节流，应在后台 worker 中调用。
+func FileIcon(path string, size int) ([]byte, error) {
+	fileIconMu.RLock()
+	fn := fileIconFn
+	fileIconMu.RUnlock()
+	if fn == nil {
+		return nil, ErrFileIconUnsupported
+	}
+	return fn(path, size)
 }
 
 // Volume 描述系统中的一个磁盘卷或盘符（macOS 卷 / Windows 盘符）。

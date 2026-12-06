@@ -62,11 +62,19 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 				}
 			}
 
-			if v.state.ViewMode == core.ViewGrid {
-				v.renderFileGrid(c, pal, pane, pv)
-			} else {
-				v.renderFileList(c, pal, pane, pv)
-			}
+			// 列表与网格区使用静态 WorkspaceUI 主题（关闭行/卡片 hover 背景），与 macOS Finder 一致：
+			// 滚动浏览大目录时不再出现悬停灰底跳变闪烁，仅真正选中的条目高亮显示。
+			ui.Themed(c, pal.WorkspaceUI).
+				Grow(1).
+				MinHeight(0).
+				AlignItems(ui.Stretch).
+				Children(func() {
+					if v.state.ViewMode == core.ViewGrid {
+						v.renderFileGrid(c, pal, pane, pv)
+					} else {
+						v.renderFileList(c, pal, pane, pv)
+					}
+				})
 
 			// 持续记录当前稳定目录的视口滚动位置，恢复当帧跳过采样以避免旧布局覆盖刚恢复的位置
 			if !restored {

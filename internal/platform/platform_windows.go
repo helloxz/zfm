@@ -92,6 +92,11 @@ func IsHidden(name, fullPath string) bool {
 	return attrs&fileAttributeHidden != 0
 }
 
+// IsAppBundle 在 Windows 下恒为 false（macOS .app 专属概念）。
+func IsAppBundle(_ string, _ bool) bool {
+	return false
+}
+
 // OpenDefault 调用 Windows ShellExecuteW 以系统默认程序异步打开文件。
 func OpenDefault(path string) error {
 	verb, _ := syscall.UTF16PtrFromString("open")
