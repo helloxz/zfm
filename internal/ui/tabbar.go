@@ -9,6 +9,14 @@ import (
 	"zfm/internal/theme"
 )
 
+type tabAction uint8
+
+const (
+	tabActionNone tabAction = iota
+	tabActionSwitch
+	tabActionClose
+)
+
 // renderTabBar 渲染方案 A 的顶部一体化多标签栏：
 // 空白区域支持窗口拖拽，右侧自动预留 Windows 窗口控制按钮安全区（bar.Right），不堆放低频设置项。
 func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
@@ -31,8 +39,21 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 					showClose := len(v.state.Tabs) > 1
+					var closeTabID, switchTabID int
 					for _, tb := range v.state.Tabs {
-						v.renderTabItem(c, pal, tb, tb.ID == v.state.ActiveTabID, showClose)
+						switch v.renderTabItem(c, pal, tb, tb.ID == v.state.ActiveTabID, showClose) {
+						case tabActionClose:
+							closeTabID = tb.ID
+						case tabActionSwitch:
+							switchTabID = tb.ID
+						}
+					}
+
+					// 遍历结束后再统一修改 Tabs / ActiveTabID，避免 range 遍历期间原地缩容底层数组导致读到 nil 崩溃或漏渲染
+					if closeTabID > 0 {
+						v.state.CloseTab(closeTabID)
+					} else if switchTabID > 0 {
+						v.state.SwitchTab(switchTabID)
 					}
 
 					// 新建标签页按钮（+）
@@ -44,7 +65,7 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 		})
 }
 
-func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) {
+func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) tabAction {
 	lang := v.state.Lang
 	pane := tb.Active()
 	title := i18n.T(lang, i18n.Home)
@@ -111,10 +132,10 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	})
 
 	if closed {
-		v.state.CloseTab(tb.ID)
-		return
+		return tabActionClose
 	}
 	if tab.Clicked() && !active {
-		v.state.SwitchTab(tb.ID)
+		return tabActionSwitch
 	}
+	return tabActionNone
 }

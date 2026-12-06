@@ -637,3 +637,54 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 		t.Fatalf("expected MockInstaller removed from sidebar after eject")
 	}
 }
+
+func TestTabBarCloseNonLastTabNoPanic(t *testing.T) {
+	root, _ := makeSampleDir(t)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 连续点击新建标签页按钮创建至 3 个标签页
+	newTabLabel := i18n.T(i18n.LangZH, i18n.NewTab)
+	for range 2 {
+		if err := tt.Click(newTabLabel); err != nil {
+			t.Fatalf("click new tab: %v", err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+	}
+	if len(state.Tabs) != 3 {
+		t.Fatalf("expected 3 tabs, got %d", len(state.Tabs))
+	}
+	id1, id2, id3 := state.Tabs[0].ID, state.Tabs[1].ID, state.Tabs[2].ID
+
+	// 点击首个（非末尾）标签页的关闭按钮，验证遍历期间不会因原地缩容触发 nil 指针崩溃
+	closeTabLabel := i18n.T(i18n.LangZH, i18n.CloseTab)
+	if err := tt.Click(closeTabLabel); err != nil {
+		t.Fatalf("click first tab close button: %v", err)
+	}
+	tt.Frame()
+	if len(state.Tabs) != 2 {
+		t.Fatalf("expected 2 tabs after closing first tab, got %d", len(state.Tabs))
+	}
+	if state.Tabs[0].ID != id2 || state.Tabs[1].ID != id3 {
+		t.Fatalf("expected remaining tabs [%d, %d], got [%d, %d]", id2, id3, state.Tabs[0].ID, state.Tabs[1].ID)
+	}
+	if state.Tabs[0].ID == id1 {
+		t.Fatalf("expected first tab %d to be closed", id1)
+	}
+
+	// 再次关闭当前首个（非末尾）标签页，确保仅剩最后一个标签页且渲染正常
+	if err := tt.Click(closeTabLabel); err != nil {
+		t.Fatalf("click second tab close button: %v", err)
+	}
+	tt.Frame()
+	if len(state.Tabs) != 1 || state.Tabs[0].ID != id3 {
+		t.Fatalf("expected only last tab %d remaining, got %+v", id3, state.Tabs)
+	}
+}
