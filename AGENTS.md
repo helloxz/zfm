@@ -15,13 +15,14 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 ```
 
 ## 3. 目录架构与职责边界
-- `cmd/zfm/`：程序入口、原生窗口配置（`TitleBarHidden`）与系统主题同步。
-- `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState`），**禁止引入 UI 渲染依赖**。
-- `internal/fsops/`：异步目录扫描、排序过滤、文件增删改查与复制/移动队列（M2+）。
-- `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、默认打开等）。
+- `cmd/zfm/`：程序入口、原生窗口配置（`TitleBarHidden`）、偏好加载/异步落盘与系统主题同步。
+- `internal/config/`：轻量用户偏好持久化（主题、语言、视图模式、隐藏文件，原子写入 `prefs.json`）。
+- `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState` / 异步操作队列），**禁止引入 UI 渲染依赖**。
+- `internal/fsops/`：分批可取消目录扫描、低分配排序过滤、文件增删改查与流式复制/移动。
+- `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、隐藏文件、默认打开）。
 - `internal/theme/`：暗色/亮色语义色板单例（零帧分配）。
 - `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
-- `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `settings_modal` / `widgets` 拆分）。
+- `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `filelist` / `filegrid` / `context_menu` / `settings_modal` / `confirm_modal` / `widgets` 拆分）。
 - `assets/icons/`：`go:embed` 内嵌精简 SVG 图标，全局 `sync.Once` 一次解析复用。
 
 ### 二期双栏预留约定

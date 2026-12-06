@@ -113,6 +113,8 @@ type PaneState struct {
 	cancelLoad  context.CancelFunc
 	filterSeq   uint64
 	filterTimer *time.Timer
+	crumbPath   string
+	crumbs      []Breadcrumb
 }
 
 // NewPaneState 创建并初始化单个浏览面板状态。
@@ -142,6 +144,7 @@ func (p *PaneState) dispose() {
 	p.Entries = nil
 	p.Visible = nil
 	p.History = nil
+	p.crumbs = nil
 }
 
 // CanBack 返回是否可以后退。
@@ -164,7 +167,11 @@ func (p *PaneState) DisplayName() string {
 }
 
 // Breadcrumbs 将当前路径拆分为有序面包屑片段，供路径栏渲染与跳转。
+// 按路径缓存解析结果，渲染帧内重复调用零分配。
 func (p *PaneState) Breadcrumbs() []Breadcrumb {
+	if p.crumbPath == p.Path && p.crumbs != nil {
+		return p.crumbs
+	}
 	clean := filepath.Clean(p.Path)
 	vol := filepath.VolumeName(clean)
 	rest := strings.TrimPrefix(clean, vol)
@@ -179,25 +186,26 @@ func (p *PaneState) Breadcrumbs() []Breadcrumb {
 		rest = strings.TrimPrefix(rest, string(filepath.Separator))
 	}
 
-	if rest == "" {
-		return crumbs
-	}
-	parts := strings.Split(rest, string(filepath.Separator))
-	cur := ""
-	if len(crumbs) > 0 {
-		cur = crumbs[0].Path
-	}
-	for _, part := range parts {
-		if part == "" {
-			continue
+	if rest != "" {
+		parts := strings.Split(rest, string(filepath.Separator))
+		cur := ""
+		if len(crumbs) > 0 {
+			cur = crumbs[0].Path
 		}
-		if cur == "" {
-			cur = part
-		} else {
-			cur = filepath.Join(cur, part)
+		for _, part := range parts {
+			if part == "" {
+				continue
+			}
+			if cur == "" {
+				cur = part
+			} else {
+				cur = filepath.Join(cur, part)
+			}
+			crumbs = append(crumbs, Breadcrumb{Label: part, Path: cur})
 		}
-		crumbs = append(crumbs, Breadcrumb{Label: part, Path: cur})
 	}
+	p.crumbPath = p.Path
+	p.crumbs = crumbs
 	return crumbs
 }
 
@@ -260,12 +268,13 @@ type AppState struct {
 	HomeDir string
 
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
-	asyncMu    sync.Mutex
-	pending    []loadResult
-	pendingOps []opResult
-	toasts     []ToastNotice
-	onWake     func()
-	loadGroup  sync.WaitGroup
+	asyncMu       sync.Mutex
+	pending       []loadResult
+	pendingOps    []opResult
+	toasts        []ToastNotice
+	onWake        func()
+	onPrefsChange func()
+	loadGroup     sync.WaitGroup
 }
 
 // NewAppState 构建默认应用状态，自动探测当前用户主目录与系统卷/盘符。
@@ -306,6 +315,17 @@ func (s *AppState) SetOnWake(fn func()) {
 	s.asyncMu.Lock()
 	s.onWake = fn
 	s.asyncMu.Unlock()
+}
+
+// SetOnPrefsChange 注册用户偏好变更回调（主题、语言、视图模式、隐藏文件），供入口层异步落盘保存。
+func (s *AppState) SetOnPrefsChange(fn func()) {
+	s.onPrefsChange = fn
+}
+
+func (s *AppState) notifyPrefsChange() {
+	if s.onPrefsChange != nil {
+		s.onPrefsChange()
+	}
 }
 
 // RefreshVolumes 重新枚举当前系统的磁盘卷/盘符。
@@ -647,7 +667,11 @@ func (s *AppState) SetViewMode(mode ViewMode) {
 	if p := s.ActivePane(); p != nil && p.RenamingPath != "" {
 		s.CancelRename()
 	}
+	if s.ViewMode == mode {
+		return
+	}
 	s.ViewMode = mode
+	s.notifyPrefsChange()
 }
 
 // ToggleHidden 切换隐藏文件显示开关，并刷新所有已打开标签页的内存过滤快照。
@@ -658,26 +682,37 @@ func (s *AppState) ToggleHidden() {
 			p.RebuildVisible(s.ShowHidden)
 		}
 	}
+	s.notifyPrefsChange()
 }
 
 // SetLang 直接设置界面语言。
 func (s *AppState) SetLang(lang i18n.Lang) {
+	if s.Lang == lang {
+		return
+	}
 	s.Lang = lang
+	s.notifyPrefsChange()
 }
 
 // ToggleLang 切换中英文界面语言。
 func (s *AppState) ToggleLang() {
 	s.Lang = i18n.Toggle(s.Lang)
+	s.notifyPrefsChange()
 }
 
 // SetThemeMode 设置主题模式（跟随系统 / 亮色 / 暗色）。
 func (s *AppState) SetThemeMode(mode theme.Mode) {
+	if s.ThemeMode == mode {
+		return
+	}
 	s.ThemeMode = mode
+	s.notifyPrefsChange()
 }
 
 // ToggleTheme 在暗色与亮色之间切换。
 func (s *AppState) ToggleTheme(curDark bool) {
 	s.ThemeMode = theme.ToggleDarkLight(curDark)
+	s.notifyPrefsChange()
 }
 
 // ToggleSettings 打开或关闭设置弹窗。

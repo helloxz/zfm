@@ -163,11 +163,14 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 	ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
 		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
 			crumbs := pane.Breadcrumbs()
-			// 深层路径超过 5 级时自动折叠中间段为 "…"，保证末级与近期父目录始终一目了然
+			// 深层路径超过 5 级时用栈数组折叠中间段为 "…"，零堆分配且始终展示末级与近期父目录
 			const maxVisibleCrumbs = 5
+			var collapsedBuf [4]core.Breadcrumb
 			collapsed := false
 			if len(crumbs) > maxVisibleCrumbs {
-				crumbs = append([]core.Breadcrumb{crumbs[0]}, crumbs[len(crumbs)-3:]...)
+				collapsedBuf[0] = crumbs[0]
+				copy(collapsedBuf[1:], crumbs[len(crumbs)-3:])
+				crumbs = collapsedBuf[:]
 				collapsed = true
 			}
 			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {

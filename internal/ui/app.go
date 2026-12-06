@@ -150,27 +150,37 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 		pv.dirMemory = make(map[string]dirScrollPos, 8)
 	}
 
-	pos := pv.dirMemory[pane.Path]
-	pv.memTick++
-	pos.lastUsed = pv.memTick
+	prev, exists := pv.dirMemory[pane.Path]
+	next := prev
 
 	if mode == core.ViewGrid {
-		pos.gridScrollY = pv.gridScroll.Y
+		next.gridScrollY = pv.gridScroll.Y
 	} else {
 		first, _ := pv.table.Visible()
 		if first >= 0 && first < len(pane.Visible) {
-			pos.anchorIdx = first
-			pos.anchorPath = pane.Visible[first].Path
+			next.anchorIdx = first
+			next.anchorPath = pane.Visible[first].Path
 		}
 	}
 
 	if pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
-		pos.selectedPath = pane.Visible[pane.SelectedRow].Path
+		next.selectedPath = pane.Visible[pane.SelectedRow].Path
 	} else {
-		pos.selectedPath = ""
+		next.selectedPath = ""
 	}
 
-	pv.dirMemory[pane.Path] = pos
+	// 静态帧若滚动位置与选中锚点均未变化，跳过 map 写入
+	if exists &&
+		next.anchorIdx == prev.anchorIdx &&
+		next.anchorPath == prev.anchorPath &&
+		next.gridScrollY == prev.gridScrollY &&
+		next.selectedPath == prev.selectedPath {
+		return
+	}
+
+	pv.memTick++
+	next.lastUsed = pv.memTick
+	pv.dirMemory[pane.Path] = next
 
 	// 严格限制每面板位置记忆上限，超出时淘汰最久未访问目录
 	if len(pv.dirMemory) > maxSavedDirPositions {
@@ -309,14 +319,7 @@ func (v *AppView) prunePaneViews() {
 	if len(v.paneViews) == 0 {
 		return
 	}
-	// 大多数帧 paneViews 数量等于活跃 Pane 数，先做快速计数避免每帧建 map
-	activeCount := 0
-	for _, tb := range v.state.Tabs {
-		activeCount += len(tb.Panes)
-	}
-	if len(v.paneViews) <= activeCount {
-		return
-	}
+	// 直接校验每个缓存键是否仍属于活跃标签页（通常仅数个键，纳秒级），确保关闭 Tab 后首帧立即释放其视图缓存
 	for id := range v.paneViews {
 		if !v.hasPane(id) {
 			delete(v.paneViews, id)
