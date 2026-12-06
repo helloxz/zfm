@@ -1,6 +1,6 @@
 # ZFM 一期设计方案与分阶段实施计划
 
-> **状态**：已签收（M1、M2 已完成，待进入 M3）  
+> **状态**：已签收（M1 ~ M4 已完成，待进入 M5）  
 > **技术栈**：Go + [MyGo](https://mygo.run) (`github.com/egoist/mygo`，纯原生 GPU 渲染 `package ui`，零 WebView、无 CGO)  
 > **目标平台**：一期优先 macOS，同时支持 Windows；Linux 延后至后续阶段。
 

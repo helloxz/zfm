@@ -1,0 +1,162 @@
+package zfmui
+
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+
+	"zfm/internal/core"
+	"zfm/internal/i18n"
+	"zfm/internal/theme"
+)
+
+// trashShortcut 返回符合各平台直觉的“移入回收站”快捷键（macOS: Cmd+Backspace, Windows: Delete）。
+func trashShortcut() (ui.Modifiers, ui.Key) {
+	if runtime.GOOS == "darwin" {
+		return ui.Cmd, ui.KeyBackspace
+	}
+	return 0, ui.KeyDelete
+}
+
+// permDeleteShortcut 返回符合各平台直觉的“永久删除”快捷键（macOS: Shift+Cmd+Backspace, Windows: Shift+Delete）。
+func permDeleteShortcut() (ui.Modifiers, ui.Key) {
+	if runtime.GOOS == "darwin" {
+		return ui.Cmd | ui.Shift, ui.KeyBackspace
+	}
+	return ui.Shift, ui.KeyDelete
+}
+
+// selectedPaths 返回当前面板所有选中条目的有序路径列表；若多选集为空则回退到当前焦点行。
+func selectedPaths(pane *core.PaneState, pv *paneViewState) []string {
+	if pane == nil || len(pane.Visible) == 0 {
+		return nil
+	}
+	if pv != nil && pv.selection.Len() > 0 {
+		out := make([]string, 0, pv.selection.Len())
+		for _, e := range pane.Visible {
+			if pv.selection.Has(e.Path) {
+				out = append(out, e.Path)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+		return []string{pane.Visible[pane.SelectedRow].Path}
+	}
+	return nil
+}
+
+// menuTargetPaths 根据右键命中的条目行决定操作目标集合：
+// 若命中行已在当前多选集中则对全部选中项生效，否则仅作用于当前命中行。
+func menuTargetPaths(pane *core.PaneState, pv *paneViewState, row int) []string {
+	if pane == nil || row < 0 || row >= len(pane.Visible) {
+		return nil
+	}
+	clicked := pane.Visible[row].Path
+	if pv != nil && pv.selection.Has(clicked) && pv.selection.Len() > 1 {
+		return selectedPaths(pane, pv)
+	}
+	return []string{clicked}
+}
+
+// buildEntryMenu 构建文件/文件夹条目的右键上下文菜单。
+func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewState, row int) {
+	if pane == nil || row < 0 || row >= len(pane.Visible) {
+		return
+	}
+	lang := v.state.Lang
+	entry := pane.Visible[row]
+	targets := menuTargetPaths(pane, pv, row)
+	single := len(targets) == 1
+
+	if m.Item(i18n.T(lang, i18n.MenuOpen)).Shortcut(0, ui.KeyEnter).Chosen() {
+		_ = v.state.OpenEntry(entry)
+	}
+	if m.Item(i18n.T(lang, i18n.MenuRename)).Shortcut(0, ui.KeyF2).Disabled(!single).Chosen() {
+		v.state.StartRename(entry.Path, entry.Name)
+	}
+
+	m.Separator()
+
+	if m.Item(i18n.T(lang, i18n.MenuCopy)).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
+		v.state.CopyPaths(targets)
+	}
+	if m.Item(i18n.T(lang, i18n.MenuCut)).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+		v.state.CutPaths(targets)
+	}
+	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
+		v.state.PasteIntoCurrent()
+	}
+
+	m.Separator()
+
+	tMod, tKey := trashShortcut()
+	if m.Item(i18n.T(lang, i18n.MenuMoveToTrash)).Shortcut(tMod, tKey).Chosen() {
+		v.state.TrashPaths(targets)
+	}
+	pMod, pKey := permDeleteShortcut()
+	if m.Item(i18n.T(lang, i18n.MenuDeletePerm)).Danger().Shortcut(pMod, pKey).Chosen() {
+		v.state.RequestPermanentDelete(targets)
+	}
+}
+
+// buildBackgroundMenu 构建目录空白区域的右键上下文菜单。
+func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
+	lang := v.state.Lang
+	if m.Item(i18n.T(lang, i18n.NewFolder)).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
+		v.state.CreateNewFolder()
+	}
+	if m.Item(i18n.T(lang, i18n.NewFile)).Chosen() {
+		v.state.CreateNewFile()
+	}
+
+	m.Separator()
+
+	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
+		v.state.PasteIntoCurrent()
+	}
+	if m.Item(i18n.T(lang, i18n.RefreshDir)).Shortcut(ui.Cmd, ui.KeyR).Chosen() {
+		v.state.RefreshCurrent()
+	}
+}
+
+// renderRenameInput 渲染列表或网格视图中的行内重命名输入框：
+// 支持回车提交、Esc 取消，以及点击外部区域或失去焦点时自动提交并释放输入态。
+func (v *AppView) renderRenameInput(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState, centered bool) {
+	ti := ui.TextInput(c.Key("inline-rename"), &pane.RenameInput).
+		Bind(&pv.renameHandle).
+		Height(26).
+		Padding(0, 6).
+		Radius(5).
+		Background(pal.CanvasBg).
+		Border(1, pal.Accent).
+		FontSize(12).
+		Grow(1).
+		MinWidth(0).
+		Label(i18n.T(v.state.Lang, i18n.MenuRename))
+	if centered {
+		ti.TextAlign(ui.Center)
+	}
+
+	// 首次显示本输入框时自动聚焦并全选，当帧不触发失焦提交
+	if pane.FocusRename {
+		pane.FocusRename = false
+		pv.renameHandle.SelectAll(c)
+		return
+	}
+
+	if ti.Submitted() {
+		v.state.CommitRename()
+		return
+	}
+	if c.Shortcut(0, ui.KeyEscape) {
+		v.state.CancelRename()
+		return
+	}
+	// 点击其他文件/空白区（PressedOutside）或键盘焦点离开（FocusLeft）时，提交重命名并立即释放状态
+	if ti.PressedOutside() || ti.FocusLeft() {
+		v.state.CommitRename()
+	}
+}

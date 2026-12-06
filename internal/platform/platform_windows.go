@@ -11,11 +11,12 @@ import (
 )
 
 var (
-	kernel32               = syscall.NewLazyDLL("kernel32.dll")
-	procGetLogicalDrives   = kernel32.NewProc("GetLogicalDrives")
-	procGetVolumeInfoW     = kernel32.NewProc("GetVolumeInformationW")
-	shell32                = syscall.NewLazyDLL("shell32.dll")
-	procShellExecuteW      = shell32.NewProc("ShellExecuteW")
+	kernel32             = syscall.NewLazyDLL("kernel32.dll")
+	procGetLogicalDrives = kernel32.NewProc("GetLogicalDrives")
+	procGetVolumeInfoW   = kernel32.NewProc("GetVolumeInformationW")
+	shell32              = syscall.NewLazyDLL("shell32.dll")
+	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
+	procSHFileOperationW = shell32.NewProc("SHFileOperationW")
 )
 
 // RootDir 返回 Windows 默认系统盘根目录。
@@ -108,6 +109,52 @@ func OpenDefault(path string) error {
 			return nil
 		}
 		return callErr
+	}
+	return nil
+}
+
+// TrashDir 在 Windows 下返回空（Windows 回收站为虚拟 Shell 文件夹，通过 OpenTrash 打开）。
+func TrashDir() string {
+	return ""
+}
+
+// shFileOpStructW 对应 Win32 SHFILEOPSTRUCTW，用于无 CGO 将文件送入系统回收站。
+type shFileOpStructW struct {
+	hwnd                  uintptr
+	wFunc                 uint32
+	pFrom                 *uint16
+	pTo                   *uint16
+	fFlags                uint16
+	fAnyOperationsAborted int32
+	hNameMappings         uintptr
+	lpszProgressTitle     *uint16
+}
+
+func moveToTrashFallback(path string) error {
+	utf16, err := syscall.UTF16FromString(path)
+	if err != nil {
+		return err
+	}
+	// SHFileOperationW 要求 pFrom 以双 NUL 结尾
+	utf16 = append(utf16, 0)
+	const (
+		foDelete          = 0x0003
+		fofSilent         = 0x0004
+		fofNoConfirmation = 0x0010
+		fofAllowUndo      = 0x0040
+		fofNoErrorUI      = 0x0400
+	)
+	op := shFileOpStructW{
+		wFunc:  foDelete,
+		pFrom:  &utf16[0],
+		fFlags: fofAllowUndo | fofNoConfirmation | fofSilent | fofNoErrorUI,
+	}
+	r1, _, callErr := procSHFileOperationW.Call(uintptr(unsafe.Pointer(&op)))
+	if r1 != 0 {
+		if callErr != nil && callErr != syscall.Errno(0) {
+			return callErr
+		}
+		return fmt.Errorf("SHFileOperationW failed with code %d", r1)
 	}
 	return nil
 }

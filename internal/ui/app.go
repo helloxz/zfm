@@ -7,14 +7,188 @@ import (
 	"zfm/internal/theme"
 )
 
-// paneViewState 保存单个 Pane 在 UI 层的瞬态控件状态（滚动、多选、列宽、路径输入框句柄）。
+// dirScrollPos 记录单个目录离开时的视口滚动位置与选中锚点，用于返回/前进/回到上级时恢复位置。
+type dirScrollPos struct {
+	anchorPath   string  // 详细列表视口首行锚点路径
+	anchorIdx    int     // 详细列表视口首行索引兜底
+	gridScrollY  float32 // 网格视图精确像素滚动位置
+	selectedPath string  // 离开目录时的选中条目路径
+	lastUsed     uint64  // LRU 序号，用于限制每个面板最多缓存 32 个目录位置
+}
+
+const maxSavedDirPositions = 32
+
+// paneViewState 保存单个 Pane 在 UI 层的瞬态控件状态（列表/网格滚动、共享多选、列宽、输入框句柄与路径索引）。
 // 独立于 core.PaneState，保证 core 层零 UI 依赖；关闭 Tab 时同步清理以释放内存。
 type paneViewState struct {
-	table          ui.ListState
-	selection      ui.Selection[string]
-	sort           ui.SortOrder
-	pathHandle     ui.Handle
-	lastNavVersion uint64
+	table              ui.ListState
+	grid               ui.GridState
+	gridScroll         ui.ScrollState
+	selection          ui.Selection[string]
+	sort               ui.SortOrder
+	pathHandle         ui.Handle
+	searchHandle       ui.Handle
+	renameHandle       ui.Handle
+	lastNavVersion     uint64
+	lastVersion        uint64
+	lastViewMode       core.ViewMode
+	activePath         string                  // 当前屏幕实际渲染的目录路径
+	pendingRestorePath string                  // 等待异步加载完成后恢复滚动位置的目录路径
+	dirMemory          map[string]dirScrollPos // 有界目录滚动位置记忆表
+	memTick            uint64
+	// entryIndex 仅在 pane.Version 变化时重建一次，使状态栏统计选中大小保持 O(已选数) 而非每帧扫描全目录。
+	entryIndex map[string]int
+}
+
+// selectedStats 在 O(已选数量) 内计算当前可视列表中被选中条目的数量与文件总字节数。
+func (pv *paneViewState) selectedStats(pane *core.PaneState) (count int, totalBytes int64) {
+	if pane == nil || pv.selection.Len() == 0 {
+		return 0, 0
+	}
+	if pv.lastVersion != pane.Version || pv.entryIndex == nil {
+		pv.rebuildIndex(pane)
+	}
+	for path := range pv.selection.All() {
+		idx, ok := pv.entryIndex[path]
+		if !ok || idx >= len(pane.Visible) {
+			continue
+		}
+		e := pane.Visible[idx]
+		count++
+		if !e.IsDir {
+			totalBytes += e.Size
+		}
+	}
+	return count, totalBytes
+}
+
+func (pv *paneViewState) rebuildIndex(pane *core.PaneState) {
+	pv.lastVersion = pane.Version
+	if len(pane.Visible) == 0 {
+		clear(pv.entryIndex)
+		return
+	}
+	if pv.entryIndex == nil {
+		pv.entryIndex = make(map[string]int, len(pane.Visible))
+	} else {
+		clear(pv.entryIndex)
+	}
+	for i, e := range pane.Visible {
+		pv.entryIndex[e.Path] = i
+	}
+}
+
+// prepareScrollForRender 在目录异步加载完成后执行一次性的位置与选中态恢复。
+// 返回 true 表示本帧刚下发滚动恢复请求，调用方应跳过本帧末的 recordScroll，待布局生效后再采样。
+func (pv *paneViewState) prepareScrollForRender(pane *core.PaneState, mode core.ViewMode) bool {
+	if pane == nil || pane.Loading || len(pane.Visible) == 0 {
+		return false
+	}
+	if pv.pendingRestorePath != "" && pv.pendingRestorePath == pane.Path {
+		pos, ok := pv.dirMemory[pane.Path]
+		pv.pendingRestorePath = ""
+		pv.activePath = pane.Path
+		if !ok {
+			return false
+		}
+
+		// 重建当前目录路径索引，O(1) 定位锚点行与之前选中的文件夹
+		if pv.lastVersion != pane.Version || pv.entryIndex == nil {
+			pv.rebuildIndex(pane)
+		}
+
+		// 1. 恢复之前选中条目（例如进入 A1 后返回 A，A1 仍处于高亮态）
+		if pos.selectedPath != "" {
+			if idx, found := pv.entryIndex[pos.selectedPath]; found {
+				pane.SelectedRow = idx
+				pv.selection.Clear()
+				pv.selection.Add(pos.selectedPath)
+			}
+		}
+
+		// 2. 计算锚点行号（优先按条目路径匹配，目录略有增删时依然精准，否则回退到旧索引）
+		anchorIdx := pos.anchorIdx
+		if pos.anchorPath != "" {
+			if idx, found := pv.entryIndex[pos.anchorPath]; found {
+				anchorIdx = idx
+			}
+		}
+		if anchorIdx < 0 {
+			anchorIdx = 0
+		} else if anchorIdx >= len(pane.Visible) {
+			anchorIdx = len(pane.Visible) - 1
+		}
+
+		// 3. 恢复滚动位置（列表按首行锚点，网格优先精确像素 Y 偏移）
+		if mode == core.ViewGrid {
+			if pos.gridScrollY > 0 {
+				pv.gridScroll.Y = pos.gridScrollY
+			} else if anchorIdx > 0 {
+				pv.grid.ScrollTo(anchorIdx, ui.Start)
+			}
+		} else if anchorIdx > 0 {
+			pv.table.ScrollTo(anchorIdx, ui.Start)
+		}
+		return true
+	}
+
+	if pv.activePath != pane.Path {
+		pv.activePath = pane.Path
+	}
+	return false
+}
+
+// recordScroll 在每帧渲染完稳定目录后记录当前滚动位置（O(1)、零切片分配），供后续返回时恢复。
+func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) {
+	if pane == nil || pane.Loading || len(pane.Visible) == 0 {
+		return
+	}
+	if pv.activePath != pane.Path || pv.pendingRestorePath != "" {
+		return
+	}
+	if pv.dirMemory == nil {
+		pv.dirMemory = make(map[string]dirScrollPos, 8)
+	}
+
+	pos := pv.dirMemory[pane.Path]
+	pv.memTick++
+	pos.lastUsed = pv.memTick
+
+	if mode == core.ViewGrid {
+		pos.gridScrollY = pv.gridScroll.Y
+	} else {
+		first, _ := pv.table.Visible()
+		if first >= 0 && first < len(pane.Visible) {
+			pos.anchorIdx = first
+			pos.anchorPath = pane.Visible[first].Path
+		}
+	}
+
+	if pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+		pos.selectedPath = pane.Visible[pane.SelectedRow].Path
+	} else {
+		pos.selectedPath = ""
+	}
+
+	pv.dirMemory[pane.Path] = pos
+
+	// 严格限制每面板位置记忆上限，超出时淘汰最久未访问目录
+	if len(pv.dirMemory) > maxSavedDirPositions {
+		var oldestKey string
+		var oldestTick uint64 = ^uint64(0)
+		for k, v := range pv.dirMemory {
+			if k == pane.Path {
+				continue
+			}
+			if v.lastUsed < oldestTick {
+				oldestTick = v.lastUsed
+				oldestKey = k
+			}
+		}
+		if oldestKey != "" {
+			delete(pv.dirMemory, oldestKey)
+		}
+	}
 }
 
 // AppView 负责将纯业务状态（core.AppState）按方案 A 渲染为 MyGo 原生界面。
@@ -38,8 +212,15 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 // View 是 MyGo 每帧调用的声明式渲染入口。
 // 注意：渲染帧内仅读取内存状态与静态缓存，严禁执行阻塞磁盘 I/O 或高频大对象分配。
 func (v *AppView) View(c *ui.Context) {
-	// 主线程每帧先批量消费已完成的后台目录扫描结果（O(1) 队列交换，无锁阻塞）
+	// 主线程每帧先批量消费已完成的后台目录扫描、文件操作结果与 Toast 提示
 	v.state.DrainAsync()
+	for _, n := range v.state.DrainToasts() {
+		kind := "success"
+		if n.IsError {
+			kind = "error"
+		}
+		c.AddToast(ui.Toast{Title: n.Title, Description: n.Desc, Type: kind})
+	}
 
 	// 解析当前生效色板（零分配返回静态单例）并注入 MyGo 内置控件主题
 	systemDark := c.Theme().Dark
@@ -49,12 +230,24 @@ func (v *AppView) View(c *ui.Context) {
 	// 回收已关闭 Tab 对应的控件缓存
 	v.prunePaneViews()
 
-	// 处理全局导航与标签页快捷键
-	v.handleGlobalShortcuts(c)
-
 	bar := c.TitleBar()
 	pane := v.state.ActivePane()
 	pv := v.paneViewFor(pane)
+
+	// 若后台新建/重命名完成后定位了目标行，同步高亮到共享多选集并滚入视口
+	if pane != nil && pv != nil && pane.FocusRename && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+		targetPath := pane.Visible[pane.SelectedRow].Path
+		pv.selection.Clear()
+		pv.selection.Add(targetPath)
+		if v.state.ViewMode == core.ViewGrid {
+			pv.grid.ScrollIntoView(pane.SelectedRow)
+		} else {
+			pv.table.ScrollIntoView(pane.SelectedRow)
+		}
+	}
+
+	// 处理全局导航、文件操作与标签页快捷键
+	v.handleGlobalShortcuts(c, pane, pv)
 
 	// 方案 A 顶层结构：左侧通栏边栏 + 右侧一体化主工作区（顶栏 Tab + 工具栏 + 内容区 + 状态栏）
 	ui.Row(c).
@@ -76,8 +269,9 @@ func (v *AppView) View(c *ui.Context) {
 				})
 		})
 
-	// 设置弹窗覆盖层（位于顶层，支持点击遮罩或 Esc 关闭）
+	// 模态弹窗覆盖层：设置弹窗 + 永久删除二次确认弹窗
 	v.renderSettingsModal(c, pal)
+	v.renderDeleteConfirmModal(c, pal)
 }
 
 func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
@@ -86,15 +280,27 @@ func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
 	}
 	pv := v.paneViews[pane.ID]
 	if pv == nil {
-		pv = &paneViewState{lastNavVersion: pane.NavVersion}
+		pv = &paneViewState{
+			lastNavVersion: pane.NavVersion,
+			lastViewMode:   v.state.ViewMode,
+		}
 		v.paneViews[pane.ID] = pv
 	}
-	// 切换目录时清空旧目录的选中集合并复位表格状态，保留用户已调整好的列宽
+	// 切换目录时清空旧目录的选中集合：若目标目录有历史滚动记忆则等待异步加载后恢复，否则回到顶部
 	if pv.lastNavVersion != pane.NavVersion {
 		pv.lastNavVersion = pane.NavVersion
 		pv.selection.Clear()
-		cols := pv.table.Columns
-		pv.table = ui.ListState{Columns: cols}
+		clear(pv.entryIndex)
+		pv.activePath = ""
+
+		if _, remembered := pv.dirMemory[pane.Path]; remembered {
+			pv.pendingRestorePath = pane.Path
+		} else {
+			pv.pendingRestorePath = ""
+			pv.table.ScrollTo(0, ui.Start)
+			pv.grid.ScrollTo(0, ui.Start)
+			pv.gridScroll.Y = 0
+		}
 	}
 	return pv
 }
@@ -129,11 +335,11 @@ func (v *AppView) hasPane(id uint64) bool {
 	return false
 }
 
-func (v *AppView) handleGlobalShortcuts(c *ui.Context) {
+func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv *paneViewState) {
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		v.state.ToggleSettings()
 	}
-	if v.state.SettingsOpen {
+	if v.state.SettingsOpen || v.state.DeleteConfirmOpen {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyT) {
@@ -147,10 +353,51 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyL) {
 		v.state.StartEditPath()
 	}
+	if c.Shortcut(ui.Cmd, ui.KeyF) {
+		v.state.FocusSearchBox()
+	}
 	if c.Shortcut(ui.Cmd, ui.KeyR) {
 		v.state.RefreshCurrent()
 	}
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyN) {
+		v.state.CreateNewFolder()
+	}
+	if c.Shortcut(ui.Cmd, ui.Key1) {
+		v.state.SetViewMode(core.ViewList)
+	}
+	if c.Shortcut(ui.Cmd, ui.Key2) {
+		v.state.SetViewMode(core.ViewGrid)
+	}
+
+	// 当焦点位于文本输入框（路径编辑 / 过滤框 / 行内重命名）时，避免劫持复制粘贴删除等文本快捷键
+	if c.FocusTakesText() {
+		return
+	}
+
 	if c.Shortcut(ui.Cmd, ui.KeyUp) {
 		v.state.GoUpCurrent()
+	}
+	if c.Shortcut(0, ui.KeyF2) && pane != nil && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+		e := pane.Visible[pane.SelectedRow]
+		v.state.StartRename(e.Path, e.Name)
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyC) {
+		v.state.CopyPaths(selectedPaths(pane, pv))
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyX) {
+		v.state.CutPaths(selectedPaths(pane, pv))
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyV) {
+		v.state.PasteIntoCurrent()
+	}
+	// 先匹配带 Shift 的永久删除，再匹配默认移入回收站，避免修饰键顺序冲突
+	pMod, pKey := permDeleteShortcut()
+	if c.Shortcut(pMod, pKey) {
+		v.state.RequestPermanentDelete(selectedPaths(pane, pv))
+		return
+	}
+	tMod, tKey := trashShortcut()
+	if c.Shortcut(tMod, tKey) {
+		v.state.TrashPaths(selectedPaths(pane, pv))
 	}
 }

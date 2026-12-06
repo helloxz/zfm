@@ -1,6 +1,7 @@
 package zfmui
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
 
@@ -176,4 +178,347 @@ func TestAppViewM2FileBrowserAndInteractions(t *testing.T) {
 	// 9. 验证 Windows 右侧控制按钮安全区布局正常
 	tt.SetTitleBar(ui.TitleBar{Height: 42, Right: 138})
 	tt.Frame()
+}
+
+func TestAppViewM3GridViewAndFilter(t *testing.T) {
+	root, sub := makeSampleDir(t)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 1. 先在列表视图选中 main.go，然后切换到网格视图，验证选中态完整保留
+	if err := tt.Click("main.go"); err != nil {
+		t.Fatalf("click main.go in list: %v", err)
+	}
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.GridView)); err != nil {
+		t.Fatalf("switch to grid view: %v", err)
+	}
+	if state.ViewMode != core.ViewGrid {
+		t.Fatalf("expected ViewGrid")
+	}
+	pv := v.paneViewFor(state.ActivePane())
+	if !pv.selection.Has(filepath.Join(root, "main.go")) {
+		t.Fatalf("expected selection preserved after switching to grid view")
+	}
+	saveSnapshot(t, tt, "m3_dark_grid.png")
+
+	// 2. 验证 Cmd+F 实时过滤 + 状态栏显示“匹配 X / Y” + 清空过滤按钮
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Type("main")
+	if state.ActivePane().SearchQuery != "main" {
+		t.Fatalf("expected SearchQuery=main, got %q", state.ActivePane().SearchQuery)
+	}
+	if len(state.ActivePane().Visible) != 1 || state.ActivePane().Visible[0].Name != "main.go" {
+		t.Fatalf("expected only main.go visible after filter, got %+v", state.ActivePane().Visible)
+	}
+	if !tt.HasText("匹配 1 / 6 个项目") {
+		t.Fatalf("expected filtered match stats in status bar, got: %v", tt.Texts())
+	}
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.ClearSearch)); err != nil {
+		t.Fatalf("click clear search: %v", err)
+	}
+	if state.ActivePane().SearchQuery != "" || len(state.ActivePane().Visible) != 6 {
+		t.Fatalf("expected filter cleared and all 6 entries restored")
+	}
+
+	// 3. 验证网格视图中点击文件夹 + 回车可进入子目录
+	if err := tt.Click("internal"); err != nil {
+		t.Fatalf("click internal card in grid: %v", err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAsync()
+	tt.Frame()
+	if state.ActivePane().Path != sub || !tt.HasText("state.go") {
+		t.Fatalf("expected grid Enter to navigate into %q, got %q", sub, state.ActivePane().Path)
+	}
+
+	// 4. 切换回根目录并验证亮色网格视图与 Cmd+1 / Cmd+2 视图快捷键
+	state.NavigateCurrent(root)
+	state.WaitAsync()
+	state.SetThemeMode(theme.ModeLight)
+	tt.Frame()
+	saveSnapshot(t, tt, "m3_light_grid.png")
+
+	tt.Key(ui.Cmd, ui.Key1)
+	if state.ViewMode != core.ViewList {
+		t.Fatalf("expected ViewList after Cmd+1")
+	}
+	tt.Key(ui.Cmd, ui.Key2)
+	if state.ViewMode != core.ViewGrid {
+		t.Fatalf("expected ViewGrid after Cmd+2")
+	}
+}
+
+func TestAppViewM4FileOperationsAndMenus(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	trashBin := t.TempDir()
+
+	// 测试中隔离回收站处理器，不污染系统真实 ~/.Trash
+	platform.SetTrashHandler(func(p string) error {
+		return os.Rename(p, filepath.Join(trashBin, filepath.Base(p)))
+	})
+	defer platform.SetTrashHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 1. 工具栏点击「新建文件夹」-> 自动进入行内重命名 -> 输入中文名回车落盘
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.NewFolder)); err != nil {
+		t.Fatalf("click new folder: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ActivePane().RenamingPath == "" {
+		t.Fatalf("expected inline rename active after creating folder")
+	}
+	tt.Type("项目资料")
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(root, "项目资料")); err != nil {
+		t.Fatalf("expected renamed folder on disk: %v", err)
+	}
+
+	// 2. 右键 main.go -> 复制 -> 右键粘贴 -> 自动避让重名生成 "main 2.go"
+	if err := tt.RightClick("main.go"); err != nil {
+		t.Fatalf("right click main.go: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuCopy)); err != nil {
+		t.Fatalf("choose copy: %v", err)
+	}
+	if err := tt.RightClick("main.go"); err != nil {
+		t.Fatalf("right click main.go for paste: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuPaste)); err != nil {
+		t.Fatalf("choose paste: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	dupFile := filepath.Join(root, "main 2.go")
+	if _, err := os.Stat(dupFile); err != nil {
+		t.Fatalf("expected pasted file main 2.go: %v", err)
+	}
+
+	// 3. 右键 "main 2.go" -> 移入回收站（默认删除策略）
+	if err := tt.RightClick("main 2.go"); err != nil {
+		t.Fatalf("right click main 2.go: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuMoveToTrash)); err != nil {
+		t.Fatalf("choose move to trash: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(dupFile); !os.IsNotExist(err) {
+		t.Fatalf("expected main 2.go removed from dir")
+	}
+	if _, err := os.Stat(filepath.Join(trashBin, "main 2.go")); err != nil {
+		t.Fatalf("expected main 2.go moved into trash bin: %v", err)
+	}
+
+	// 4. 右键 README.md -> 永久删除… -> 弹出二次确认框 -> 确认彻底删除
+	if err := tt.RightClick("README.md"); err != nil {
+		t.Fatalf("right click README.md: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuDeletePerm)); err != nil {
+		t.Fatalf("choose permanent delete: %v", err)
+	}
+	if !state.DeleteConfirmOpen {
+		t.Fatalf("expected permanent delete confirmation modal open")
+	}
+	saveSnapshot(t, tt, "m4_dark_confirm_delete.png")
+
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.DeletePermanently)); err != nil {
+		t.Fatalf("click confirm delete: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(root, "README.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected README.md permanently deleted")
+	}
+}
+
+func TestBugfixesOverflowAndRenameBlur(t *testing.T) {
+	root := t.TempDir()
+	longName := "SuperLongEnglishFolder20261206_v9876543210"
+	longName2 := "alphaBetaGamma1234567890_project_release"
+	for _, d := range []string{"Downloads", "go", longName, longName2} {
+		if err := os.Mkdir(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "go", "hello.go"), []byte("package main"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.SetViewMode(core.ViewGrid)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 1. 截屏验证长英文+数字文件夹名在网格视图中不会溢出卡片宽度
+	saveSnapshot(t, tt, "bugfix_grid_overflow.png")
+
+	// 2. 网格视图中右键 Downloads -> 重命名 -> 修改名称后直接点击其他文件夹 "go"
+	if err := tt.RightClick("Downloads"); err != nil {
+		t.Fatalf("right click Downloads: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuRename)); err != nil {
+		t.Fatalf("choose rename: %v", err)
+	}
+	if state.ActivePane().RenamingPath == "" {
+		t.Fatalf("expected RenamingPath active")
+	}
+	tt.Type("Downloads_v2")
+	// 点击其他文件夹 "go" 应自动提交重命名、释放输入框并选中 "go"
+	if err := tt.Click("go"); err != nil {
+		t.Fatalf("click go while renaming: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if state.ActivePane().RenamingPath != "" {
+		t.Fatalf("expected rename input released after clicking another folder, still %q", state.ActivePane().RenamingPath)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Downloads_v2")); err != nil {
+		t.Fatalf("expected Downloads renamed to Downloads_v2 on blur: %v", err)
+	}
+
+	// 3. 释放后点击并回车应能正常进入 "go" 文件夹
+	if err := tt.Click("go"); err != nil {
+		t.Fatalf("click go after rename: %v", err)
+	}
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ActivePane().Path != filepath.Join(root, "go") || !tt.HasText("hello.go") {
+		t.Fatalf("expected entered go folder showing hello.go, got path=%q", state.ActivePane().Path)
+	}
+}
+
+func TestScrollPositionRestoredOnBack(t *testing.T) {
+	root := t.TempDir()
+	// 创建 120 个文件夹以便产生足够长的可滚动列表与网格
+	for i := range 120 {
+		dir := filepath.Join(root, fmt.Sprintf("folder_%03d", i))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targetSub := filepath.Join(root, "folder_060")
+	if err := os.WriteFile(filepath.Join(targetSub, "inside.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 场景 1：详细列表视图滚到 B1 -> 进入 folder_060 -> 点击返回 -> 恢复至 B1
+	t.Run("list-view", func(t *testing.T) {
+		state := core.NewAppStateWithPath(root)
+		state.SetViewMode(core.ViewList)
+		state.WaitAllAsync()
+
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.Frame()
+
+		pv := v.paneViewFor(state.ActivePane())
+		pv.table.ScrollTo(55, ui.Start)
+		tt.Frame()
+		tt.Frame()
+
+		beforeFirst, _ := pv.table.Visible()
+		if beforeFirst < 40 {
+			t.Fatalf("expected list scrolled down near 55, got first=%d", beforeFirst)
+		}
+
+		// 进入 folder_060
+		if err := tt.Click("folder_060"); err != nil {
+			t.Fatalf("click folder_060: %v", err)
+		}
+		tt.Key(0, ui.KeyEnter)
+		state.WaitAllAsync()
+		tt.Frame()
+		if state.ActivePane().Path != targetSub {
+			t.Fatalf("expected entered %q, got %q", targetSub, state.ActivePane().Path)
+		}
+
+		// 点击返回，确认滚动位置恢复到 beforeFirst 且 folder_060 仍可见
+		if err := tt.Click(i18n.T(i18n.LangZH, i18n.Back)); err != nil {
+			t.Fatalf("click back: %v", err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+		tt.Frame()
+
+		afterFirst, _ := pv.table.Visible()
+		if afterFirst != beforeFirst {
+			t.Fatalf("expected list scroll restored to %d, got %d", beforeFirst, afterFirst)
+		}
+		if !tt.HasText("folder_060") {
+			t.Fatalf("expected folder_060 visible after returning to B1")
+		}
+	})
+
+	// 场景 2：网格视图滚到 B1 -> 进入 folder_060 -> 点击返回 -> 恢复至精确像素偏移 B1
+	t.Run("grid-view", func(t *testing.T) {
+		state := core.NewAppStateWithPath(root)
+		state.SetViewMode(core.ViewGrid)
+		state.WaitAllAsync()
+
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.Frame()
+
+		pv := v.paneViewFor(state.ActivePane())
+		pv.gridScroll.Y = 960
+		tt.Frame()
+		tt.Frame()
+
+		beforeY := pv.gridScroll.Y
+		if beforeY < 600 {
+			t.Fatalf("expected grid scrolled down, got Y=%v", beforeY)
+		}
+
+		// 进入 folder_060
+		if err := tt.Click("folder_060"); err != nil {
+			t.Fatalf("click folder_060 in grid: %v", err)
+		}
+		tt.Key(0, ui.KeyEnter)
+		state.WaitAllAsync()
+		tt.Frame()
+		if state.ActivePane().Path != targetSub {
+			t.Fatalf("expected entered %q, got %q", targetSub, state.ActivePane().Path)
+		}
+
+		// 点击返回，确认网格滚动位置恢复到 beforeY 附近（非顶部 0）
+		if err := tt.Click(i18n.T(i18n.LangZH, i18n.Back)); err != nil {
+			t.Fatalf("click back in grid: %v", err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+		tt.Frame()
+
+		afterY := pv.gridScroll.Y
+		if afterY < beforeY-20 || afterY > beforeY+20 {
+			t.Fatalf("expected grid scroll Y restored near %v, got %v", beforeY, afterY)
+		}
+		if !tt.HasText("folder_060") {
+			t.Fatalf("expected folder_060 visible in grid after returning to B1")
+		}
+	})
 }

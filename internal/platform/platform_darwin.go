@@ -3,10 +3,12 @@
 package platform
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // RootDir 返回 macOS 根目录。
@@ -61,4 +63,25 @@ func IsHidden(name, _ string) bool {
 // OpenDefault 调用 macOS 默认关联程序异步打开文件或目录。
 func OpenDefault(path string) error {
 	return exec.Command("open", path).Start()
+}
+
+// TrashDir 返回 macOS 当前用户废纸篓路径（~/.Trash）。
+func TrashDir() string {
+	return filepath.Join(HomeDir(), ".Trash")
+}
+
+// moveToTrashFallback 将文件移入 ~/.Trash（重名自动追加时间戳后缀），用于未注入宿主回调时的兜底与单测。
+func moveToTrashFallback(path string) error {
+	trashDir := TrashDir()
+	if err := os.MkdirAll(trashDir, 0o700); err != nil {
+		return err
+	}
+	base := filepath.Base(path)
+	dst := filepath.Join(trashDir, base)
+	if _, err := os.Lstat(dst); err == nil {
+		ext := filepath.Ext(base)
+		stem := strings.TrimSuffix(base, ext)
+		dst = filepath.Join(trashDir, fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext))
+	}
+	return os.Rename(path, dst)
 }

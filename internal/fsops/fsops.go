@@ -158,16 +158,29 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 // FilterAndSort 根据隐藏文件开关、搜索关键字和排序条件生成新的可视快照切片。
 // 始终保持文件夹置顶，并在主排序值相同时按不区分大小写的名称稳定兜底。
 func FilterAndSort(all []Entry, showHidden bool, query string, field SortField, asc bool) []Entry {
+	out, _ := FilterAndSortInto(nil, all, showHidden, query, field, asc)
+	return out
+}
+
+// FilterAndSortInto 复用已有切片容量执行过滤与排序，减少高频搜索输入时的堆分配；
+// 同时返回忽略搜索关键字但遵循 showHidden 的总条目数（供状态栏展示“匹配 X / Y”）。
+func FilterAndSortInto(dst, all []Entry, showHidden bool, query string, field SortField, asc bool) ([]Entry, int) {
 	if len(all) == 0 {
-		return nil
+		return nil, 0
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 
-	out := make([]Entry, 0, len(all))
+	out := dst[:0]
+	if cap(out) < len(all) && q == "" {
+		out = make([]Entry, 0, len(all))
+	}
+
+	unfilteredCount := 0
 	for _, e := range all {
 		if e.Hidden && !showHidden {
 			continue
 		}
+		unfilteredCount++
 		if q != "" && !strings.Contains(e.NameLower, q) {
 			continue
 		}
@@ -206,7 +219,7 @@ func FilterAndSort(all []Entry, showHidden bool, query string, field SortField, 
 		return c
 	})
 
-	return out
+	return out, unfilteredCount
 }
 
 // FormatSize 将字节数格式化为简洁易读的文件大小文本。

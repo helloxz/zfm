@@ -4,7 +4,32 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 )
+
+var (
+	trashMu sync.RWMutex
+	trashFn func(path string) error
+)
+
+// SetTrashHandler 允许入口层注入宿主框架的原生回收站实现（例如 mygo.Shell.TrashItem，
+// 可在 macOS 上保留 Finder“放回原处”元数据）；未注入时使用平台默认纯 Go 实现，便于单测隔离。
+func SetTrashHandler(fn func(path string) error) {
+	trashMu.Lock()
+	trashFn = fn
+	trashMu.Unlock()
+}
+
+// MoveToTrash 将单个文件或目录移入系统回收站。
+func MoveToTrash(path string) error {
+	trashMu.RLock()
+	fn := trashFn
+	trashMu.RUnlock()
+	if fn != nil {
+		return fn(path)
+	}
+	return moveToTrashFallback(path)
+}
 
 // Volume 描述系统中的一个磁盘卷或盘符（macOS 卷 / Windows 盘符）。
 type Volume struct {

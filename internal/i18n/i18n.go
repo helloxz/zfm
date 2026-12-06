@@ -58,10 +58,35 @@ const (
 	EditPath
 	PathPlaceholder
 	RefreshDir
-	GridComingSoon
+	ClearSearch
 	ItemsUnit
+	MatchedPrefix
 	SelectedPrefix
 	SelectedUnit
+	NewFile
+	DefaultFolderName
+	DefaultFileName
+	MenuOpen
+	MenuRename
+	MenuCopy
+	MenuCut
+	MenuPaste
+	MenuMoveToTrash
+	MenuDeletePerm
+	ConfirmDeleteTitle
+	ConfirmDeleteSingle
+	ConfirmDeleteMulti
+	Cancel
+	DeletePermanently
+	ToastCopied
+	ToastCut
+	ToastPasted
+	ToastMovedTrash
+	ToastDeleted
+	ToastRenamed
+	ToastInvalidName
+	ToastAlreadyExists
+	ToastOpFailed
 	keyCount
 )
 
@@ -112,10 +137,35 @@ var zhTable = [keyCount]string{
 	EditPath:           "编辑路径 (Cmd/Ctrl+L)",
 	PathPlaceholder:    "输入路径并按回车跳转...",
 	RefreshDir:         "刷新目录",
-	GridComingSoon:     "网格视图将在 M3 阶段接入，当前先使用详细列表视图",
+	ClearSearch:        "清空过滤",
 	ItemsUnit:          "个项目",
-	SelectedPrefix:     "已选",
-	SelectedUnit:       "项",
+	MatchedPrefix:       "匹配",
+	SelectedPrefix:      "已选",
+	SelectedUnit:        "项",
+	NewFile:             "新建文件",
+	DefaultFolderName:   "新建文件夹",
+	DefaultFileName:     "未命名文件.txt",
+	MenuOpen:            "打开",
+	MenuRename:          "重命名",
+	MenuCopy:            "复制",
+	MenuCut:             "剪切",
+	MenuPaste:           "粘贴",
+	MenuMoveToTrash:     "移入回收站",
+	MenuDeletePerm:      "永久删除…",
+	ConfirmDeleteTitle:  "确认永久删除？",
+	ConfirmDeleteSingle: "将被彻底删除，且无法从回收站恢复。",
+	ConfirmDeleteMulti:  "个项目将被彻底删除，且无法从回收站恢复。",
+	Cancel:              "取消",
+	DeletePermanently:   "永久删除",
+	ToastCopied:         "已复制",
+	ToastCut:            "已剪切",
+	ToastPasted:         "粘贴完成",
+	ToastMovedTrash:     "已移入回收站",
+	ToastDeleted:        "已永久删除",
+	ToastRenamed:        "重命名成功",
+	ToastInvalidName:    "文件名包含非法字符或为空",
+	ToastAlreadyExists:  "目标名称已存在",
+	ToastOpFailed:       "操作失败",
 }
 
 var enTable = [keyCount]string{
@@ -165,10 +215,35 @@ var enTable = [keyCount]string{
 	EditPath:           "Edit Path (Cmd/Ctrl+L)",
 	PathPlaceholder:    "Enter path and press Enter...",
 	RefreshDir:         "Refresh",
-	GridComingSoon:     "Grid view arrives in M3; showing Detailed List view",
+	ClearSearch:        "Clear Filter",
 	ItemsUnit:          "items",
-	SelectedPrefix:     "Selected",
-	SelectedUnit:       "items",
+	MatchedPrefix:       "Showing",
+	SelectedPrefix:      "Selected",
+	SelectedUnit:        "items",
+	NewFile:             "New File",
+	DefaultFolderName:   "New Folder",
+	DefaultFileName:     "Untitled.txt",
+	MenuOpen:            "Open",
+	MenuRename:          "Rename",
+	MenuCopy:            "Copy",
+	MenuCut:             "Cut",
+	MenuPaste:           "Paste",
+	MenuMoveToTrash:     "Move to Trash",
+	MenuDeletePerm:      "Delete Permanently…",
+	ConfirmDeleteTitle:  "Delete Permanently?",
+	ConfirmDeleteSingle: "will be permanently deleted and cannot be recovered from Trash.",
+	ConfirmDeleteMulti:  "items will be permanently deleted and cannot be recovered from Trash.",
+	Cancel:              "Cancel",
+	DeletePermanently:   "Delete",
+	ToastCopied:         "Copied",
+	ToastCut:            "Cut",
+	ToastPasted:         "Paste complete",
+	ToastMovedTrash:     "Moved to Trash",
+	ToastDeleted:        "Permanently deleted",
+	ToastRenamed:        "Renamed",
+	ToastInvalidName:    "Invalid or empty file name",
+	ToastAlreadyExists:  "A file with that name already exists",
+	ToastOpFailed:       "Operation failed",
 }
 
 // T 返回指定语言和键对应的静态文案。

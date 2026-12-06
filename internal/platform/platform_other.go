@@ -3,7 +3,9 @@
 package platform
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -25,4 +27,17 @@ func IsHidden(name, _ string) bool {
 // OpenDefault 调用 xdg-open 打开文件。
 func OpenDefault(path string) error {
 	return exec.Command("xdg-open", path).Start()
+}
+
+// TrashDir 返回 XDG 废纸篓文件目录。
+func TrashDir() string {
+	return filepath.Join(HomeDir(), ".local", "share", "Trash", "files")
+}
+
+func moveToTrashFallback(path string) error {
+	trashDir := TrashDir()
+	if err := os.MkdirAll(trashDir, 0o700); err != nil {
+		return err
+	}
+	return os.Rename(path, filepath.Join(trashDir, filepath.Base(path)))
 }

@@ -76,6 +76,9 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 							TextColor(pal.TextSecondary).
 							SingleLine()
 					})
+					if trashBtn.Clicked() {
+						v.state.OpenTrash()
+					}
 
 					if iconButton(c.Key("open-settings"), pal, icons.Settings, i18n.T(lang, i18n.Settings), 26, false) {
 						v.state.ToggleSettings()

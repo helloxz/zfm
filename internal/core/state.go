@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"zfm/assets/icons"
 	"zfm/internal/fsops"
@@ -54,10 +55,11 @@ type Breadcrumb struct {
 	Path  string
 }
 
-// loadResult 封装后台目录扫描完成后的只读结果，通过线程安全队列交回主 UI 线程应用。
+// loadResult 封装后台目录扫描或大目录防抖过滤完成后的只读结果，通过线程安全队列交回主 UI 线程应用。
 type loadResult struct {
 	paneID     uint64
 	seq        uint64
+	filterOnly bool // true 表示仅更新过滤/排序快照，不覆盖原始 Entries
 	path       string
 	showHidden bool
 	query      string
@@ -65,6 +67,7 @@ type loadResult struct {
 	sortAsc    bool
 	entries    []fsops.Entry
 	visible    []fsops.Entry
+	unfiltered int
 	err        error
 }
 
@@ -81,24 +84,35 @@ type PaneState struct {
 	SortBy  fsops.SortField
 	SortAsc bool
 
-	// 路径栏手动编辑状态
+	// 路径栏与搜索框聚焦状态
 	EditingPath    bool
 	PathInput      string
 	FocusPathInput bool // 一次性聚焦信号，渲染层消费后复位
+	FocusSearch    bool // 一次性聚焦过滤框信号（Cmd/Ctrl+F）
+
+	// 行内重命名与异步操作后自动聚焦目标
+	RenamingPath      string
+	RenameInput       string
+	FocusRename       bool
+	PendingSelectPath string // 目录刷新完成后自动选中该路径
+	PendingRenamePath string // 目录刷新完成后自动对该路径开启行内重命名
 
 	// 异步加载与目录快照（渲染帧仅只读消费 Visible，不做任何排序/过滤重计算）
-	Loading    bool
-	ErrMsg     string
-	Entries    []fsops.Entry
-	Visible    []fsops.Entry
-	Version    uint64 // 目录切换或快照更新时递增，供 UI 层按需重置滚动与选中态
-	NavVersion uint64 // 仅在路径切换时递增，用于区分切目录与排序/过滤
+	Loading         bool
+	ErrMsg          string
+	Entries         []fsops.Entry
+	Visible         []fsops.Entry
+	UnfilteredCount int    // 遵循 ShowHidden 但忽略搜索关键字的条目总数
+	Version         uint64 // 目录切换或快照更新时递增，供 UI 层按需重建索引
+	NavVersion      uint64 // 仅在路径切换时递增，用于区分切目录与排序/过滤
 
 	// 当前主选中行索引（-1 表示未选中）；多选集合由 UI 层 ui.Selection[string] 维护并按需统计
 	SelectedRow int
 
-	loadSeq    uint64
-	cancelLoad context.CancelFunc
+	loadSeq     uint64
+	cancelLoad  context.CancelFunc
+	filterSeq   uint64
+	filterTimer *time.Timer
 }
 
 // NewPaneState 创建并初始化单个浏览面板状态。
@@ -115,11 +129,15 @@ func NewPaneState(id uint64, initialPath string) *PaneState {
 	}
 }
 
-// dispose 在关闭 Tab 时立即取消未完成扫描任务并清空大对象切片引用，加速 GC 回收。
+// dispose 在关闭 Tab 时立即取消未完成扫描/防抖任务并清空大对象切片引用，加速 GC 回收。
 func (p *PaneState) dispose() {
 	if p.cancelLoad != nil {
 		p.cancelLoad()
 		p.cancelLoad = nil
+	}
+	if p.filterTimer != nil {
+		p.filterTimer.Stop()
+		p.filterTimer = nil
 	}
 	p.Entries = nil
 	p.Visible = nil
@@ -183,9 +201,14 @@ func (p *PaneState) Breadcrumbs() []Breadcrumb {
 	return crumbs
 }
 
-// RebuildVisible 在排序、过滤关键字或隐藏文件开关变化时，基于内存中的 Entries 重建可视快照。
+// RebuildVisible 在排序、过滤关键字或隐藏文件开关变化时，复用切片容量重建内存可视快照。
 func (p *PaneState) RebuildVisible(showHidden bool) {
-	p.Visible = fsops.FilterAndSort(p.Entries, showHidden, p.SearchQuery, p.SortBy, p.SortAsc)
+	if p.filterTimer != nil {
+		p.filterTimer.Stop()
+		p.filterTimer = nil
+	}
+	p.filterSeq++
+	p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(p.Visible, p.Entries, showHidden, p.SearchQuery, p.SortBy, p.SortAsc)
 	p.Version++
 	if p.SelectedRow >= len(p.Visible) {
 		p.SelectedRow = len(p.Visible) - 1
@@ -229,13 +252,20 @@ type AppState struct {
 	Lang         i18n.Lang
 	SettingsOpen bool
 
+	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗与轻量 Toast 通知
+	Clipboard          ClipboardState
+	DeleteConfirmOpen  bool
+	DeleteConfirmPaths []string
+
 	HomeDir string
 
-	// 后台目录扫描结果队列与主线程唤醒回调（避免在渲染帧内持重锁）
-	asyncMu   sync.Mutex
-	pending   []loadResult
-	onWake    func()
-	loadGroup sync.WaitGroup
+	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
+	asyncMu    sync.Mutex
+	pending    []loadResult
+	pendingOps []opResult
+	toasts     []ToastNotice
+	onWake     func()
+	loadGroup  sync.WaitGroup
 }
 
 // NewAppState 构建默认应用状态，自动探测当前用户主目录与系统卷/盘符。
@@ -395,6 +425,9 @@ func (s *AppState) NavigateCurrent(target string) {
 		return
 	}
 	p.EditingPath = false
+	p.RenamingPath = ""
+	p.RenameInput = ""
+	p.FocusRename = false
 	if clean == p.Path && p.ErrMsg == "" && !p.Loading {
 		return
 	}
@@ -411,6 +444,8 @@ func (s *AppState) NavigateCurrent(target string) {
 		p.HistoryIdx = len(p.History) - 1
 		p.Path = clean
 		p.SearchQuery = ""
+		p.Entries = nil
+		p.Visible = nil
 		p.SelectedRow = -1
 		p.NavVersion++
 	}
@@ -428,7 +463,12 @@ func (s *AppState) BackCurrent() bool {
 	p.HistoryIdx--
 	p.Path = p.History[p.HistoryIdx]
 	p.SearchQuery = ""
+	p.Entries = nil
+	p.Visible = nil
 	p.EditingPath = false
+	p.RenamingPath = ""
+	p.RenameInput = ""
+	p.FocusRename = false
 	p.SelectedRow = -1
 	p.NavVersion++
 	s.syncSidebarHighlight()
@@ -445,7 +485,12 @@ func (s *AppState) ForwardCurrent() bool {
 	p.HistoryIdx++
 	p.Path = p.History[p.HistoryIdx]
 	p.SearchQuery = ""
+	p.Entries = nil
+	p.Visible = nil
 	p.EditingPath = false
+	p.RenamingPath = ""
+	p.RenameInput = ""
+	p.FocusRename = false
 	p.SelectedRow = -1
 	p.NavVersion++
 	s.syncSidebarHighlight()
@@ -537,18 +582,71 @@ func (s *AppState) SetSort(field fsops.SortField, asc bool) {
 	p.RebuildVisible(s.ShowHidden)
 }
 
+// FocusSearchBox 触发当前面板工具栏过滤框的一次性聚焦（Cmd/Ctrl+F）。
+func (s *AppState) FocusSearchBox() {
+	if p := s.ActivePane(); p != nil {
+		p.EditingPath = false
+		p.FocusSearch = true
+	}
+}
+
+// ClearSearch 清空当前面板过滤关键字并立即恢复完整列表。
+func (s *AppState) ClearSearch() {
+	s.SetSearchQuery("")
+}
+
 // SetSearchQuery 更新当前面板过滤关键字，并重建内存可视快照。
+// 普通目录（<= 2000 项）即时零延迟过滤；超大目录采用 80ms 防抖在后台过滤，保证快速打字不卡顿。
 func (s *AppState) SetSearchQuery(query string) {
 	p := s.ActivePane()
 	if p == nil || p.SearchQuery == query {
 		return
 	}
 	p.SearchQuery = query
-	p.RebuildVisible(s.ShowHidden)
+	const debounceThreshold = 2000
+	if len(p.Entries) <= debounceThreshold || query == "" {
+		p.RebuildVisible(s.ShowHidden)
+		return
+	}
+	s.scheduleDebouncedFilter(p)
+}
+
+func (s *AppState) scheduleDebouncedFilter(p *PaneState) {
+	if p.filterTimer != nil {
+		p.filterTimer.Stop()
+	}
+	p.filterSeq++
+	paneID := p.ID
+	seq := p.filterSeq
+	entries := p.Entries // 扫描完成后的只读切片，后台并发读取安全
+	showHidden := s.ShowHidden
+	query := p.SearchQuery
+	sortBy := p.SortBy
+	sortAsc := p.SortAsc
+
+	p.filterTimer = time.AfterFunc(80*time.Millisecond, func() {
+		visible, unfiltered := fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc)
+		s.asyncMu.Lock()
+		s.pending = append(s.pending, loadResult{
+			paneID:     paneID,
+			seq:        seq,
+			filterOnly: true,
+			visible:    visible,
+			unfiltered: unfiltered,
+		})
+		wake := s.onWake
+		s.asyncMu.Unlock()
+		if wake != nil {
+			wake()
+		}
+	})
 }
 
 // SetViewMode 切换详细列表或网格视图。
 func (s *AppState) SetViewMode(mode ViewMode) {
+	if p := s.ActivePane(); p != nil && p.RenamingPath != "" {
+		s.CancelRename()
+	}
 	s.ViewMode = mode
 }
 
@@ -615,8 +713,9 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		}
 		// 过滤与排序均在后台 goroutine 提前完成，主线程拿到结果后直接替换切片指针即可。
 		var visible []fsops.Entry
+		var unfiltered int
 		if err == nil {
-			visible = fsops.FilterAndSort(entries, showHidden, query, sortBy, sortAsc)
+			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc)
 		}
 
 		s.asyncMu.Lock()
@@ -630,6 +729,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 			sortAsc:    sortAsc,
 			entries:    entries,
 			visible:    visible,
+			unfiltered: unfiltered,
 			err:        err,
 		})
 		wake := s.onWake
@@ -641,28 +741,48 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	}()
 }
 
-// DrainAsync 在主 UI 线程渲染前批量应用已完成的异步目录加载结果。
+// DrainAsync 在主 UI 线程渲染前批量应用已完成的异步目录加载与文件操作结果。
 // 自动丢弃已关闭面板或已被新导航覆盖的过期结果（通过 paneID + loadSeq 校验）。
 func (s *AppState) DrainAsync() bool {
 	s.asyncMu.Lock()
-	if len(s.pending) == 0 {
-		s.asyncMu.Unlock()
-		return false
-	}
 	batch := s.pending
 	s.pending = nil
+	ops := s.pendingOps
+	s.pendingOps = nil
 	s.asyncMu.Unlock()
 
 	applied := false
+	for _, op := range ops {
+		s.applyOpResult(op)
+		applied = true
+	}
+
 	for _, res := range batch {
 		p := s.findPane(res.paneID)
-		if p == nil || p.loadSeq != res.seq {
+		if p == nil {
+			continue
+		}
+		if res.filterOnly {
+			if p.filterSeq != res.seq {
+				continue
+			}
+			p.Visible = res.visible
+			p.UnfilteredCount = res.unfiltered
+			if p.SelectedRow >= len(p.Visible) {
+				p.SelectedRow = len(p.Visible) - 1
+			}
+			p.Version++
+			applied = true
+			continue
+		}
+		if p.loadSeq != res.seq {
 			continue
 		}
 		p.Loading = false
 		if res.err != nil {
 			p.Entries = nil
 			p.Visible = nil
+			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 		} else {
 			p.ErrMsg = ""
@@ -670,9 +790,12 @@ func (s *AppState) DrainAsync() bool {
 			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
 			if res.showHidden == s.ShowHidden && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
 				p.Visible = res.visible
+				p.UnfilteredCount = res.unfiltered
 			} else {
-				p.Visible = fsops.FilterAndSort(res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc)
+				p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(nil, res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc)
 			}
+			// 目录刷新完成后，自动定位到刚刚新建或重命名的条目并按需开启行内重命名
+			s.applyPendingFocus(p)
 		}
 		p.Version++
 		applied = true

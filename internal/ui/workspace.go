@@ -2,6 +2,7 @@ package zfmui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -13,12 +14,11 @@ import (
 )
 
 // renderWorkspace 渲染方案 A 的主内容区：
-// M2 阶段挂载虚拟化详细列表视图，M3 将在此切换网格视图。
+// 统一处理加载中、权限错误与空目录状态，并按 ViewMode 无缝切换虚拟化详细列表视图或网格视图。
 func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
 	if pane == nil {
 		return
 	}
-	lang := v.state.Lang
 
 	ui.Column(c).
 		Grow(1).
@@ -26,46 +26,127 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 		AlignItems(ui.Stretch).
 		Background(pal.CanvasBg).
 		Children(func() {
-			// M2 阶段若切换到网格视图，顶部轻量提示 M3 接入，同时继续保持详细列表可正常浏览
-			if v.state.ViewMode == core.ViewGrid {
-				ui.Row(c).
-					Height(28).
-					Padding(0, 14).
-					AlignItems(ui.Center).
-					Background(pal.AccentSoft).
-					BorderWidth(0, 0, 1, 0).
-					BorderColor(pal.Border).
-					Shrink(0).
-					Children(func() {
-						ui.Text(c, i18n.T(lang, i18n.GridComingSoon)).
-							FontSize(12).
-							TextColor(pal.TextSecondary).
-							SingleLine()
-					})
+			if v.renderWorkspaceEmptyOrError(c, pal, pane) {
+				return
 			}
 
-			v.renderFileList(c, pal, pane, pv)
-		})
-}
+			// 若目标目录存在历史滚动记忆，在其异步加载完成后一次性恢复滚动位置与选中态
+			restored := pv.prepareScrollForRender(pane, v.state.ViewMode)
 
-// renderStatusBar 渲染方案 A 底部的状态栏（与左侧底栏统一 36px 高度对齐分割线）：
-// 左侧显示当前目录项目数与选中统计，右侧提供隐藏文件快捷开关。
-func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
-	lang := v.state.Lang
-	itemCount := 0
-	var selectedCount int
-	var selectedBytes int64
-	if pane != nil {
-		itemCount = len(pane.Visible)
-		if pv != nil && pv.selection.Len() > 0 {
-			for _, e := range pane.Visible {
-				if pv.selection.Has(e.Path) {
-					selectedCount++
-					if !e.IsDir {
-						selectedBytes += e.Size
+			// 切换列表 / 网格视图时，自动将当前选中条目滚入新视图可视区域
+			if pv.lastViewMode != v.state.ViewMode {
+				pv.lastViewMode = v.state.ViewMode
+				if pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+					if v.state.ViewMode == core.ViewGrid {
+						pv.grid.ScrollIntoView(pane.SelectedRow)
+					} else {
+						pv.table.ScrollIntoView(pane.SelectedRow)
 					}
 				}
 			}
+
+			if v.state.ViewMode == core.ViewGrid {
+				v.renderFileGrid(c, pal, pane, pv)
+			} else {
+				v.renderFileList(c, pal, pane, pv)
+			}
+
+			// 持续记录当前稳定目录的视口滚动位置，恢复当帧跳过采样以避免旧布局覆盖刚恢复的位置
+			if !restored {
+				pv.recordScroll(pane, v.state.ViewMode)
+			}
+		})
+}
+
+// renderWorkspaceEmptyOrError 统一渲染加载中、错误提示与空目录占位，返回 true 表示无需继续渲染列表/网格。
+func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette, pane *core.PaneState) bool {
+	lang := v.state.Lang
+	entries := pane.Visible
+
+	if pane.Loading && len(entries) == 0 {
+		ui.Column(c).
+			Grow(1).
+			MinHeight(0).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Background(pal.CanvasBg).
+			Children(func() {
+				ui.Text(c, i18n.T(lang, i18n.LoadingDir)).
+					FontSize(13).
+					TextColor(pal.TextMuted)
+			})
+		return true
+	}
+
+	if pane.ErrMsg != "" {
+		ui.Column(c).
+			Grow(1).
+			MinHeight(0).
+			Padding(24).
+			Gap(12).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Background(pal.CanvasBg).
+			Children(func() {
+				ui.Text(c, i18n.T(lang, i18n.ReadDirError)).
+					FontSize(14).
+					Bold().
+					TextColor(pal.TextPrimary)
+				ui.Text(c, pane.ErrMsg).
+					FontSize(12).
+					TextColor(pal.TextMuted)
+				if ui.Button(c, i18n.T(lang, i18n.Retry)).Clicked() {
+					v.state.RefreshCurrent()
+				}
+			})
+		return true
+	}
+
+	if len(entries) == 0 {
+		msgKey := i18n.EmptyDir
+		if strings.TrimSpace(pane.SearchQuery) != "" {
+			msgKey = i18n.EmptyFilterDir
+		}
+		ui.Column(c).
+			Grow(1).
+			MinHeight(0).
+			Gap(10).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Background(pal.CanvasBg).
+			ContextMenu(v.buildBackgroundMenu).
+			Children(func() {
+				ui.Text(c, i18n.T(lang, msgKey)).
+					FontSize(13).
+					TextColor(pal.TextMuted)
+				if strings.TrimSpace(pane.SearchQuery) != "" {
+					if ui.Button(c, i18n.T(lang, i18n.ClearSearch)).Clicked() {
+						v.state.ClearSearch()
+					}
+				}
+			})
+		return true
+	}
+
+	return false
+}
+
+// renderStatusBar 渲染方案 A 底部的状态栏（与左侧底栏统一 36px 高度对齐分割线）：
+// 左侧显示当前目录项目数（过滤时展示匹配数/总数）与 O(已选) 统计的选中项总大小，右侧提供隐藏文件开关。
+func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
+	lang := v.state.Lang
+	itemCount := 0
+	unfiltered := 0
+	filtering := false
+	var selectedCount int
+	var selectedBytes int64
+
+	if pane != nil {
+		itemCount = len(pane.Visible)
+		unfiltered = pane.UnfilteredCount
+		filtering = strings.TrimSpace(pane.SearchQuery) != ""
+		if pv != nil && pv.selection.Len() > 0 {
+			selectedCount, selectedBytes = pv.selectedStats(pane)
 		}
 	}
 
@@ -80,12 +161,18 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.
 		Shrink(0).
 		Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				if pane != nil && pane.Loading {
+				switch {
+				case pane != nil && pane.Loading:
 					ui.Text(c, i18n.T(lang, i18n.LoadingDir)).
 						FontSize(12).
 						TextColor(pal.TextSecondary).
 						SingleLine()
-				} else {
+				case filtering:
+					ui.Text(c, fmt.Sprintf("%s %d / %d %s", i18n.T(lang, i18n.MatchedPrefix), itemCount, unfiltered, i18n.T(lang, i18n.ItemsUnit))).
+						FontSize(12).
+						TextColor(pal.TextSecondary).
+						SingleLine()
+				default:
 					ui.Text(c, fmt.Sprintf("%d %s", itemCount, i18n.T(lang, i18n.ItemsUnit))).
 						FontSize(12).
 						TextColor(pal.TextSecondary).

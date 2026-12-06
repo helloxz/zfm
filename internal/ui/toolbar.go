@@ -54,13 +54,13 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 
 			// 右侧操作组：实时过滤 + 列表/网格分段按钮 + 新建文件夹
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				// 目录快速过滤框：变更时立即重建内存可视快照
+				// 目录快速过滤框：支持 Cmd/Ctrl+F 聚焦、实时过滤、行内清空按钮与 Esc 快速清空
 				query := pane.SearchQuery
 				ui.Row(c).
-					Width(172).
+					Width(186).
 					Height(28).
-					Padding(0, 8).
-					Gap(6).
+					Padding(0, 6, 0, 8).
+					Gap(5).
 					Radius(7).
 					AlignItems(ui.Center).
 					Background(pal.SurfaceBg).
@@ -68,6 +68,7 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 					Children(func() {
 						ui.Icon(c, icons.Get(icons.Search)).FontSize(13).TextColor(pal.TextMuted)
 						searchInput := ui.TextInput(c.Key("toolbar-search"), &query).
+							Bind(&pv.searchHandle).
 							Placeholder(i18n.T(lang, i18n.SearchPlaceholder)).
 							PlaceholderColor(pal.TextMuted).
 							Background(ui.Transparent).
@@ -75,9 +76,40 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 							Padding(0).
 							FontSize(12).
 							Grow(1).
-							MinWidth(0)
+							MinWidth(0).
+							Label(i18n.T(lang, i18n.SearchPlaceholder))
+
+						if pane.FocusSearch {
+							pane.FocusSearch = false
+							pv.searchHandle.SelectAll(c)
+						}
 						if searchInput.Changed() {
 							v.state.SetSearchQuery(query)
+						}
+						if searchInput.Focused() && query != "" && c.Shortcut(0, ui.KeyEscape) {
+							v.state.ClearSearch()
+						}
+
+						if pane.SearchQuery != "" {
+							clearBtn := ui.ButtonBase(c.Key("clear-search")).
+								Width(18).
+								Height(18).
+								Radius(4).
+								AlignItems(ui.Center).
+								Justify(ui.Center).
+								Cursor(ui.CursorPointer).
+								Shrink(0).
+								Label(i18n.T(lang, i18n.ClearSearch)).
+								Tooltip(i18n.T(lang, i18n.ClearSearch))
+							if clearBtn.Hovered() {
+								clearBtn.Background(pal.SurfaceHover)
+							}
+							clearBtn.Children(func() {
+								ui.Icon(c, icons.Get(icons.Close)).FontSize(10).TextColor(pal.TextMuted)
+							})
+							if clearBtn.Clicked() {
+								v.state.ClearSearch()
+							}
 						}
 					})
 
@@ -98,7 +130,7 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 						}
 					})
 
-				// 主操作按钮：新建文件夹（M4 接入实际磁盘创建与行内重命名）
+				// 主操作按钮：新建文件夹（创建后自动选中并进入行内重命名）
 				newBtn := ui.ButtonBase(c.Key("new-folder")).
 					Height(28).
 					Padding(0, 10).
@@ -119,6 +151,9 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 						TextColor(pal.AccentText).
 						SingleLine()
 				})
+				if newBtn.Clicked() {
+					v.state.CreateNewFolder()
+				}
 			})
 		})
 }
@@ -199,13 +234,14 @@ func (v *AppView) renderPathEditor(c *ui.Context, pal *theme.Palette, pane *core
 	if pane.FocusPathInput {
 		pane.FocusPathInput = false
 		pv.pathHandle.SelectAll(c)
+		return
 	}
 
 	if ti.Submitted() {
 		v.state.CommitEditPath()
 		return
 	}
-	if c.Shortcut(0, ui.KeyEscape) {
+	if c.Shortcut(0, ui.KeyEscape) || ti.PressedOutside() || ti.FocusLeft() {
 		v.state.CancelEditPath()
 	}
 }
