@@ -204,8 +204,10 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 // AppView 负责将纯业务状态（core.AppState）按方案 A 渲染为 MyGo 原生界面。
 // 不直接持有底层窗口句柄，便于单元测试（ui.NewTester）与跨平台复用。
 type AppView struct {
-	state     *core.AppState
-	paneViews map[uint64]*paneViewState
+	state            *core.AppState
+	paneViews        map[uint64]*paneViewState
+	windowActiveSet  bool
+	lastWindowActive bool
 	// OnThemeChange 在用户手动切换暗/亮色时触发，供入口层同步系统窗口标题栏按钮外观。
 	OnThemeChange func(mode theme.Mode)
 }
@@ -222,6 +224,18 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 // View 是 MyGo 每帧调用的声明式渲染入口。
 // 注意：渲染帧内仅读取内存状态与静态缓存，严禁执行阻塞磁盘 I/O 或高频大对象分配。
 func (v *AppView) View(c *ui.Context) {
+	// 窗口从后台重新激活时，异步刷新系统挂载卷列表（及时感知外部新挂载的 DMG 或插拔的移动盘）
+	active := c.WindowActive()
+	if !v.windowActiveSet {
+		v.windowActiveSet = true
+		v.lastWindowActive = active
+	} else if !v.lastWindowActive && active {
+		v.lastWindowActive = true
+		v.state.RefreshVolumesAsync()
+	} else {
+		v.lastWindowActive = active
+	}
+
 	// 主线程每帧先批量消费已完成的后台目录扫描、文件操作结果与 Toast 提示
 	v.state.DrainAsync()
 	for _, n := range v.state.DrainToasts() {

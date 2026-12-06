@@ -87,6 +87,11 @@ const (
 	ToastInvalidName
 	ToastAlreadyExists
 	ToastOpFailed
+	SortBy
+	SortAscending
+	SortDescending
+	EjectVolume
+	ToastEjectFailed
 	keyCount
 )
 
@@ -166,6 +171,11 @@ var zhTable = [keyCount]string{
 	ToastInvalidName:    "文件名包含非法字符或为空",
 	ToastAlreadyExists:  "目标名称已存在",
 	ToastOpFailed:       "操作失败",
+	SortBy:              "排序方式",
+	SortAscending:       "升序",
+	SortDescending:      "降序",
+	EjectVolume:         "弹出",
+	ToastEjectFailed:    "无法弹出磁盘",
 }
 
 var enTable = [keyCount]string{
@@ -244,6 +254,11 @@ var enTable = [keyCount]string{
 	ToastInvalidName:    "Invalid or empty file name",
 	ToastAlreadyExists:  "A file with that name already exists",
 	ToastOpFailed:       "Operation failed",
+	SortBy:              "Sort By",
+	SortAscending:       "Ascending",
+	SortDescending:      "Descending",
+	EjectVolume:         "Eject",
+	ToastEjectFailed:    "Failed to eject volume",
 }
 
 // T 返回指定语言和键对应的静态文案。

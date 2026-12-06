@@ -101,44 +101,128 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title 
 		for _, entry := range entries {
 			entry := entry
 			active := v.state.SidebarSelected == entry.ID
-			item := ui.ButtonBase(c.Key(entry.ID)).
+
+			if !entry.Ejectable {
+				item := ui.ButtonBase(c.Key(entry.ID)).
+					Height(30).
+					Padding(0, 10).
+					Gap(8).
+					Radius(7).
+					AlignItems(ui.Center).
+					Cursor(ui.CursorPointer).
+					Label(entry.Label(lang))
+
+				iconColor := pal.TextMuted
+				textColor := pal.TextSecondary
+				if active {
+					item.Background(pal.AccentSoft)
+					iconColor = pal.Accent
+					textColor = pal.TextPrimary
+				} else if item.Pressed() {
+					item.Background(pal.SurfaceActive)
+				} else if item.Hovered() {
+					item.Background(pal.SurfaceHover)
+					textColor = pal.TextPrimary
+				}
+
+				item.Children(func() {
+					ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
+					t := ui.Text(c, entry.Label(lang)).
+						FontSize(13).
+						TextColor(textColor).
+						SingleLine().
+						Grow(1).
+						MinWidth(0)
+					if active {
+						t.FontWeight(500)
+					}
+				})
+
+				if item.Clicked() {
+					v.state.SelectSidebar(entry)
+				}
+				continue
+			}
+
+			// 可弹出卷（如 macOS DMG 镜像/外置磁盘）：导航区与右侧常显 ⏏ 弹出按钮并列拆分，避免点击弹出时误触发进入该卷。
+			row := ui.Row(c.Key(entry.ID)).
 				Height(30).
-				Padding(0, 10).
-				Gap(8).
+				Padding(0, 4, 0, 0).
+				Gap(2).
 				Radius(7).
 				AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).
-				Label(entry.Label(lang))
+				ContextMenu(func(m *ui.Menu) {
+					if m.Item(i18n.T(lang, i18n.EjectVolume)).Chosen() {
+						v.state.EjectVolume(entry.Path)
+					}
+				})
 
 			iconColor := pal.TextMuted
 			textColor := pal.TextSecondary
 			if active {
-				item.Background(pal.AccentSoft)
+				row.Background(pal.AccentSoft)
 				iconColor = pal.Accent
 				textColor = pal.TextPrimary
-			} else if item.Pressed() {
-				item.Background(pal.SurfaceActive)
-			} else if item.Hovered() {
-				item.Background(pal.SurfaceHover)
+			} else if row.Hovered() {
+				row.Background(pal.SurfaceHover)
 				textColor = pal.TextPrimary
 			}
 
-			item.Children(func() {
-				ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor)
-				t := ui.Text(c, entry.Label(lang)).
-					FontSize(13).
-					TextColor(textColor).
-					SingleLine().
+			row.Children(func() {
+				navBtn := ui.ButtonBase(c.Key(entry.ID + "-nav")).
 					Grow(1).
-					MinWidth(0)
-				if active {
-					t.FontWeight(500)
+					MinWidth(0).
+					Height(30).
+					Padding(0, 4, 0, 10).
+					Gap(8).
+					AlignItems(ui.Center).
+					Cursor(ui.CursorPointer).
+					Label(entry.Label(lang))
+				if !active && navBtn.Pressed() {
+					row.Background(pal.SurfaceActive)
+				}
+				navBtn.Children(func() {
+					ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
+					t := ui.Text(c, entry.Label(lang)).
+						FontSize(13).
+						TextColor(textColor).
+						SingleLine().
+						Grow(1).
+						MinWidth(0)
+					if active {
+						t.FontWeight(500)
+					}
+				})
+				if navBtn.Clicked() {
+					v.state.SelectSidebar(entry)
+				}
+
+				ejectLabel := i18n.T(lang, i18n.EjectVolume) + " " + entry.Label(lang)
+				ejectBtn := ui.ButtonBase(c.Key(entry.ID + "-eject")).
+					Width(22).
+					Height(22).
+					Radius(5).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0).
+					Cursor(ui.CursorPointer).
+					Label(ejectLabel).
+					Tooltip(i18n.T(lang, i18n.EjectVolume))
+				ejectColor := pal.TextMuted
+				if ejectBtn.Pressed() {
+					ejectBtn.Background(pal.SurfaceActive)
+					ejectColor = pal.TextPrimary
+				} else if ejectBtn.Hovered() {
+					ejectBtn.Background(pal.SurfaceActive)
+					ejectColor = pal.TextPrimary
+				}
+				ejectBtn.Children(func() {
+					ui.Icon(c, icons.Get(icons.Eject)).FontSize(12).TextColor(ejectColor)
+				})
+				if ejectBtn.Clicked() {
+					v.state.EjectVolume(entry.Path)
 				}
 			})
-
-			if item.Clicked() {
-				v.state.SelectSidebar(entry)
-			}
 		}
 	})
 }

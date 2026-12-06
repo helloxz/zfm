@@ -43,6 +43,8 @@ const (
 	Archive
 	Edit
 	Refresh
+	Eject
+	ArrowUpDown
 	iconCount
 )
 
@@ -74,6 +76,8 @@ var fileNames = [iconCount]string{
 	Archive:      "archive.svg",
 	Edit:         "edit.svg",
 	Refresh:      "refresh.svg",
+	Eject:        "eject.svg",
+	ArrowUpDown:  "arrow-up-down.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

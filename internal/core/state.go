@@ -39,6 +39,7 @@ type SidebarEntry struct {
 	CustomLabel string // 非空时优先展示自定义名称（如外置卷名或盘符卷标）
 	Icon        icons.Name
 	Group       SidebarGroup
+	Ejectable   bool // 是否支持弹出（如 macOS 挂载的 DMG / 外置盘）
 }
 
 // Label 返回当前语言下的展示名称。
@@ -262,19 +263,21 @@ type AppState struct {
 
 	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗与轻量 Toast 通知
 	Clipboard          ClipboardState
+	cutSet             map[string]struct{} // 已剪切路径集合，供渲染帧 O(1) 判断是否置灰显示
 	DeleteConfirmOpen  bool
 	DeleteConfirmPaths []string
 
 	HomeDir string
 
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
-	asyncMu       sync.Mutex
-	pending       []loadResult
-	pendingOps    []opResult
-	toasts        []ToastNotice
-	onWake        func()
-	onPrefsChange func()
-	loadGroup     sync.WaitGroup
+	asyncMu        sync.Mutex
+	pending        []loadResult
+	pendingOps     []opResult
+	toasts         []ToastNotice
+	volumesLoading bool
+	onWake         func()
+	onPrefsChange  func()
+	loadGroup      sync.WaitGroup
 }
 
 // NewAppState 构建默认应用状态，自动探测当前用户主目录与系统卷/盘符。
@@ -328,9 +331,37 @@ func (s *AppState) notifyPrefsChange() {
 	}
 }
 
-// RefreshVolumes 重新枚举当前系统的磁盘卷/盘符。
+// RefreshVolumes 重新枚举当前系统的磁盘卷/盘符（初始化或单测使用）。
 func (s *AppState) RefreshVolumes() {
-	vols := platform.Volumes()
+	s.applyVolumes(platform.Volumes())
+}
+
+// RefreshVolumesAsync 在后台 goroutine 异步刷新系统挂载卷列表（零阻塞 UI 线程，带并发去重）。
+func (s *AppState) RefreshVolumesAsync() {
+	s.asyncMu.Lock()
+	if s.volumesLoading {
+		s.asyncMu.Unlock()
+		return
+	}
+	s.volumesLoading = true
+	s.asyncMu.Unlock()
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		vols := platform.Volumes()
+		s.asyncMu.Lock()
+		s.volumesLoading = false
+		s.pendingOps = append(s.pendingOps, opResult{volumes: &vols})
+		wake := s.onWake
+		s.asyncMu.Unlock()
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+func (s *AppState) applyVolumes(vols []platform.Volume) {
 	locs := make([]SidebarEntry, 0, len(vols))
 	for _, v := range vols {
 		locs = append(locs, SidebarEntry{
@@ -340,9 +371,11 @@ func (s *AppState) RefreshVolumes() {
 			CustomLabel: v.Name,
 			Icon:        icons.HardDrive,
 			Group:       GroupLocations,
+			Ejectable:   v.Ejectable,
 		})
 	}
 	s.Locations = locs
+	s.syncSidebarHighlight()
 }
 
 // ActiveTab 返回当前激活的标签页。
@@ -436,7 +469,10 @@ func (s *AppState) CloseTab(id int) bool {
 
 // NavigateCurrent 导航当前激活面板到目标路径并触发异步加载。
 func (s *AppState) NavigateCurrent(target string) {
-	p := s.ActivePane()
+	s.navigatePane(s.ActivePane(), target)
+}
+
+func (s *AppState) navigatePane(p *PaneState, target string) {
 	if p == nil || target == "" {
 		return
 	}
@@ -537,6 +573,7 @@ func (s *AppState) RefreshCurrent() {
 	if p := s.ActivePane(); p != nil {
 		s.triggerLoad(p)
 	}
+	s.RefreshVolumesAsync()
 }
 
 // OpenEntry 打开指定文件条目：目录则进入导航，文件则交由系统默认关联程序打开。

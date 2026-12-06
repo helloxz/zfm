@@ -8,8 +8,12 @@ import (
 )
 
 var (
-	trashMu sync.RWMutex
-	trashFn func(path string) error
+	trashMu   sync.RWMutex
+	trashFn   func(path string) error
+	ejectMu   sync.RWMutex
+	ejectFn   func(path string) error
+	volumesMu sync.RWMutex
+	volumesFn func() []Volume
 )
 
 // SetTrashHandler 允许入口层注入宿主框架的原生回收站实现（例如 mygo.Shell.TrashItem，
@@ -31,11 +35,48 @@ func MoveToTrash(path string) error {
 	return moveToTrashFallback(path)
 }
 
+// SetEjectHandler 允许测试注入自定义卷弹出实现，避免触碰真实挂载卷。
+func SetEjectHandler(fn func(path string) error) {
+	ejectMu.Lock()
+	ejectFn = fn
+	ejectMu.Unlock()
+}
+
+// EjectVolume 卸载并弹出可移动磁盘或磁盘镜像卷（需在后台 goroutine 调用）。
+func EjectVolume(path string) error {
+	ejectMu.RLock()
+	fn := ejectFn
+	ejectMu.RUnlock()
+	if fn != nil {
+		return fn(path)
+	}
+	return ejectVolumePlatform(path)
+}
+
+// SetVolumesHandler 允许测试注入自定义卷枚举实现，便于隔离真实文件系统。
+func SetVolumesHandler(fn func() []Volume) {
+	volumesMu.Lock()
+	volumesFn = fn
+	volumesMu.Unlock()
+}
+
+// Volumes 枚举系统中的磁盘卷或盘符（优先使用测试注入实现，否则调用平台原生枚举）。
+func Volumes() []Volume {
+	volumesMu.RLock()
+	fn := volumesFn
+	volumesMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return listVolumesPlatform()
+}
+
 // Volume 描述系统中的一个磁盘卷或盘符（macOS 卷 / Windows 盘符）。
 type Volume struct {
-	ID   string
-	Name string
-	Path string
+	ID        string
+	Name      string
+	Path      string
+	Ejectable bool // 是否支持弹出（如 macOS 挂载的 DMG 镜像、U 盘或外置磁盘）
 }
 
 // HomeDir 返回当前用户主目录；获取失败时回退至系统根目录。

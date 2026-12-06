@@ -42,20 +42,29 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.table.CellMenu = func(m *ui.Menu, row, col int) {
 		v.buildEntryMenu(m, pane, pv, row)
 	}
+	// 为最末列（大小）的表头增加右侧留白，与下方单元格右对齐且避开滚动条
+	pv.table.HeaderCell = func(_ ui.Element, col int) {
+		if col == 3 {
+			ui.Box(c).Width(12).Shrink(0)
+		}
+	}
 
 	cols := []ui.TableColumn{
 		{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 200, Sortable: true},
 		{ID: colIDModified, Title: i18n.T(lang, i18n.ColModified), Width: 152, MinWidth: 120, Sortable: true},
 		{ID: colIDKind, Title: i18n.T(lang, i18n.ColKind), Width: 108, MinWidth: 80, Sortable: true},
-		{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 96, MinWidth: 72, Align: ui.End, Sortable: true},
+		{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 112, MinWidth: 84, Align: ui.End, Sortable: true},
 	}
 
 	tbl := ui.Table(c.Key(pane.ID), &pv.table, cols, len(entries), func(row, col int) {
 		entry := entries[row]
+		isCut := v.state.IsCutPath(entry.Path)
 		switch col {
 		case 0:
 			rowBox := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().MinWidth(0).Clip()
-			if entry.Hidden {
+			if isCut {
+				rowBox.Opacity(0.48)
+			} else if entry.Hidden {
 				rowBox.Opacity(0.62)
 			}
 			rowBox.Children(func() {
@@ -79,20 +88,31 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 			})
 		case 1:
-			ui.Text(c, entry.ModTimeText).
+			txt := ui.Text(c, entry.ModTimeText).
 				FontSize(12).
 				TextColor(pal.TextSecondary).
 				SingleLine()
+			if isCut {
+				txt.Opacity(0.48)
+			}
 		case 2:
-			ui.Text(c, entryKindLabel(lang, entry.Kind)).
+			txt := ui.Text(c, entryKindLabel(lang, entry.Kind)).
 				FontSize(12).
 				TextColor(pal.TextMuted).
 				SingleLine()
+			if isCut {
+				txt.Opacity(0.48)
+			}
 		case 3:
-			ui.Text(c, entry.SizeText).
+			txt := ui.Text(c, entry.SizeText).
 				FontSize(12).
 				TextColor(pal.TextSecondary).
 				SingleLine()
+			if isCut {
+				txt.Opacity(0.48)
+			}
+			// 与表头保持一致的右侧留白，避免滚动条出现时紧贴文件大小文字
+			ui.Box(c).Width(12).Shrink(0)
 		}
 	}).Grow(1).MinHeight(0).ContextMenu(v.buildBackgroundMenu)
 

@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,9 +15,13 @@ func RootDir() string {
 	return "/"
 }
 
-// Volumes 返回基础根卷。
-func Volumes() []Volume {
+// listVolumesPlatform 返回基础根卷。
+func listVolumesPlatform() []Volume {
 	return []Volume{{ID: "vol-root", Name: "/", Path: "/"}}
+}
+
+func ejectVolumePlatform(path string) error {
+	return fmt.Errorf("eject volume is not supported on this platform: %s", path)
 }
 
 // IsHidden 判断是否以 "." 开头。

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
@@ -36,6 +37,7 @@ type opResult struct {
 	selectPath  string
 	renamePath  string
 	clearClip   bool
+	volumes     *[]platform.Volume
 	toast       *ToastNotice
 }
 
@@ -197,12 +199,11 @@ func (s *AppState) CommitRename() {
 			paneID:      paneID,
 			refreshDirs: []string{dir},
 			selectPath:  newPath,
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastRenamed), Desc: filepath.Base(newPath)},
 		})
 	}()
 }
 
-// CopyPaths 将选中路径写入应用剪贴板（复制模式）。
+// CopyPaths 将选中路径写入应用剪贴板（复制模式，静默不弹成功 Toast）。
 func (s *AppState) CopyPaths(paths []string) {
 	if len(paths) == 0 {
 		return
@@ -211,10 +212,10 @@ func (s *AppState) CopyPaths(paths []string) {
 		Paths: slices.Clone(paths),
 		Cut:   false,
 	}
-	s.pushToast(i18n.T(s.Lang, i18n.ToastCopied), formatCountDesc(s.Lang, paths), false)
+	clear(s.cutSet)
 }
 
-// CutPaths 将选中路径写入应用剪贴板（剪切模式）。
+// CutPaths 将选中路径写入应用剪贴板（剪切模式，静默并通过条目半透明样式反馈）。
 func (s *AppState) CutPaths(paths []string) {
 	if len(paths) == 0 {
 		return
@@ -223,7 +224,23 @@ func (s *AppState) CutPaths(paths []string) {
 		Paths: slices.Clone(paths),
 		Cut:   true,
 	}
-	s.pushToast(i18n.T(s.Lang, i18n.ToastCut), formatCountDesc(s.Lang, paths), false)
+	if s.cutSet == nil {
+		s.cutSet = make(map[string]struct{}, len(paths))
+	} else {
+		clear(s.cutSet)
+	}
+	for _, p := range paths {
+		s.cutSet[p] = struct{}{}
+	}
+}
+
+// IsCutPath 在 O(1) 内判断条目是否正处于剪贴板待移动状态，供渲染帧置灰展示。
+func (s *AppState) IsCutPath(path string) bool {
+	if !s.Clipboard.Cut || len(s.cutSet) == 0 {
+		return false
+	}
+	_, ok := s.cutSet[path]
+	return ok
 }
 
 // PasteIntoCurrent 将剪贴板条目异步复制或移动到当前激活面板所在目录。
@@ -270,7 +287,6 @@ func (s *AppState) PasteIntoCurrent() {
 			refreshDirs: dirs,
 			selectPath:  first,
 			clearClip:   cut,
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastPasted), Desc: formatCountDesc(lang, created)},
 		})
 	}()
 }
@@ -362,6 +378,55 @@ func (s *AppState) ConfirmPermanentDelete() {
 	}()
 }
 
+// EjectVolume 在后台异步弹出指定的磁盘卷/DMG 镜像：
+// 若当前有标签页正位于该卷内部目录，先自动将其退回主目录避免句柄占用；完成后刷新侧边栏卷列表。
+func (s *AppState) EjectVolume(volumePath string) {
+	clean := filepath.Clean(volumePath)
+	if clean == "" || clean == platform.RootDir() {
+		return
+	}
+	// 先把停留在目标卷内的所有面板导航回主目录，避免本应用占用导致弹出失败或视图失效
+	for _, tb := range s.Tabs {
+		for _, p := range tb.Panes {
+			if isPathSameOrUnder(p.Path, clean) {
+				s.navigatePane(p, s.HomeDir)
+			}
+		}
+	}
+	lang := s.Lang
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		err := platform.EjectVolume(clean)
+		vols := platform.Volumes()
+		if err != nil {
+			s.enqueueOpResult(opResult{
+				volumes: &vols,
+				toast:   &ToastNotice{Title: i18n.T(lang, i18n.ToastEjectFailed), Desc: err.Error(), IsError: true},
+			})
+			return
+		}
+		s.enqueueOpResult(opResult{
+			volumes: &vols,
+		})
+	}()
+}
+
+// isPathSameOrUnder 判断 target 是否等于 base 或位于 base 子树内。
+func isPathSameOrUnder(target, base string) bool {
+	target = filepath.Clean(target)
+	base = filepath.Clean(base)
+	if target == base {
+		return true
+	}
+	sep := string(filepath.Separator)
+	if !strings.HasSuffix(base, sep) {
+		base += sep
+	}
+	return strings.HasPrefix(target, base)
+}
+
 // OpenTrash 打开系统废纸篓：macOS 直接导航进入 ~/.Trash，Windows 调用系统回收站壳目录。
 func (s *AppState) OpenTrash() {
 	if dir := platform.TrashDir(); dir != "" {
@@ -384,6 +449,10 @@ func (s *AppState) WaitAllAsync() {
 func (s *AppState) applyOpResult(op opResult) {
 	if op.clearClip {
 		s.Clipboard = ClipboardState{}
+		clear(s.cutSet)
+	}
+	if op.volumes != nil {
+		s.applyVolumes(*op.volumes)
 	}
 	if op.toast != nil {
 		s.asyncMu.Lock()

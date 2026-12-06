@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -400,7 +401,8 @@ func TestBugfixesOverflowAndRenameBlur(t *testing.T) {
 		t.Fatalf("expected Downloads renamed to Downloads_v2 on blur: %v", err)
 	}
 
-	// 3. 释放后点击并回车应能正常进入 "go" 文件夹
+	// 3. 释放后点击并回车应能正常进入 "go" 文件夹（推进虚拟时钟，避免与失焦点击合并为双击）
+	tt.Advance(time.Second)
 	if err := tt.Click("go"); err != nil {
 		t.Fatalf("click go after rename: %v", err)
 	}
@@ -521,4 +523,117 @@ func TestScrollPositionRestoredOnBack(t *testing.T) {
 			t.Fatalf("expected folder_060 visible in grid after returning to B1")
 		}
 	})
+}
+
+func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
+	root, sub := makeSampleDir(t)
+	dmgDir := filepath.Join(t.TempDir(), "MockInstaller")
+	if err := os.Mkdir(dmgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	mounted := true
+	platform.SetVolumesHandler(func() []platform.Volume {
+		vols := []platform.Volume{{ID: "vol-root", Name: "Macintosh HD", Path: "/", Ejectable: false}}
+		if mounted {
+			vols = append(vols, platform.Volume{ID: "vol-mock", Name: "MockInstaller", Path: dmgDir, Ejectable: true})
+		}
+		return vols
+	})
+	defer platform.SetVolumesHandler(nil)
+
+	var ejectedPath string
+	platform.SetEjectHandler(func(p string) error {
+		ejectedPath = p
+		mounted = false
+		return nil
+	})
+	defer platform.SetEjectHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.HomeDir = root
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 聚焦搜索框并截一张列表视图快照，核验搜索框光标/placeholder 无裁切、面包屑无多余按钮、大小列右侧留白、底栏排序按钮与侧边栏 ⏏ 按钮
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	saveSnapshot(t, tt, "ux_light_list_search_focus.png")
+
+	// 1. 点击面包屑末尾空白热区直接进入路径编辑并跳转
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.EditPath)); err != nil {
+		t.Fatalf("click breadcrumb edit area: %v", err)
+	}
+	if !state.ActivePane().EditingPath {
+		t.Fatalf("expected EditingPath=true after clicking breadcrumb trailing area")
+	}
+	state.ActivePane().PathInput = sub
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ActivePane().Path != sub {
+		t.Fatalf("expected navigated to %q via path editor, got %q", sub, state.ActivePane().Path)
+	}
+
+	// 切回 root 并进入网格视图，验证底部状态栏排序弹出菜单可更改排序字段与升降序
+	state.NavigateCurrent(root)
+	state.SetViewMode(core.ViewGrid)
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !tt.HasText("名称 ↑") {
+		t.Fatalf("expected status bar sort button showing 名称 ↑, got texts: %v", tt.Texts())
+	}
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
+		t.Fatalf("open status bar sort popover: %v", err)
+	}
+	saveSnapshot(t, tt, "ux_light_grid_sort_menu.png")
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.ColSize)); err != nil {
+		t.Fatalf("choose sort by size: %v", err)
+	}
+	if state.ActivePane().SortBy != fsops.SortSize || !state.ActivePane().SortAsc {
+		t.Fatalf("expected SortSize asc, got by=%v asc=%v", state.ActivePane().SortBy, state.ActivePane().SortAsc)
+	}
+	tt.Frame()
+	if !tt.HasText("大小 ↑") {
+		t.Fatalf("expected status bar sort button updated to 大小 ↑")
+	}
+
+	// 再次打开排序菜单切为降序
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
+		t.Fatalf("reopen status bar sort popover: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.SortDescending)); err != nil {
+		t.Fatalf("choose sort descending: %v", err)
+	}
+	if state.ActivePane().SortAsc {
+		t.Fatalf("expected SortAsc=false after choosing descending")
+	}
+	tt.Frame()
+	if !tt.HasText("大小 ↓") {
+		t.Fatalf("expected status bar sort button updated to 大小 ↓")
+	}
+
+	// 3. 验证侧边栏可弹出 DMG 卷常显 ⏏ 按钮，点击弹出后直接移除且不误进入卷目录
+	ejectLabel := i18n.T(i18n.LangZH, i18n.EjectVolume) + " MockInstaller"
+	if err := tt.Click(ejectLabel); err != nil {
+		t.Fatalf("click sidebar eject button %q: %v", ejectLabel, err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if ejectedPath != dmgDir {
+		t.Fatalf("expected ejected %q, got %q", dmgDir, ejectedPath)
+	}
+	if state.ActivePane().Path != root {
+		t.Fatalf("clicking eject should not navigate into dmg, got path=%q", state.ActivePane().Path)
+	}
+	if tt.HasText("MockInstaller") {
+		t.Fatalf("expected MockInstaller removed from sidebar after eject")
+	}
 }

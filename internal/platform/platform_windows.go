@@ -24,8 +24,8 @@ func RootDir() string {
 	return `C:\`
 }
 
-// Volumes 通过纯 Go 调用 Win32 GetLogicalDrives / GetVolumeInformationW 枚举可用盘符（无 CGO）。
-func Volumes() []Volume {
+// listVolumesPlatform 通过纯 Go 调用 Win32 GetLogicalDrives / GetVolumeInformationW 枚举可用盘符（无 CGO）。
+func listVolumesPlatform() []Volume {
 	mask, _, _ := procGetLogicalDrives.Call()
 	if mask == 0 {
 		return []Volume{{ID: "vol-C", Name: "Local Disk (C:)", Path: `C:\`}}
@@ -50,6 +50,11 @@ func Volumes() []Volume {
 		})
 	}
 	return out
+}
+
+// ejectVolumePlatform Windows 一期暂未开启侧边栏弹出，保留占位实现以保障跨平台编译。
+func ejectVolumePlatform(path string) error {
+	return fmt.Errorf("eject volume is not supported on windows: %s", path)
 }
 
 func volumeLabel(root string) string {

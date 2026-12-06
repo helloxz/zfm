@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
@@ -114,11 +115,55 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 
 	m.Separator()
 
+	if pane := v.state.ActivePane(); pane != nil {
+		m.Submenu(i18n.T(lang, i18n.SortBy), func(sm *ui.Menu) {
+			v.buildSortMenu(sm, pane)
+		})
+		m.Separator()
+	}
+
 	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
 		v.state.PasteIntoCurrent()
 	}
 	if m.Item(i18n.T(lang, i18n.RefreshDir)).Shortcut(ui.Cmd, ui.KeyR).Chosen() {
 		v.state.RefreshCurrent()
+	}
+}
+
+// buildSortMenu 构建排序字段与升降序菜单项，供底部状态栏排序弹出按钮与空白区右键子菜单复用。
+func (v *AppView) buildSortMenu(m *ui.Menu, pane *core.PaneState) {
+	if pane == nil {
+		return
+	}
+	lang := v.state.Lang
+	chooseField := func(f fsops.SortField) {
+		if pane.SortBy == f {
+			v.state.SetSort(f, !pane.SortAsc)
+			return
+		}
+		v.state.SetSort(f, pane.SortAsc)
+	}
+
+	if m.Item(i18n.T(lang, i18n.ColName)).Checked(pane.SortBy == fsops.SortName).Chosen() {
+		chooseField(fsops.SortName)
+	}
+	if m.Item(i18n.T(lang, i18n.ColModified)).Checked(pane.SortBy == fsops.SortModTime).Chosen() {
+		chooseField(fsops.SortModTime)
+	}
+	if m.Item(i18n.T(lang, i18n.ColKind)).Checked(pane.SortBy == fsops.SortKind).Chosen() {
+		chooseField(fsops.SortKind)
+	}
+	if m.Item(i18n.T(lang, i18n.ColSize)).Checked(pane.SortBy == fsops.SortSize).Chosen() {
+		chooseField(fsops.SortSize)
+	}
+
+	m.Separator()
+
+	if m.Item(i18n.T(lang, i18n.SortAscending)).Checked(pane.SortAsc).Chosen() {
+		v.state.SetSort(pane.SortBy, true)
+	}
+	if m.Item(i18n.T(lang, i18n.SortDescending)).Checked(!pane.SortAsc).Chosen() {
+		v.state.SetSort(pane.SortBy, false)
 	}
 }
 

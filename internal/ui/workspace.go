@@ -192,33 +192,83 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.
 				}
 			})
 
-			// 隐藏文件开关
-			hiddenBtn := ui.ButtonBase(c.Key("toggle-hidden")).
-				Height(24).
-				Padding(0, 8).
-				Gap(5).
-				Radius(5).
-				AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).
-				Label(i18n.T(lang, i18n.HiddenFiles))
-			if hiddenBtn.Hovered() {
-				hiddenBtn.Background(pal.SurfaceHover)
-			}
-			hiddenColor := pal.TextMuted
-			hiddenIcon := icons.EyeOff
-			if v.state.ShowHidden {
-				hiddenColor = pal.Accent
-				hiddenIcon = icons.Eye
-			}
-			hiddenBtn.Children(func() {
-				ui.Icon(c, icons.Get(hiddenIcon)).FontSize(12).TextColor(hiddenColor)
-				ui.Text(c, i18n.T(lang, i18n.HiddenFiles)).
-					FontSize(12).
-					TextColor(hiddenColor).
-					SingleLine()
+			// 右侧快捷辅助区：排序下拉弹出按钮 + 隐藏文件开关
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if pane != nil {
+					sortBtn := ui.ButtonBase(c.Key("status-sort")).
+						Height(24).
+						Padding(0, 8).
+						Gap(5).
+						Radius(5).
+						AlignItems(ui.Center).
+						Cursor(ui.CursorPointer).
+						Label(i18n.T(lang, i18n.SortBy)).
+						Tooltip(i18n.T(lang, i18n.SortBy))
+					if sortBtn.Hovered() {
+						sortBtn.Background(pal.SurfaceHover)
+					}
+					sortBtn.Children(func() {
+						ui.Icon(c, icons.Get(icons.ArrowUpDown)).FontSize(12).TextColor(pal.TextMuted)
+						ui.Text(c, sortButtonText(lang, pane.SortBy, pane.SortAsc)).
+							FontSize(12).
+							TextColor(pal.TextSecondary).
+							SingleLine()
+					})
+					sortBtn.PopoverMenuButton(func(m *ui.Menu) {
+						v.buildSortMenu(m, pane)
+					}, ui.PopoverMenuButtonOptions{
+						At:   ui.AnchorTopEnd,
+						Self: ui.AnchorBottomEnd,
+					})
+				}
+
+				// 隐藏文件开关
+				hiddenBtn := ui.ButtonBase(c.Key("toggle-hidden")).
+					Height(24).
+					Padding(0, 8).
+					Gap(5).
+					Radius(5).
+					AlignItems(ui.Center).
+					Cursor(ui.CursorPointer).
+					Label(i18n.T(lang, i18n.HiddenFiles))
+				if hiddenBtn.Hovered() {
+					hiddenBtn.Background(pal.SurfaceHover)
+				}
+				hiddenColor := pal.TextMuted
+				hiddenIcon := icons.EyeOff
+				if v.state.ShowHidden {
+					hiddenColor = pal.Accent
+					hiddenIcon = icons.Eye
+				}
+				hiddenBtn.Children(func() {
+					ui.Icon(c, icons.Get(hiddenIcon)).FontSize(12).TextColor(hiddenColor)
+					ui.Text(c, i18n.T(lang, i18n.HiddenFiles)).
+						FontSize(12).
+						TextColor(hiddenColor).
+						SingleLine()
+				})
+				if hiddenBtn.Clicked() {
+					v.state.ToggleHidden()
+				}
 			})
-			if hiddenBtn.Clicked() {
-				v.state.ToggleHidden()
-			}
 		})
+}
+
+func sortButtonText(lang i18n.Lang, field fsops.SortField, asc bool) string {
+	var fieldKey i18n.Key
+	switch field {
+	case fsops.SortModTime:
+		fieldKey = i18n.ColModified
+	case fsops.SortKind:
+		fieldKey = i18n.ColKind
+	case fsops.SortSize:
+		fieldKey = i18n.ColSize
+	default:
+		fieldKey = i18n.ColName
+	}
+	arrow := "↑"
+	if !asc {
+		arrow = "↓"
+	}
+	return i18n.T(lang, fieldKey) + " " + arrow
 }

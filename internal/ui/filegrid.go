@@ -42,7 +42,9 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 				v.buildEntryMenu(m, pane, pv, i)
 			})
-		if entry.Hidden {
+		if v.state.IsCutPath(entry.Path) {
+			card.Opacity(0.48)
+		} else if entry.Hidden {
 			card.Opacity(0.62)
 		}
 

@@ -1,12 +1,14 @@
 package core
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
 
@@ -136,5 +138,117 @@ func TestAppStateTabsAndToggles(t *testing.T) {
 	s.ToggleSettings()
 	if !s.SettingsOpen {
 		t.Fatalf("expected SettingsOpen=true")
+	}
+}
+
+func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
+	root := t.TempDir()
+	srcFile := filepath.Join(root, "alpha.txt")
+	if err := os.WriteFile(srcFile, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "dest")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(root)
+	s.WaitAllAsync()
+
+	// 1. 复制与粘贴成功应静默不产生 Toast
+	s.CopyPaths([]string{srcFile})
+	if toasts := s.DrainToasts(); len(toasts) != 0 {
+		t.Fatalf("expected no toast on copy, got %+v", toasts)
+	}
+	s.NavigateCurrent(sub)
+	s.WaitAllAsync()
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+	if toasts := s.DrainToasts(); len(toasts) != 0 {
+		t.Fatalf("expected no toast on paste success, got %+v", toasts)
+	}
+	if _, err := os.Stat(filepath.Join(sub, "alpha.txt")); err != nil {
+		t.Fatalf("expected pasted file in dest: %v", err)
+	}
+
+	// 2. 剪切静默且 IsCutPath 返回 true，粘贴后自动清空
+	s.NavigateCurrent(root)
+	s.WaitAllAsync()
+	s.CutPaths([]string{srcFile})
+	if toasts := s.DrainToasts(); len(toasts) != 0 {
+		t.Fatalf("expected no toast on cut, got %+v", toasts)
+	}
+	if !s.IsCutPath(srcFile) {
+		t.Fatalf("expected IsCutPath=true after cut")
+	}
+	s.NavigateCurrent(sub)
+	s.WaitAllAsync()
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+	if s.IsCutPath(srcFile) {
+		t.Fatalf("expected IsCutPath cleared after cut-paste")
+	}
+
+	// 3. 弹出卷：停留在卷内部时先自动退回主目录，成功后静默移除，失败时弹错误 Toast
+	dmgDir := filepath.Join(root, "MockDMG")
+	if err := os.Mkdir(dmgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mounted := true
+	platform.SetVolumesHandler(func() []platform.Volume {
+		vols := []platform.Volume{{ID: "vol-root", Name: "Macintosh HD", Path: "/", Ejectable: false}}
+		if mounted {
+			vols = append(vols, platform.Volume{ID: "vol-dmg", Name: "MockDMG", Path: dmgDir, Ejectable: true})
+		}
+		return vols
+	})
+	defer platform.SetVolumesHandler(nil)
+
+	var ejected string
+	var ejectErr error
+	platform.SetEjectHandler(func(p string) error {
+		ejected = p
+		if ejectErr != nil {
+			return ejectErr
+		}
+		mounted = false
+		return nil
+	})
+	defer platform.SetEjectHandler(nil)
+
+	s.RefreshVolumes()
+	if len(s.Locations) != 2 || !s.Locations[1].Ejectable {
+		t.Fatalf("expected ejectable MockDMG in Locations, got %+v", s.Locations)
+	}
+
+	// 先进入 DMG 目录，再执行弹出：应自动切回主目录并从侧边栏移除
+	s.HomeDir = root
+	s.NavigateCurrent(dmgDir)
+	s.WaitAllAsync()
+	s.EjectVolume(dmgDir)
+	s.WaitAllAsync()
+
+	if ejected != dmgDir {
+		t.Fatalf("expected EjectHandler called with %q, got %q", dmgDir, ejected)
+	}
+	if s.ActivePane().Path != root {
+		t.Fatalf("expected pane evacuated to HomeDir %q, got %q", root, s.ActivePane().Path)
+	}
+	if len(s.Locations) != 1 {
+		t.Fatalf("expected MockDMG removed from Locations after eject, got %+v", s.Locations)
+	}
+	if toasts := s.DrainToasts(); len(toasts) != 0 {
+		t.Fatalf("expected no toast on eject success, got %+v", toasts)
+	}
+
+	// 模拟卷占用导致弹出失败：应发出 Error Toast
+	mounted = true
+	ejectErr = errors.New("Volume is busy")
+	s.RefreshVolumes()
+	s.EjectVolume(dmgDir)
+	s.WaitAllAsync()
+	toasts := s.DrainToasts()
+	if len(toasts) != 1 || !toasts[0].IsError {
+		t.Fatalf("expected 1 error toast on eject failure, got %+v", toasts)
 	}
 }

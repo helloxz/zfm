@@ -54,9 +54,9 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 
 			// 右侧操作组：实时过滤 + 列表/网格分段按钮 + 新建文件夹
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-				// 目录快速过滤框：支持 Cmd/Ctrl+F 聚焦、实时过滤、行内清空按钮与 Esc 快速清空
+				// 目录快速过滤框：使用无默认边框/圆角的 TextInputBase，彻底避免默认圆角裁切光标与 placeholder
 				query := pane.SearchQuery
-				ui.Row(c).
+				searchBox := ui.Row(c).
 					Width(186).
 					Height(28).
 					Padding(0, 6, 0, 8).
@@ -64,54 +64,56 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 					Radius(7).
 					AlignItems(ui.Center).
 					Background(pal.SurfaceBg).
-					Border(1, pal.Border).
-					Children(func() {
-						ui.Icon(c, icons.Get(icons.Search)).FontSize(13).TextColor(pal.TextMuted)
-						searchInput := ui.TextInput(c.Key("toolbar-search"), &query).
-							Bind(&pv.searchHandle).
-							Placeholder(i18n.T(lang, i18n.SearchPlaceholder)).
-							PlaceholderColor(pal.TextMuted).
-							Background(ui.Transparent).
-							Border(0, ui.Transparent).
-							Padding(0).
-							FontSize(12).
-							Grow(1).
-							MinWidth(0).
-							Label(i18n.T(lang, i18n.SearchPlaceholder))
+					Border(1, pal.Border)
+				searchBox.Children(func() {
+					ui.Icon(c, icons.Get(icons.Search)).FontSize(13).TextColor(pal.TextMuted).Shrink(0)
+					searchInput := ui.TextInputBase(c.Key("toolbar-search"), &query).
+						Bind(&pv.searchHandle).
+						Placeholder(i18n.T(lang, i18n.SearchPlaceholder)).
+						PlaceholderColor(pal.TextMuted).
+						TextColor(pal.TextPrimary).
+						Padding(0, 2).
+						FontSize(12).
+						Grow(1).
+						MinWidth(0).
+						Label(i18n.T(lang, i18n.SearchPlaceholder))
 
-						if pane.FocusSearch {
-							pane.FocusSearch = false
-							pv.searchHandle.SelectAll(c)
+					if searchInput.Focused() {
+						searchBox.Border(1, pal.AccentBorder)
+					}
+					if pane.FocusSearch {
+						pane.FocusSearch = false
+						pv.searchHandle.SelectAll(c)
+					}
+					if searchInput.Changed() {
+						v.state.SetSearchQuery(query)
+					}
+					if searchInput.Focused() && query != "" && c.Shortcut(0, ui.KeyEscape) {
+						v.state.ClearSearch()
+					}
+
+					if pane.SearchQuery != "" {
+						clearBtn := ui.ButtonBase(c.Key("clear-search")).
+							Width(18).
+							Height(18).
+							Radius(4).
+							AlignItems(ui.Center).
+							Justify(ui.Center).
+							Cursor(ui.CursorPointer).
+							Shrink(0).
+							Label(i18n.T(lang, i18n.ClearSearch)).
+							Tooltip(i18n.T(lang, i18n.ClearSearch))
+						if clearBtn.Hovered() {
+							clearBtn.Background(pal.SurfaceHover)
 						}
-						if searchInput.Changed() {
-							v.state.SetSearchQuery(query)
-						}
-						if searchInput.Focused() && query != "" && c.Shortcut(0, ui.KeyEscape) {
+						clearBtn.Children(func() {
+							ui.Icon(c, icons.Get(icons.Close)).FontSize(10).TextColor(pal.TextMuted)
+						})
+						if clearBtn.Clicked() {
 							v.state.ClearSearch()
 						}
-
-						if pane.SearchQuery != "" {
-							clearBtn := ui.ButtonBase(c.Key("clear-search")).
-								Width(18).
-								Height(18).
-								Radius(4).
-								AlignItems(ui.Center).
-								Justify(ui.Center).
-								Cursor(ui.CursorPointer).
-								Shrink(0).
-								Label(i18n.T(lang, i18n.ClearSearch)).
-								Tooltip(i18n.T(lang, i18n.ClearSearch))
-							if clearBtn.Hovered() {
-								clearBtn.Background(pal.SurfaceHover)
-							}
-							clearBtn.Children(func() {
-								ui.Icon(c, icons.Get(icons.Close)).FontSize(10).TextColor(pal.TextMuted)
-							})
-							if clearBtn.Clicked() {
-								v.state.ClearSearch()
-							}
-						}
-					})
+					}
+				})
 
 				// 列表 / 网格分段切换控件
 				ui.Row(c).
@@ -160,8 +162,8 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 
 func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *core.PaneState) {
 	lang := v.state.Lang
-	ui.Row(c).Grow(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Children(func() {
-		ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
+	ui.Row(c).Grow(1).MinWidth(0).Height(28).AlignItems(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Children(func() {
 			crumbs := pane.Breadcrumbs()
 			// 深层路径超过 5 级时用栈数组折叠中间段为 "…"，零堆分配且始终展示末级与近期父目录
 			const maxVisibleCrumbs = 5
@@ -211,8 +213,19 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 			})
 		})
 
-		// 轻量路径编辑入口按钮（也可按 Cmd/Ctrl+L 触发）
-		if iconButton(c.Key("edit-path"), pal, icons.Edit, i18n.T(lang, i18n.EditPath), 26, false) {
+		// 面包屑末尾空白区域：直接点击即可进入手动路径编辑模式（无需独立编辑图标按钮，也可按 Cmd/Ctrl+L）
+		editArea := ui.ButtonBase(c.Key("edit-path-area")).
+			Grow(1).
+			MinWidth(28).
+			Height(28).
+			Radius(6).
+			Cursor(ui.CursorText).
+			Label(i18n.T(lang, i18n.EditPath)).
+			Tooltip(i18n.T(lang, i18n.EditPath))
+		if editArea.Hovered() {
+			editArea.Background(pal.SurfaceBg)
+		}
+		if editArea.Clicked() {
 			v.state.StartEditPath()
 		}
 	})

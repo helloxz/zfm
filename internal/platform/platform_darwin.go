@@ -16,9 +16,9 @@ func RootDir() string {
 	return "/"
 }
 
-// Volumes 枚举 macOS 系统卷与外置卷：
-// 优先从 /Volumes 识别指向 "/" 的系统盘名称（通常为 Macintosh HD），再列出其他已挂载卷，避免重复显示根卷。
-func Volumes() []Volume {
+// listVolumesPlatform 枚举 macOS 系统卷与外置/镜像卷：
+// 优先从 /Volumes 识别指向 "/" 的系统盘名称（通常为 Macintosh HD），再列出其他已挂载卷（标记为可弹出）。
+func listVolumesPlatform() []Volume {
 	rootName := "Macintosh HD"
 	var extras []Volume
 
@@ -37,9 +37,10 @@ func Volumes() []Volume {
 			}
 			if info, serr := os.Stat(full); serr == nil && info.IsDir() {
 				extras = append(extras, Volume{
-					ID:   "vol-" + name,
-					Name: name,
-					Path: full,
+					ID:        "vol-" + name,
+					Name:      name,
+					Path:      full,
+					Ejectable: true,
 				})
 			}
 		}
@@ -47,12 +48,45 @@ func Volumes() []Volume {
 
 	out := make([]Volume, 0, 1+len(extras))
 	out = append(out, Volume{
-		ID:   "vol-root",
-		Name: rootName,
-		Path: "/",
+		ID:        "vol-root",
+		Name:      rootName,
+		Path:      "/",
+		Ejectable: false,
 	})
 	out = append(out, extras...)
 	return out
+}
+
+// ejectVolumePlatform 在 macOS 上通过 diskutil 卸载并弹出磁盘卷（DMG 会同步 detach 镜像设备）。
+// 若遇到网络卷不支持 eject，自动回退为 diskutil unmount。
+func ejectVolumePlatform(path string) error {
+	out, err := exec.Command("diskutil", "eject", path).CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if out2, err2 := exec.Command("diskutil", "unmount", path).CombinedOutput(); err2 == nil {
+		return nil
+	} else if msg := cleanCmdOutput(out2); msg != "" {
+		if msg1 := cleanCmdOutput(out); msg1 != "" {
+			return fmt.Errorf("%s", msg1)
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	if msg := cleanCmdOutput(out); msg != "" {
+		return fmt.Errorf("%s", msg)
+	}
+	return err
+}
+
+func cleanCmdOutput(raw []byte) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
 }
 
 // IsHidden 判断文件在 macOS 下是否属于隐藏项（以 "." 开头）。
