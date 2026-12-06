@@ -809,6 +809,61 @@ func TestGridNewTabZeroLayoutShiftAndAppIcons(t *testing.T) {
 	}
 }
 
+func TestSwitchTabRestoresGridFocusAndAccent(t *testing.T) {
+	root, sub := makeSampleDir(t)
+	tabADir := filepath.Join(root, "TabA")
+	tabBDir := filepath.Join(root, "TabB")
+	publicDir := filepath.Join(tabADir, "Public")
+	otherDir := filepath.Join(tabBDir, "Other")
+	for _, d := range []string{publicDir, otherDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(publicDir, "hello.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = sub
+
+	state := core.NewAppStateWithPath(tabADir)
+	state.SetViewMode(core.ViewGrid)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 1. 在 Tab A 网格视图选中 Public
+	if err := tt.Click("Public"); err != nil {
+		t.Fatalf("select Public in TabA: %v", err)
+	}
+
+	// 2. 新建 Tab B 进入 TabB 目录并选中 Other
+	state.NewTab(tabBDir)
+	state.WaitAllAsync()
+	tt.Frame()
+	if err := tt.Click("Other"); err != nil {
+		t.Fatalf("select Other in TabB: %v", err)
+	}
+
+	// 3. 点击顶部 Tab A 切回 Tab A：网格应自动重获焦点（保持蓝色活跃选中态，而非失焦灰色）
+	if err := tt.Click("TabA"); err != nil {
+		t.Fatalf("switch back to TabA: %v", err)
+	}
+	tt.Frame()
+	saveSnapshot(t, tt, "tab_switch_grid_focused_blue.png")
+
+	// 4. 无需再次点击内容区，直接按回车应能立即进入 Public（证明焦点已自动回到网格）
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ActivePane().Path != publicDir || !tt.HasText("hello.txt") {
+		t.Fatalf("expected Enter after switching back to TabA to open Public (%q), got %q", publicDir, state.ActivePane().Path)
+	}
+}
+
 func TestTabBarCloseNonLastTabNoPanic(t *testing.T) {
 	root, _ := makeSampleDir(t)
 

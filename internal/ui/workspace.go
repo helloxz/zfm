@@ -50,9 +50,10 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 			// 若目标目录存在历史滚动记忆，在其异步加载完成后一次性恢复滚动位置与选中态
 			restored := pv.prepareScrollForRender(pane, v.state.ViewMode)
 
-			// 切换列表 / 网格视图时，自动将当前选中条目滚入新视图可视区域
+			// 切换列表 / 网格视图时，自动将当前选中条目滚入新视图可视区域并交还键盘焦点
 			if pv.lastViewMode != v.state.ViewMode {
 				pv.lastViewMode = v.state.ViewMode
+				v.focusWorkspace = true
 				if pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
 					if v.state.ViewMode == core.ViewGrid {
 						pv.grid.ScrollIntoView(pane.SelectedRow)
@@ -75,6 +76,20 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 						v.renderFileList(c, pal, pane, pv)
 					}
 				})
+
+			// 切 Tab 或切换视图后，若当前没有打开输入框或模态弹窗，将焦点交还给当前活跃的文件视图
+			if v.focusWorkspace &&
+				!pane.EditingPath &&
+				pane.RenamingPath == "" &&
+				!v.state.SettingsOpen &&
+				!v.state.DeleteConfirmOpen {
+				v.focusWorkspace = false
+				if v.state.ViewMode == core.ViewGrid {
+					v.slotGrid.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
+				} else {
+					v.slotTable.Focus(c)
+				}
+			}
 
 			// 持续记录当前稳定目录的视口滚动位置，恢复当帧跳过采样以避免旧布局覆盖刚恢复的位置
 			if !restored {

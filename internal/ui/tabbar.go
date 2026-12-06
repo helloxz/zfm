@@ -170,7 +170,7 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	folderColor := pal.TextMuted
 	textColor := pal.TextSecondary
 	if active {
-		tab.Background(pal.CanvasBg).Border(1, pal.Border)
+		tab.Background(pal.CanvasBg).Border(1, pal.Border).KeepFocus()
 		folderColor = pal.FolderColor
 		textColor = pal.TextPrimary
 	} else if tab.Hovered() {

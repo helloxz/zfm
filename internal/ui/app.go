@@ -216,6 +216,7 @@ type AppView struct {
 	slotGrid         ui.GridState
 	slotGridScroll   ui.ScrollState
 	activeSlotPaneID uint64
+	focusWorkspace   bool // 切 Tab 或切换视图后一次性将键盘焦点归还给当前文件视图
 	tabScroll        ui.ScrollState
 	lastActiveTabID  int
 	windowActiveSet  bool
@@ -356,8 +357,9 @@ func (v *AppView) syncSlotPane(pane *core.PaneState, pv *paneViewState) {
 	if pane == nil || pv == nil || v.activeSlotPaneID == pane.ID {
 		return
 	}
-	if v.activeSlotPaneID != 0 {
-		if oldPV := v.paneViews[v.activeSlotPaneID]; oldPV != nil {
+	prevPaneID := v.activeSlotPaneID
+	if prevPaneID != 0 {
+		if oldPV := v.paneViews[prevPaneID]; oldPV != nil {
 			first, _ := v.slotTable.Visible()
 			if first < 0 {
 				first = 0
@@ -366,6 +368,9 @@ func (v *AppView) syncSlotPane(pane *core.PaneState, pv *paneViewState) {
 			oldPV.savedGridScrollY = v.slotGridScroll.Y
 			oldPV.hasSavedTabScroll = true
 		}
+		// 切换/新建 Tab 后自动把键盘焦点交还给当前文件工作区（与 macOS Finder 一致）：
+		// 保持网格选中项为蓝色活跃高亮，并立即可用方向键/回车继续操作。
+		v.focusWorkspace = true
 	}
 	v.activeSlotPaneID = pane.ID
 	if pv.hasSavedTabScroll {
