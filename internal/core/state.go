@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -100,6 +101,7 @@ type PaneState struct {
 
 	// 异步加载与目录快照（渲染帧仅只读消费 Visible，不做任何排序/过滤重计算）
 	Loading         bool
+	LoadingSince    time.Time // 本次加载起始时间，供 UI 层实现短耗时防闪烁宽限期
 	ErrMsg          string
 	Entries         []fsops.Entry
 	Visible         []fsops.Entry
@@ -402,9 +404,11 @@ func (s *AppState) ActivePane() *PaneState {
 }
 
 // NewTab 新建一个标签页、切换为当前激活标签并异步加载目录内容。
+// 若新建目标与当前已就绪激活面板路径一致，先继承其只读目录快照（Visible 浅拷贝隔离）再后台静默校验，彻底消除切 Tab 瞬间的白屏跳闪。
 func (s *AppState) NewTab(path string) *Tab {
+	cur := s.ActivePane()
 	if path == "" {
-		if cur := s.ActivePane(); cur != nil && cur.Path != "" {
+		if cur != nil && cur.Path != "" {
 			path = cur.Path
 		} else {
 			path = s.HomeDir
@@ -412,6 +416,19 @@ func (s *AppState) NewTab(path string) *Tab {
 	}
 	p := NewPaneState(s.nextPaneID, path)
 	s.nextPaneID++
+
+	if cur != nil && !cur.Loading && cur.ErrMsg == "" && cur.Path == p.Path {
+		p.SortBy = cur.SortBy
+		p.SortAsc = cur.SortAsc
+		p.Entries = cur.Entries
+		if cur.SearchQuery == "" {
+			p.Visible = slices.Clone(cur.Visible)
+			p.UnfilteredCount = cur.UnfilteredCount
+			p.Version++
+		} else {
+			p.RebuildVisible(s.ShowHidden)
+		}
+	}
 
 	tb := &Tab{
 		ID:         s.nextTabID,
@@ -766,6 +783,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	p.cancelLoad = cancel
 	p.loadSeq++
 	p.Loading = true
+	p.LoadingSince = time.Now()
 	p.ErrMsg = ""
 
 	paneID := p.ID
@@ -851,6 +869,7 @@ func (s *AppState) DrainAsync() bool {
 			continue
 		}
 		p.Loading = false
+		p.LoadingSince = time.Time{}
 		if res.err != nil {
 			p.Entries = nil
 			p.Visible = nil

@@ -1,6 +1,8 @@
 package zfmui
 
 import (
+	"path/filepath"
+
 	"github.com/egoist/mygo/ui"
 
 	"zfm/assets/icons"
@@ -18,16 +20,23 @@ const (
 )
 
 // renderTabBar 渲染方案 A 的顶部一体化多标签栏：
-// 空白区域支持窗口拖拽，右侧自动预留 Windows 窗口控制按钮安全区（bar.Right），不堆放低频设置项。
+// 隐藏横向滚动条，将 "+" 新建按钮与溢出时的 "⌄" 标签页下拉列表永远固定在末尾；空白区支持窗口拖拽。
 func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
 	lang := v.state.Lang
 	topH := max(bar.Height, headerHeight)
 	rightInset := bar.Right + 10
 
+	// 当新建标签页或从下拉列表切换标签页时，自动把当前激活 Tab 滚入可视区
+	revealTabID := 0
+	if v.state.ActiveTabID != v.lastActiveTabID {
+		v.lastActiveTabID = v.state.ActiveTabID
+		revealTabID = v.state.ActiveTabID
+	}
+
 	ui.Row(c).
 		Height(topH).
 		Padding(0, rightInset, 0, 10).
-		Gap(6).
+		Gap(4).
 		AlignItems(ui.Center).
 		Background(pal.ShellBg).
 		BorderWidth(0, 0, 1, 0).
@@ -35,43 +44,116 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 		DragWindow().
 		Shrink(0).
 		Children(func() {
-			// 标签列表区域：可横向滚动，避免标签过多时挤压窗口
-			ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Children(func() {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					showClose := len(v.state.Tabs) > 1
-					var closeTabID, switchTabID int
-					for _, tb := range v.state.Tabs {
-						switch v.renderTabItem(c, pal, tb, tb.ID == v.state.ActiveTabID, showClose) {
-						case tabActionClose:
-							closeTabID = tb.ID
-						case tabActionSwitch:
-							switchTabID = tb.ID
+			// 标签滚动容器：不展示横向滚动条（保留触控板/滚轮横滑）；未溢出时贴合内容宽度，溢出时收缩让位给右侧固定按钮
+			ui.ScrollHorizontal(c).
+				Shrink(1).
+				MinWidth(0).
+				Scrollbars(false).
+				TrackScroll(&v.tabScroll).
+				Children(func() {
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+						showClose := len(v.state.Tabs) > 1
+						var closeTabID, switchTabID int
+						for _, tb := range v.state.Tabs {
+							action, tabEl := v.renderTabItem(c, pal, tb, tb.ID == v.state.ActiveTabID, showClose)
+							if tb.ID == revealTabID {
+								tabEl.ScrollIntoView()
+							}
+							switch action {
+							case tabActionClose:
+								closeTabID = tb.ID
+							case tabActionSwitch:
+								switchTabID = tb.ID
+							}
 						}
-					}
 
-					// 遍历结束后再统一修改 Tabs / ActiveTabID，避免 range 遍历期间原地缩容底层数组导致读到 nil 崩溃或漏渲染
-					if closeTabID > 0 {
-						v.state.CloseTab(closeTabID)
-					} else if switchTabID > 0 {
-						v.state.SwitchTab(switchTabID)
-					}
-
-					// 新建标签页按钮（+）
-					if iconButton(c.Key("new-tab"), pal, icons.Plus, i18n.T(lang, i18n.NewTab), 28, false) {
-						v.state.NewTab("")
-					}
+						// 遍历结束后再统一修改 Tabs / ActiveTabID，避免 range 遍历期间原地缩容底层数组
+						if closeTabID > 0 {
+							v.state.CloseTab(closeTabID)
+						} else if switchTabID > 0 {
+							v.state.SwitchTab(switchTabID)
+						}
+					})
 				})
-			})
+
+			// 新建标签页按钮（+）：永远固定在标签条末尾，不被溢出挤出视野
+			if iconButton(c.Key("new-tab"), pal, icons.Plus, i18n.T(lang, i18n.NewTab), 28, false) {
+				v.state.NewTab("")
+			}
+
+			// 当标签条发生横向溢出时，在 "+" 右侧显示全部标签页下拉列表按钮（⌄）
+			if v.tabScroll.MaxX > 0.5 {
+				v.renderTabOverflowButton(c, pal)
+			}
+
+			// 右侧可拖拽空白区：未溢出时自然铺满剩余标题栏，溢出时自动收缩至 0
+			ui.Box(c).Grow(1).MinWidth(0).FillHeight().DragWindow()
 		})
 }
 
-func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) tabAction {
+func (v *AppView) renderTabOverflowButton(c *ui.Context, pal *theme.Palette) {
 	lang := v.state.Lang
-	pane := tb.Active()
-	title := i18n.T(lang, i18n.Home)
-	if pane != nil {
-		title = pane.DisplayName()
+	btn := ui.ButtonBase(c.Key("tab-overflow")).
+		Width(28).
+		Height(28).
+		Radius(6).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Shrink(0).
+		Cursor(ui.CursorPointer).
+		Label(i18n.T(lang, i18n.AllTabs)).
+		Tooltip(i18n.T(lang, i18n.AllTabs))
+	if btn.Pressed() {
+		btn.Background(pal.SurfaceActive)
+	} else if btn.Hovered() {
+		btn.Background(pal.SurfaceHover)
 	}
+	btn.Children(func() {
+		ui.Icon(c, icons.Get(icons.ChevronDown)).FontSize(14).TextColor(pal.TextSecondary)
+	})
+	btn.PopoverMenuButton(func(m *ui.Menu) {
+		v.buildTabOverflowMenu(m)
+	}, ui.PopoverMenuButtonOptions{
+		At:   ui.AnchorBottomEnd,
+		Self: ui.AnchorTopEnd,
+	})
+}
+
+// buildTabOverflowMenu 构建全部已打开标签页的快速切换菜单；当存在同名目录时自动附带父目录名便于区分。
+func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
+	lang := v.state.Lang
+	counts := make(map[string]int, len(v.state.Tabs))
+	for _, tb := range v.state.Tabs {
+		counts[tabDisplayTitle(tb, lang)]++
+	}
+
+	for _, tb := range v.state.Tabs {
+		title := tabDisplayTitle(tb, lang)
+		label := title
+		if counts[title] > 1 {
+			if pane := tb.Active(); pane != nil {
+				parent := filepath.Base(filepath.Dir(pane.Path))
+				if parent != "" && parent != "." && parent != string(filepath.Separator) {
+					label = title + " — " + parent
+				}
+			}
+		}
+		if m.Item(label).Checked(tb.ID == v.state.ActiveTabID).Chosen() {
+			v.state.SwitchTab(tb.ID)
+		}
+	}
+}
+
+func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {
+	if pane := tb.Active(); pane != nil {
+		return pane.DisplayName()
+	}
+	return i18n.T(lang, i18n.Home)
+}
+
+func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) (tabAction, ui.Element) {
+	lang := v.state.Lang
+	title := tabDisplayTitle(tb, lang)
 
 	tab := ui.Row(c.Key(tb.ID)).
 		Height(28).
@@ -98,7 +180,7 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 
 	closed := false
 	tab.Children(func() {
-		ui.Icon(c, icons.Get(icons.Folder)).FontSize(13).TextColor(folderColor)
+		ui.Icon(c, icons.Get(icons.Folder)).FontSize(13).TextColor(folderColor).Shrink(0)
 		lbl := ui.Text(c, title).
 			FontSize(12).
 			TextColor(textColor).
@@ -132,10 +214,10 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	})
 
 	if closed {
-		return tabActionClose
+		return tabActionClose, tab
 	}
 	if tab.Clicked() && !active {
-		return tabActionSwitch
+		return tabActionSwitch, tab
 	}
-	return tabActionNone
+	return tabActionNone, tab
 }

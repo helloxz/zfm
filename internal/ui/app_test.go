@@ -275,10 +275,8 @@ func TestAppViewM4FileOperationsAndMenus(t *testing.T) {
 	tt.SetDark(true)
 	tt.Frame()
 
-	// 1. 工具栏点击「新建文件夹」-> 自动进入行内重命名 -> 输入中文名回车落盘
-	if err := tt.Click(i18n.T(i18n.LangZH, i18n.NewFolder)); err != nil {
-		t.Fatalf("click new folder: %v", err)
-	}
+	// 1. 快捷键 Cmd/Ctrl+Shift+N「新建文件夹」-> 自动进入行内重命名 -> 输入中文名回车落盘
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyN)
 	state.WaitAllAsync()
 	tt.Frame()
 	if state.ActivePane().RenamingPath == "" {
@@ -635,6 +633,80 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 	}
 	if tt.HasText("MockInstaller") {
 		t.Fatalf("expected MockInstaller removed from sidebar after eject")
+	}
+}
+
+func TestTabOverflowFixedPlusAndNoNewTabFlicker(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	var dirs []string
+	for i := range 14 {
+		d := filepath.Join(root, fmt.Sprintf("project_%02d", i+1))
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 1. 工具栏右上角已移除「新建文件夹」按钮
+	if tt.HasText(i18n.T(i18n.LangZH, i18n.NewFolder)) {
+		t.Fatalf("expected NewFolder button removed from toolbar")
+	}
+
+	// 2. 新建 Tab 复制当前目录时立即继承快照，尚未 WaitAllAsync 也不应闪现「正在读取目录...」
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.NewTab)); err != nil {
+		t.Fatalf("click new tab: %v", err)
+	}
+	if tt.HasText(i18n.T(i18n.LangZH, i18n.LoadingDir)) {
+		t.Fatalf("new tab should inherit current dir snapshot without flashing loading text")
+	}
+	if !tt.HasText("main.go") {
+		t.Fatalf("expected main.go immediately visible on new tab frame")
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	saveSnapshot(t, tt, "tabs_normal_no_new_folder.png")
+
+	// 3. 打开 14 个标签页触发横向溢出：确认无滚动条阻塞、+ 始终可点、出现 ⌄ 下拉菜单且可切换回任意标签页
+	for _, d := range dirs {
+		state.NewTab(d)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	tt.Frame()
+
+	if v.tabScroll.MaxX <= 0 {
+		t.Fatalf("expected tab strip overflow (MaxX > 0), got MaxX=%v", v.tabScroll.MaxX)
+	}
+	// 验证 + 按钮在溢出后依然位于可视区内可点击
+	beforeCount := len(state.Tabs)
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.NewTab)); err != nil {
+		t.Fatalf("expected fixed + button clickable when tabs overflow: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.Tabs) != beforeCount+1 {
+		t.Fatalf("expected tab count increased after clicking fixed +")
+	}
+
+	// 点击 ⌄ 下拉按钮展开全部标签页并切换至 project_01
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.AllTabs)); err != nil {
+		t.Fatalf("click tab overflow dropdown: %v", err)
+	}
+	saveSnapshot(t, tt, "tabs_overflow_dropdown.png")
+	if err := tt.ChooseMenuItem("project_01"); err != nil {
+		t.Fatalf("choose project_01 from overflow menu: %v", err)
+	}
+	if state.ActivePane().Path != dirs[0] {
+		t.Fatalf("expected switched to %q via overflow menu, got %q", dirs[0], state.ActivePane().Path)
 	}
 }
 

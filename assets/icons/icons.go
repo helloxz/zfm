@@ -25,6 +25,7 @@ const (
 	Trash
 	ChevronLeft
 	ChevronRight
+	ChevronDown
 	ArrowUp
 	Search
 	List
@@ -58,6 +59,7 @@ var fileNames = [iconCount]string{
 	Trash:        "trash.svg",
 	ChevronLeft:  "chevron-left.svg",
 	ChevronRight: "chevron-right.svg",
+	ChevronDown:  "chevron-down.svg",
 	ArrowUp:      "arrow-up.svg",
 	Search:       "search.svg",
 	List:         "list.svg",

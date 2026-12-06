@@ -206,6 +206,8 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 type AppView struct {
 	state            *core.AppState
 	paneViews        map[uint64]*paneViewState
+	tabScroll        ui.ScrollState
+	lastActiveTabID  int
 	windowActiveSet  bool
 	lastWindowActive bool
 	// OnThemeChange 在用户手动切换暗/亮色时触发，供入口层同步系统窗口标题栏按钮外观。

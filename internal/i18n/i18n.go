@@ -23,6 +23,7 @@ const (
 	LocalDisk
 	NewTab
 	CloseTab
+	AllTabs
 	Back
 	Forward
 	Up
@@ -107,6 +108,7 @@ var zhTable = [keyCount]string{
 	LocalDisk:          "本地磁盘",
 	NewTab:             "新建标签页",
 	CloseTab:           "关闭标签页",
+	AllTabs:            "所有标签页",
 	Back:               "后退",
 	Forward:            "前进",
 	Up:                 "返回上级",
@@ -190,6 +192,7 @@ var enTable = [keyCount]string{
 	LocalDisk:          "Local Disk",
 	NewTab:             "New Tab",
 	CloseTab:           "Close Tab",
+	AllTabs:            "All Tabs",
 	Back:               "Back",
 	Forward:            "Forward",
 	Up:                 "Parent Folder",

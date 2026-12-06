@@ -3,6 +3,7 @@ package zfmui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -12,6 +13,22 @@ import (
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
+
+// loadingGraceDelay 本地高速盘通常数毫秒即加载完毕，在此宽限期内不显示“正在读取目录...”文字以避免瞬时跳闪。
+const loadingGraceDelay = 120 * time.Millisecond
+
+func shouldShowLoading(pane *core.PaneState) (show bool, remaining time.Duration) {
+	if pane == nil || !pane.Loading || len(pane.Visible) > 0 {
+		return false, 0
+	}
+	if pane.LoadingSince.IsZero() {
+		return true, 0
+	}
+	if elapsed := time.Since(pane.LoadingSince); elapsed < loadingGraceDelay {
+		return false, loadingGraceDelay - elapsed
+	}
+	return true, 0
+}
 
 // renderWorkspace 渲染方案 A 的主内容区：
 // 统一处理加载中、权限错误与空目录状态，并按 ViewMode 无缝切换虚拟化详细列表视图或网格视图。
@@ -64,6 +81,10 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 	entries := pane.Visible
 
 	if pane.Loading && len(entries) == 0 {
+		showText, remaining := shouldShowLoading(pane)
+		if !showText && remaining > 0 {
+			c.After(remaining)
+		}
 		ui.Column(c).
 			Grow(1).
 			MinHeight(0).
@@ -71,9 +92,11 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 			Justify(ui.Center).
 			Background(pal.CanvasBg).
 			Children(func() {
-				ui.Text(c, i18n.T(lang, i18n.LoadingDir)).
-					FontSize(13).
-					TextColor(pal.TextMuted)
+				if showText {
+					ui.Text(c, i18n.T(lang, i18n.LoadingDir)).
+						FontSize(13).
+						TextColor(pal.TextMuted)
+				}
 			})
 		return true
 	}
@@ -161,8 +184,9 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.
 		Shrink(0).
 		Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+				showLoading, _ := shouldShowLoading(pane)
 				switch {
-				case pane != nil && pane.Loading:
+				case showLoading:
 					ui.Text(c, i18n.T(lang, i18n.LoadingDir)).
 						FontSize(12).
 						TextColor(pal.TextSecondary).

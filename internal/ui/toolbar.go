@@ -10,7 +10,7 @@ import (
 )
 
 // renderToolbar 渲染方案 A 的主工作区工具栏：
-// 左侧为后退/前进/返回上级/刷新与可编辑面包屑路径栏，右侧为实时过滤框、列表/网格切换与新建文件夹按钮。
+// 左侧为后退/前进/返回上级/刷新与可编辑面包屑路径栏，右侧为实时过滤框与列表/网格切换。
 func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
 	lang := v.state.Lang
 	if pane == nil {
@@ -52,7 +52,7 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 				v.renderBreadcrumbs(c, pal, pane)
 			}
 
-			// 右侧操作组：实时过滤 + 列表/网格分段按钮 + 新建文件夹
+			// 右侧操作组：实时过滤 + 列表/网格分段按钮（新建文件夹收口至右键菜单与 Cmd/Ctrl+Shift+N）
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				// 目录快速过滤框：使用无默认边框/圆角的 TextInputBase，彻底避免默认圆角裁切光标与 placeholder
 				query := pane.SearchQuery
@@ -131,31 +131,6 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 							v.state.SetViewMode(core.ViewGrid)
 						}
 					})
-
-				// 主操作按钮：新建文件夹（创建后自动选中并进入行内重命名）
-				newBtn := ui.ButtonBase(c.Key("new-folder")).
-					Height(28).
-					Padding(0, 10).
-					Gap(5).
-					Radius(7).
-					AlignItems(ui.Center).
-					Cursor(ui.CursorPointer).
-					Background(pal.Accent).
-					Label(i18n.T(lang, i18n.NewFolder))
-				if newBtn.Hovered() {
-					newBtn.Background(pal.AccentHover)
-				}
-				newBtn.Children(func() {
-					ui.Icon(c, icons.Get(icons.Plus)).FontSize(13).TextColor(pal.AccentText)
-					ui.Text(c, i18n.T(lang, i18n.NewFolder)).
-						FontSize(12).
-						FontWeight(500).
-						TextColor(pal.AccentText).
-						SingleLine()
-				})
-				if newBtn.Clicked() {
-					v.state.CreateNewFolder()
-				}
 			})
 		})
 }
