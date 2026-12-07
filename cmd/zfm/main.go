@@ -41,6 +41,20 @@ func main() {
 		appliedLang i18n.Lang
 		appMenu     *mygo.Menu
 	)
+
+	// 系统与其他应用的「打开文件夹 / 在访达中显示」会以文件或目录路径送达本应用。
+	// 必须在 Run 之前注册：冷启动时首个打开请求会随进程启动一并送达。
+	var bootOpens []string
+	mygo.App.OnOpenFile(func(path string) {
+		if !appReady {
+			bootOpens = append(bootOpens, path)
+			return
+		}
+		// 仅入队：同一帧内的多条请求（多选 Reveal）会合并为最少的标签页
+		state.EnqueueExternalOpen(path)
+		mygo.App.Focus()
+	})
+
 	syncNativeLocaleAndMenu := func() {
 		if !appReady {
 			return
@@ -137,6 +151,13 @@ func main() {
 		// 宿主图标与已安装应用处理器就绪后异步刷新一次，以获取完整列表并预热菜单应用图标
 		state.RefreshOpenInTargetsAsync()
 		state.RefreshInstalledAppsAsync()
+		// 冷启动携带的打开请求：复用初始标签页，避免多出一个停留在首页的空白标签
+		if len(bootOpens) > 0 {
+			state.OpenExternalPathsAtLaunch(bootOpens)
+			bootOpens = nil
+		}
+		// 以系统实际状态回读「接管访达打开」开关（用户可能在访达「显示简介」里改了回去）
+		state.RefreshSystemFileViewerAsync()
 		// 若启动初始目录在窗口挂载前已完成，主动请求首帧同步
 		win.Invalidate()
 	})

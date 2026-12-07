@@ -219,6 +219,16 @@ const (
 	PropUnavailable
 	PropFiles
 	PropFolders
+	SettingsSystem
+	SettingsTakeOverFinder
+	SettingsTakeOverFinderDesc
+	TakeOverConfirmDesc
+	TakeOverEnable
+	ToastTakeOverEnabled
+	ToastTakeOverEnabledDesc
+	ToastTakeOverRestored
+	ToastTakeOverRestoredDesc
+	ToastOpenFailed
 	keyCount
 )
 
@@ -428,6 +438,16 @@ var zhTable = [keyCount]string{
 	PropUnavailable:             "无法读取该项目的详细信息",
 	PropFiles:                   "文件",
 	PropFolders:                 "文件夹",
+	SettingsSystem:              "系统集成",
+	SettingsTakeOverFinder:      "接管访达打开",
+	SettingsTakeOverFinderDesc:  "其他应用的「打开文件夹」「在访达中显示」直接打开 ZFM",
+	TakeOverConfirmDesc:         "将修改系统对文件夹的默认打开方式（LaunchServices 与全局 NSFileViewer），重启相关应用后生效。可随时在此还原为访达。",
+	TakeOverEnable:              "确认接管",
+	ToastTakeOverEnabled:        "已接管访达打开",
+	ToastTakeOverEnabledDesc:    "重启其他应用后，「打开文件夹」「在访达中显示」将打开 ZFM",
+	ToastTakeOverRestored:       "已还原为访达",
+	ToastTakeOverRestoredDesc:   "文件夹默认打开方式已恢复为访达",
+	ToastOpenFailed:             "无法打开该位置",
 }
 
 var enTable = [keyCount]string{
@@ -636,6 +656,16 @@ var enTable = [keyCount]string{
 	PropUnavailable:             "Could not read details for this item",
 	PropFiles:                   "Files",
 	PropFolders:                 "Folders",
+	SettingsSystem:              "System",
+	SettingsTakeOverFinder:      "Replace Finder Opening",
+	SettingsTakeOverFinderDesc:  "Make “Open Folder” and “Reveal in Finder” from other apps open ZFM",
+	TakeOverConfirmDesc:         "This changes the system default for folders (LaunchServices and the global NSFileViewer), and takes effect after the other apps restart. You can restore Finder here at any time.",
+	TakeOverEnable:              "Enable",
+	ToastTakeOverEnabled:        "Finder opening taken over",
+	ToastTakeOverEnabledDesc:    "After other apps restart, “Open Folder” and “Reveal in Finder” open ZFM",
+	ToastTakeOverRestored:       "Restored to Finder",
+	ToastTakeOverRestoredDesc:   "Folders open in Finder again",
+	ToastOpenFailed:             "Cannot open that location",
 }
 
 func init() {

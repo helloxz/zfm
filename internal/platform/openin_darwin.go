@@ -33,7 +33,9 @@ func detectOpenInTargetsPlatform() []OpenInTarget {
 func openDirInPlatform(target OpenInTarget, dirPath string) error {
 	switch target {
 	case OpenTargetFileManager:
-		return exec.Command("open", dirPath).Start()
+		// 显式指定访达：若用户已把 ZFM 设为文件夹默认打开方式（接管访达打开），
+		// 直接用 `open <dir>` 会回环到本应用自身，这里必须点名 Finder。
+		return exec.Command("open", "-a", "Finder", dirPath).Start()
 	case OpenTargetTerminal:
 		return exec.Command("open", "-a", "Terminal", dirPath).Start()
 	case OpenTargetVSCode:

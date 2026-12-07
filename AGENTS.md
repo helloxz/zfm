@@ -42,6 +42,16 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - **删除策略**：默认**移入系统回收站**；右键菜单额外提供**永久删除…**并弹出二次确认框。
 - **图标规范**：应用内所有界面与文件类型矢量图标**统一使用 [Tabler Icons](https://tabler.io/icons)（MIT 协议）**，后续新增或替换图标均须从 Tabler Icons 官方 SVG 按需提取，**禁止手画或混用其他图标库**。合入 `assets/icons/` 时保持 `viewBox="0 0 24 24"`、移除 Tabler 占位空路径（`M0 0h24v24H0z`），描边图标统一 `stroke-width="1.8"`（`folder.svg` 例外，使用 Tabler `filled/folder.svg` 实心样式）。
 
+### 系统集成：接管访达打开（macOS）
+- **目标**：其他应用的「打开文件夹」「在访达中显示」直接打开 ZFM，行为对齐 QSpace / ForkLift 的默认文件查看器。
+- **两条通道缺一不可**（`mygo.json` 的 `macos.infoPlist` + `internal/platform/takeover_darwin.go`）：
+  1. `CFBundleDocumentTypes` 声明 `public.folder` + `LSSetDefaultRoleHandlerForContentType`：覆盖 `open <dir>`、双击文件夹等「打开」路径，设置后立即生效；
+  2. 全局偏好 `NSFileViewer`：覆盖多数应用 Reveal 所走的 `NSWorkspace` 文件查看器 API，需重启相关应用。
+- **开关默认关闭**：设置弹窗 → 系统集成 →「接管访达打开」，首次开启需二次确认；状态以系统实际值为准（启动时用 `LSCopyDefaultRoleHandlerForContentType` 回读），不写入 `settings.json`。
+- **不可接管**：Finder 桌面、打开/保存面板、AppleScript 直连 Finder、`open -R` 等硬编码路径；Windows 需改 `Winlogon\Shell`，明确不做。
+- **注意**：`infoPlist` 会整键覆盖 MyGo 生成的 `CFBundleDocumentTypes`，后续若使用 `mygo.json` 的 `fileAssociations` 必须手动合并进该数组。
+- **自查命令**：`ZFM_LS_PROBE=1 go test ./internal/platform -run TestLaunchServicesReadFolders -v` 打印当前 `public.folder` 默认处理器（只读，不改系统）。
+
 ## 5. 性能、内存与代码红线
 1. **零阻塞 UI 线程**：所有目录读取与文件 I/O 必须在后台 goroutine 异步执行，切目录通过 `context.Context` 取消过期任务。
 2. **渲染帧零重计算**：`View(c *ui.Context)` 每帧只消费已准备好的快照与静态单例（色板、图标、文案），禁止在渲染帧内读盘、排序、ParseSVG 或频繁分配临时大对象。

@@ -289,6 +289,11 @@ type AppState struct {
 	SettingsOpen bool
 	AboutOpen    bool
 
+	// 系统「打开文件夹 / 在访达中显示」接管状态（内存态，始终以系统实际状态为准，不落盘）
+	FinderTakeOver          bool
+	FinderTakeOverSupported bool
+	FinderTakeOverBusy      bool
+
 	// 「显示简介 / 属性」弹窗的纯业务会话状态（后台补齐大小、创建时间与权限）
 	Properties PropertiesSession
 
@@ -311,10 +316,12 @@ type AppState struct {
 	pendingOps           []opResult
 	pendingEditor        []editorAsyncResult
 	pendingImageViewer   []imageViewerAsyncResult
+	pendingOpens         []string // 外部应用送来的打开请求，按帧合并后统一建标签页
 	toasts               []ToastNotice
 	volumesLoading       bool
 	openInLoading        bool
 	installedAppsLoading bool
+	finderLoading        bool
 	onWake               func()
 	onPrefsChange        func()
 	loadGroup            sync.WaitGroup
@@ -969,9 +976,16 @@ func (s *AppState) DrainAsync() bool {
 	s.pendingEditor = nil
 	ivResults := s.pendingImageViewer
 	s.pendingImageViewer = nil
+	opens := s.pendingOpens
+	s.pendingOpens = nil
 	s.asyncMu.Unlock()
 
 	applied := false
+	// 外部打开请求先交给后台解析（含文件系统 stat），同一帧内的多条请求合并为最少标签页
+	if len(opens) > 0 {
+		s.resolveExternalOpensAsync(opens)
+		applied = true
+	}
 	for _, edRes := range edResults {
 		s.applyEditorResult(edRes)
 		applied = true

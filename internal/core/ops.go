@@ -33,17 +33,19 @@ type ToastNotice struct {
 }
 
 type opResult struct {
-	paneID          uint64
-	refreshDirs     []string
-	selectPath      string
-	renamePath      string
-	clearClip       bool
-	volumes         *[]platform.Volume
-	openInTargets   *[]platform.OpenInTarget
-	openInIconPaths map[platform.OpenInTarget]string
-	installedApps   *[]platform.InstalledApp
-	properties      *propertiesResult
-	toast           *ToastNotice
+	paneID           uint64
+	refreshDirs      []string
+	selectPath       string
+	renamePath       string
+	clearClip        bool
+	volumes          *[]platform.Volume
+	openInTargets    *[]platform.OpenInTarget
+	openInIconPaths  map[platform.OpenInTarget]string
+	installedApps    *[]platform.InstalledApp
+	properties       *propertiesResult
+	systemFileViewer *systemFileViewerResult
+	externalOpen     *externalOpenBatch
+	toast            *ToastNotice
 }
 
 // DrainToasts 取出当前所有待展示的通知消息（主线程调用）。
@@ -543,6 +545,13 @@ func (s *AppState) applyOpResult(op opResult) {
 	}
 	if op.properties != nil {
 		s.applyPropertiesResult(*op.properties)
+	}
+	if op.systemFileViewer != nil {
+		s.applySystemFileViewer(*op.systemFileViewer)
+	}
+	if op.externalOpen != nil {
+		s.applyExternalOpens(op.externalOpen.targets, false)
+		s.toastMissingExternalOpens(op.externalOpen.missing)
 	}
 	if op.toast != nil {
 		s.asyncMu.Lock()

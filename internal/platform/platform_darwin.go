@@ -136,8 +136,9 @@ func openFullDiskAccessPlatform() error {
 }
 
 // openTrashExternalPlatform 调用 macOS 访达打开当前用户的废纸篓窗口（无需完全磁盘访问权限）。
+// 显式点名 Finder：接管访达打开后，`open ~/.Trash` 会被路由回本应用。
 func openTrashExternalPlatform() error {
-	return exec.Command("open", TrashDir()).Start()
+	return exec.Command("open", "-a", "Finder", TrashDir()).Start()
 }
 
 // moveToTrashFallback 将文件移入 ~/.Trash（重名自动追加时间戳后缀），用于未注入宿主回调时的兜底与单测。
