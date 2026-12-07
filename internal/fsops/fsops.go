@@ -14,16 +14,26 @@ import (
 	"zfm/internal/platform"
 )
 
-// EntryKind 表示文件条目的语义分类，用于图标着色与类型列展示。
+// EntryKind 表示文件条目的语义分类，用于图标形态、语义着色、类型列展示与按类型排序。
 type EntryKind uint8
 
 const (
 	KindFolder EntryKind = iota
 	KindApp
-	KindCode
+	KindPDF
 	KindDoc
+	KindSpreadsheet
+	KindPresentation
+	KindMarkdown
+	KindText
+	KindCode
+	KindConfig
 	KindImage
+	KindVideo
+	KindAudio
 	KindArchive
+	KindDiskImage
+	KindExecutable
 	KindFile
 )
 
@@ -38,12 +48,13 @@ const (
 )
 
 // Entry 保存单个目录项的只读展示快照。
-// 在后台扫描阶段一次性预计算 NameLower / SizeText / ModTimeText，避免渲染帧内重复分配与格式化。
+// 在后台扫描阶段一次性预计算 NameLower / Badge / SizeText / ModTimeText，避免渲染帧内重复分配与格式化。
 type Entry struct {
 	Name        string
 	NameLower   string
 	Path        string
 	Ext         string
+	Badge       string // 网格视图图标底板使用的极简大写后缀角标（≤4 ASCII 字符，文件夹/应用/过长后缀为空）
 	Kind        EntryKind
 	Size        int64
 	ModTime     int64 // Unix 秒时间戳，比 time.Time 更紧凑且便于直接比较
@@ -133,7 +144,9 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 		}
 	}
 
+	nameLower := strings.ToLower(name)
 	ext := ""
+	badge := ""
 	sizeText := "--"
 	kind := KindFolder
 	// macOS .app 实质为目录包，将其识别为应用程序条目（IsDir=false），使双击/回车直接启动应用而非钻入 Contents/。
@@ -145,15 +158,17 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 		if rawExt := filepath.Ext(name); len(rawExt) > 1 {
 			ext = strings.ToLower(rawExt[1:])
 		}
-		kind = classifyExt(ext)
+		kind = classifyFile(nameLower, ext)
+		badge = buildExtBadge(nameLower, ext)
 		sizeText = FormatSize(size)
 	}
 
 	return Entry{
 		Name:        name,
-		NameLower:   strings.ToLower(name),
+		NameLower:   nameLower,
 		Path:        fullPath,
 		Ext:         ext,
+		Badge:       badge,
 		Kind:        kind,
 		Size:        size,
 		ModTime:     modUnix,
@@ -256,19 +271,96 @@ func FormatSize(b int64) string {
 	}
 }
 
-func classifyExt(ext string) EntryKind {
-	switch ext {
-	case "go", "js", "ts", "tsx", "jsx", "py", "rs", "c", "h", "cpp", "hpp",
-		"java", "kt", "swift", "rb", "php", "sh", "zsh", "bash", "json", "yaml",
-		"yml", "toml", "xml", "html", "css", "scss", "sql", "mod", "sum":
+// classifyFile 根据小写文件名与扩展名判定语义分类，在后台扫描阶段一次性计算。
+func classifyFile(nameLower, ext string) EntryKind {
+	// 优先识别常见无后缀构建/配置文件与多段 .env.* 配置文件
+	switch nameLower {
+	case "makefile", "dockerfile", "cmakelists.txt", "justfile", "rakefile", "gemfile", "vagrantfile", "procfile":
 		return KindCode
-	case "md", "txt", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "csv", "log":
+	case ".env", ".gitignore", ".gitattributes", ".gitmodules", ".editorconfig", ".dockerignore",
+		".npmrc", ".yarnrc", ".nvmrc", ".eslintrc", ".prettierrc", ".babelrc":
+		return KindConfig
+	case "license", "copying", "readme", "changelog", "authors", "notice":
+		return KindText
+	}
+	if strings.HasPrefix(nameLower, ".env.") {
+		return KindConfig
+	}
+
+	switch ext {
+	case "pdf":
+		return KindPDF
+	case "doc", "docx", "pages", "odt", "rtf", "wps", "epub":
 		return KindDoc
-	case "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic", "tiff", "avif":
+	case "xls", "xlsx", "xlsm", "xlsb", "numbers", "ods", "csv", "tsv":
+		return KindSpreadsheet
+	case "ppt", "pptx", "pptm", "key", "odp":
+		return KindPresentation
+	case "md", "markdown", "mdx", "mkd":
+		return KindMarkdown
+	case "txt", "log", "srt", "vtt", "ass", "nfo":
+		return KindText
+	case "go", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx",
+		"py", "pyw", "rs", "c", "h", "cpp", "cc", "cxx", "hpp", "hh",
+		"java", "kt", "kts", "swift", "m", "mm", "cs", "rb", "php",
+		"sh", "zsh", "bash", "fish", "ps1", "lua", "r", "dart", "zig", "scala", "pl",
+		"html", "htm", "css", "scss", "sass", "less", "vue", "svelte",
+		"sql", "graphql", "gql", "proto", "mod", "sum", "diff", "patch",
+		"dockerfile", "mk", "cmake", "tf", "hcl", "nix":
+		return KindCode
+	case "json", "jsonc", "json5", "yaml", "yml", "toml", "xml", "ini",
+		"cfg", "conf", "config", "env", "plist", "properties", "lock",
+		"editorconfig", "gitignore", "gitattributes", "dockerignore", "npmrc":
+		return KindConfig
+	case "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "icns",
+		"heic", "heif", "tiff", "tif", "avif", "psd", "ai", "fig", "raw", "cr2", "nef", "dng":
 		return KindImage
-	case "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "iso":
+	case "mp4", "mov", "mkv", "avi", "webm", "m4v", "flv", "wmv", "mpg", "mpeg", "3gp", "rmvb", "ogv":
+		return KindVideo
+	case "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "aiff", "aif", "mid", "midi", "amr":
+		return KindAudio
+	case "zip", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "7z", "rar", "zst", "lz4", "cab", "jar", "war":
 		return KindArchive
+	case "dmg", "iso", "img", "vhd", "vhdx", "vmdk", "qcow2", "toast", "cdr":
+		return KindDiskImage
+	case "exe", "msi", "pkg", "deb", "rpm", "appimage", "apk", "ipa",
+		"bat", "cmd", "com", "bin", "run", "command", "dll", "so", "dylib":
+		return KindExecutable
 	default:
 		return KindFile
 	}
+}
+
+// buildExtBadge 为网格视图 56px 图标底板生成极简大写扩展名角标（限制 1~4 个 ASCII 字母/数字）。
+// 常见长后缀收敛为约定简称，其余超长或无后缀文件返回空字符串以保持图标居中克制。
+func buildExtBadge(nameLower, ext string) string {
+	if strings.HasPrefix(nameLower, ".env.") {
+		return "ENV"
+	}
+	switch ext {
+	case "markdown":
+		return "MD"
+	case "jpeg":
+		return "JPG"
+	case "tiff":
+		return "TIF"
+	case "jsonc", "json5":
+		return "JSON"
+	}
+	if len(ext) == 0 || len(ext) > 4 {
+		return ""
+	}
+	var buf [4]byte
+	for i := 0; i < len(ext); i++ {
+		ch := ext[i]
+		switch {
+		case ch >= 'a' && ch <= 'z':
+			buf[i] = ch - ('a' - 'A')
+		case ch >= '0' && ch <= '9':
+			buf[i] = ch
+		default:
+			return ""
+		}
+	}
+	return string(buf[:len(ext)])
 }

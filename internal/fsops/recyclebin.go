@@ -240,22 +240,26 @@ func buildRecycleEntry(dir string, de os.DirEntry) Entry {
 		modText = "--"
 	}
 
+	nameLower := strings.ToLower(displayName)
 	ext := ""
+	badge := ""
 	sizeText := "--"
 	kind := KindFolder
 	if !isDir {
 		if rawExt := filepath.Ext(displayName); len(rawExt) > 1 {
 			ext = strings.ToLower(rawExt[1:])
 		}
-		kind = classifyExt(ext)
+		kind = classifyFile(nameLower, ext)
+		badge = buildExtBadge(nameLower, ext)
 		sizeText = FormatSize(size)
 	}
 
 	return Entry{
 		Name:        displayName,
-		NameLower:   strings.ToLower(displayName),
+		NameLower:   nameLower,
 		Path:        fullPath,
 		Ext:         ext,
+		Badge:       badge,
 		Kind:        kind,
 		Size:        size,
 		ModTime:     modUnix,

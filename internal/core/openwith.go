@@ -261,13 +261,21 @@ func openWithRulesFor(entry fsops.Entry) []appMatchRule {
 	}
 
 	switch entry.Kind {
-	case fsops.KindCode:
+	case fsops.KindCode, fsops.KindConfig:
 		return []appMatchRule{ruleVSCode, ruleVSCodeInsiders, ruleZed, ruleCursor, ruleSublime, ruleCotEditor, ruleXcode, ruleTextEdit}
-	case fsops.KindDoc:
+	case fsops.KindPDF:
+		return []appMatchRule{rulePreview, rulePDFExpert, ruleAcrobat, ruleSafari, ruleChrome, ruleArc, ruleFirefox}
+	case fsops.KindMarkdown:
+		return []appMatchRule{ruleVSCode, ruleZed, ruleCursor, ruleTypora, ruleObsidian, ruleTextEdit, ruleSublime, ruleCotEditor}
+	case fsops.KindDoc, fsops.KindSpreadsheet, fsops.KindPresentation, fsops.KindText:
 		return []appMatchRule{ruleTextEdit, ruleVSCode, ruleZed, ruleCursor, ruleSublime, ruleCotEditor, rulePreview}
 	case fsops.KindImage:
 		return []appMatchRule{rulePreview, rulePhotos, rulePhotoshop, rulePixelmator, ruleFigma, ruleSafari, ruleChrome, ruleFirefox}
-	case fsops.KindArchive:
+	case fsops.KindVideo:
+		return []appMatchRule{ruleIINA, ruleVLC, ruleQuickTime, ruleChrome, ruleSafari}
+	case fsops.KindAudio:
+		return []appMatchRule{ruleIINA, ruleVLC, ruleQuickTime, ruleMusic}
+	case fsops.KindArchive, fsops.KindDiskImage:
 		return []appMatchRule{ruleArchiveUtil, ruleKeka, ruleUnarchiver}
 	default:
 		return []appMatchRule{ruleTextEdit, ruleVSCode, ruleZed, ruleCursor, ruleSublime, rulePreview, ruleQuickTime, ruleSafari, ruleChrome}

@@ -8,6 +8,7 @@ import (
 )
 
 // 将精简矢量图标直接编译进二进制，避免运行时依赖外部文件路径。
+// 图标统一来源于 Tabler Icons（outline 统一 stroke-width="1.8"，folder 使用 filled/folder）。
 //
 //go:embed *.svg
 var svgFS embed.FS
@@ -49,6 +50,18 @@ const (
 	Save
 	WrapText
 	ExternalLink
+	AppWindow
+	FilePDF
+	FileDoc
+	FileSheet
+	Presentation
+	FileMarkdown
+	FileText
+	FileConfig
+	Film
+	Music
+	Disc
+	Executable
 	iconCount
 )
 
@@ -86,6 +99,18 @@ var fileNames = [iconCount]string{
 	Save:         "save.svg",
 	WrapText:     "wrap-text.svg",
 	ExternalLink: "external-link.svg",
+	AppWindow:    "app-window.svg",
+	FilePDF:      "file-pdf.svg",
+	FileDoc:      "file-doc.svg",
+	FileSheet:    "file-sheet.svg",
+	Presentation: "presentation.svg",
+	FileMarkdown: "file-markdown.svg",
+	FileText:     "file-text.svg",
+	FileConfig:   "file-config.svg",
+	Film:         "film.svg",
+	Music:        "music.svg",
+	Disc:         "disc.svg",
+	Executable:   "executable.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

@@ -23,7 +23,7 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - `internal/theme/`：暗色/亮色语义色板单例（零帧分配）。
 - `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
 - `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `filelist` / `filegrid` / `context_menu` / `settings_modal` / `confirm_modal` / `widgets` 拆分）。
-- `assets/icons/`：`go:embed` 内嵌精简 SVG 图标，全局 `sync.Once` 一次解析复用。
+- `assets/icons/`：`go:embed` 内嵌精简 SVG 图标（**统一使用 [Tabler Icons](https://tabler.io/icons)** 官方矢量图标，全局 `sync.Once` 一次解析复用）。
 
 ### 配置、数据与缓存路径约定
 - 统一由 `internal/config.ResolvePaths()` 按环境分层解析（`ConfigDir` / `DataDir` / `CacheDir`），防止开发版与正式版配置冲突：
@@ -40,6 +40,7 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - **全局偏好收口**：暗色/亮色/跟随系统、中文/English 统一放入**设置弹窗**（由废纸篓右侧齿轮按钮或 `Cmd/Ctrl+,` 打开），不堆砌在窗口右上角。
 - **视图模式**：一期同时支持**详细列表视图**与**网格视图**。
 - **删除策略**：默认**移入系统回收站**；右键菜单额外提供**永久删除…**并弹出二次确认框。
+- **图标规范**：应用内所有界面与文件类型矢量图标**统一使用 [Tabler Icons](https://tabler.io/icons)（MIT 协议）**，后续新增或替换图标均须从 Tabler Icons 官方 SVG 按需提取，**禁止手画或混用其他图标库**。合入 `assets/icons/` 时保持 `viewBox="0 0 24 24"`、移除 Tabler 占位空路径（`M0 0h24v24H0z`），描边图标统一 `stroke-width="1.8"`（`folder.svg` 例外，使用 Tabler `filled/folder.svg` 实心样式）。
 
 ## 5. 性能、内存与代码红线
 1. **零阻塞 UI 线程**：所有目录读取与文件 I/O 必须在后台 goroutine 异步执行，切目录通过 `context.Context` 取消过期任务。

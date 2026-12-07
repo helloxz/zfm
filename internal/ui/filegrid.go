@@ -137,6 +137,10 @@ func (v *AppView) renderGridCardPreview(c *ui.Context, pal *theme.Palette, entry
 		}
 	}
 
+	fg := entryColor(pal, entry.Kind)
+	icon := icons.Get(entryIcon(entry.Kind))
+	showBadge := !entry.IsDir && entry.Kind != fsops.KindApp && entry.Badge != ""
+
 	ui.Box(c).
 		Width(gridIconBoxSize).
 		Height(gridIconBoxSize).
@@ -146,9 +150,44 @@ func (v *AppView) renderGridCardPreview(c *ui.Context, pal *theme.Palette, entry
 		Justify(ui.Center).
 		Shrink(0).
 		Children(func() {
-			ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
-				FontSize(28).
-				TextColor(entryColor(pal, entry.Kind))
+			if !showBadge {
+				ui.Icon(c, icon).
+					FontSize(28).
+					TextColor(fg)
+				return
+			}
+
+			// 对普通文件在 56×56 底板内叠加低饱和极简后缀角标，兼顾网格辨识度与方案 A 克制质感。
+			badgeFg := fg
+			if entry.Kind == fsops.KindFile {
+				badgeFg = pal.TextSecondary
+			}
+			badgeAlpha := float32(0.11)
+			if pal.Dark {
+				badgeAlpha = 0.16
+			}
+			ui.Column(c).
+				AlignItems(ui.Center).
+				Justify(ui.Center).
+				Gap(3).
+				Children(func() {
+					ui.Icon(c, icon).
+						FontSize(22).
+						TextColor(fg)
+					ui.Box(c).
+						Radius(4).
+						Padding(1, 5).
+						Background(badgeFg.Alpha(badgeAlpha)).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Children(func() {
+							ui.Text(c, entry.Badge).
+								FontSize(9).
+								FontWeight(600).
+								TextColor(badgeFg).
+								SingleLine()
+						})
+				})
 		})
 }
 

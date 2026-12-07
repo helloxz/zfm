@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"zfm/assets/icons"
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
@@ -1390,4 +1391,91 @@ func TestOpenWithAndCopyPathContextMenu(t *testing.T) {
 			t.Fatalf("expected picker invoked and opened with Nova.app, pick=%v file=%q app=%q", pickCalled, openedFile, openedApp)
 		}
 	}
+}
+
+func TestFineGrainedFileKindsAndGridBadges(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "docs_folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{
+		"manual.pdf",
+		"notes.md",
+		"metrics.csv",
+		"budget.xlsx",
+		"report.docx",
+		"slides.pptx",
+		"readme.txt",
+		"main.go",
+		"config.yaml",
+		"setup.exe",
+		"release.dmg",
+		"bundle.zip",
+		"movie.mp4",
+		"audio.mp3",
+		"custom.superlongext",
+	}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("data"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	// 校验所有细分类图标均可正常解析并缓存
+	for kind := fsops.KindFolder; kind <= fsops.KindFile; kind++ {
+		if svg := icons.Get(entryIcon(kind)); svg == nil {
+			t.Fatalf("expected valid svg icon for kind %v", kind)
+		}
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1180, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+	saveSnapshot(t, tt, "kinds_list_dark.png")
+
+	// 1. 列表视图展示细分类型标签
+	wantListLabels := []i18n.Key{
+		i18n.KindPDF,
+		i18n.KindMarkdown,
+		i18n.KindSpreadsheet,
+		i18n.KindDoc,
+		i18n.KindPresentation,
+		i18n.KindText,
+		i18n.KindCode,
+		i18n.KindConfig,
+		i18n.KindExecutable,
+		i18n.KindDiskImage,
+		i18n.KindArchive,
+		i18n.KindVideo,
+		i18n.KindAudio,
+	}
+	for _, key := range wantListLabels {
+		label := i18n.T(i18n.LangZH, key)
+		if !tt.HasText(label) {
+			t.Fatalf("expected detailed list to display kind label %q", label)
+		}
+	}
+
+	// 2. 切换到网格视图：普通短后缀文件显示极简大写角标，超长后缀不显示角标
+	state.SetViewMode(core.ViewGrid)
+	tt.Frame()
+	saveSnapshot(t, tt, "kinds_grid_dark.png")
+	for _, badge := range []string{"PDF", "MD", "CSV", "XLSX", "DOCX", "PPTX", "TXT", "GO", "YAML", "EXE", "DMG", "ZIP", "MP4", "MP3"} {
+		if !tt.HasText(badge) {
+			t.Fatalf("expected grid view to render extension badge %q", badge)
+		}
+	}
+	if tt.HasText("SUPERLONGEXT") {
+		t.Fatalf("expected overly long extension badge to be omitted")
+	}
+
+	// 3. 亮色模式网格视图快照
+	tt.SetDark(false)
+	tt.Frame()
+	saveSnapshot(t, tt, "kinds_grid_light.png")
 }

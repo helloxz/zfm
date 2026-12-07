@@ -101,3 +101,70 @@ func TestFormatSize(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestClassifyFileAndBadge(t *testing.T) {
+	cases := []struct {
+		name      string
+		wantKind  EntryKind
+		wantBadge string
+	}{
+		{"report.pdf", KindPDF, "PDF"},
+		{"contract.docx", KindDoc, "DOCX"},
+		{"legacy.doc", KindDoc, "DOC"},
+		{"budget.xlsx", KindSpreadsheet, "XLSX"},
+		{"export.csv", KindSpreadsheet, "CSV"},
+		{"deck.pptx", KindPresentation, "PPTX"},
+		{"README.md", KindMarkdown, "MD"},
+		{"guide.markdown", KindMarkdown, "MD"},
+		{"notes.txt", KindText, "TXT"},
+		{"server.log", KindText, "LOG"},
+		{"LICENSE", KindText, ""},
+		{"main.go", KindCode, "GO"},
+		{"Makefile", KindCode, ""},
+		{"config.yaml", KindConfig, "YAML"},
+		{"settings.json", KindConfig, "JSON"},
+		{"tsconfig.jsonc", KindConfig, "JSON"},
+		{".env", KindConfig, "ENV"},
+		{".env.local", KindConfig, "ENV"},
+		{".gitignore", KindConfig, ""},
+		{"photo.jpeg", KindImage, "JPG"},
+		{"clip.mp4", KindVideo, "MP4"},
+		{"song.flac", KindAudio, "FLAC"},
+		{"backup.tar.gz", KindArchive, "GZ"},
+		{"installer.dmg", KindDiskImage, "DMG"},
+		{"ubuntu.iso", KindDiskImage, "ISO"},
+		{"setup.exe", KindExecutable, "EXE"},
+		{"tool.AppImage", KindExecutable, ""},
+		{"archive.unknownext", KindFile, ""},
+		{"plain", KindFile, ""},
+	}
+
+	dir := t.TempDir()
+	for _, tc := range cases {
+		if err := os.WriteFile(filepath.Join(dir, tc.name), []byte("x"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", tc.name, err)
+		}
+	}
+
+	entries, err := ReadDir(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("ReadDir failed: %v", err)
+	}
+	byName := make(map[string]Entry, len(entries))
+	for _, e := range entries {
+		byName[e.Name] = e
+	}
+
+	for _, tc := range cases {
+		got, ok := byName[tc.name]
+		if !ok {
+			t.Fatalf("missing entry %q", tc.name)
+		}
+		if got.Kind != tc.wantKind {
+			t.Errorf("%s: Kind = %v, want %v", tc.name, got.Kind, tc.wantKind)
+		}
+		if got.Badge != tc.wantBadge {
+			t.Errorf("%s: Badge = %q, want %q", tc.name, got.Badge, tc.wantBadge)
+		}
+	}
+}

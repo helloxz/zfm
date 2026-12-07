@@ -49,10 +49,20 @@ const (
 	ColSize
 	KindFolder
 	KindApp
-	KindCode
+	KindPDF
 	KindDoc
+	KindSpreadsheet
+	KindPresentation
+	KindMarkdown
+	KindText
+	KindCode
+	KindConfig
 	KindImage
+	KindVideo
+	KindAudio
 	KindArchive
+	KindDiskImage
+	KindExecutable
 	KindFile
 	LoadingDir
 	EmptyDir
@@ -197,10 +207,20 @@ var zhTable = [keyCount]string{
 	ColSize:            "大小",
 	KindFolder:         "文件夹",
 	KindApp:            "应用程序",
-	KindCode:           "源代码",
+	KindPDF:            "PDF 文档",
 	KindDoc:            "文档",
+	KindSpreadsheet:    "电子表格",
+	KindPresentation:   "演示文稿",
+	KindMarkdown:       "Markdown",
+	KindText:           "纯文本",
+	KindCode:           "源代码",
+	KindConfig:         "配置文件",
 	KindImage:          "图像",
+	KindVideo:          "视频",
+	KindAudio:          "音频",
 	KindArchive:        "归档文件",
+	KindDiskImage:      "磁盘镜像",
+	KindExecutable:     "可执行文件",
 	KindFile:           "文件",
 	LoadingDir:         "正在读取目录...",
 	EmptyDir:           "此文件夹为空",
@@ -344,10 +364,20 @@ var enTable = [keyCount]string{
 	ColSize:            "Size",
 	KindFolder:         "Folder",
 	KindApp:            "Application",
-	KindCode:           "Source Code",
+	KindPDF:            "PDF",
 	KindDoc:            "Document",
+	KindSpreadsheet:    "Spreadsheet",
+	KindPresentation:   "Presentation",
+	KindMarkdown:       "Markdown",
+	KindText:           "Plain Text",
+	KindCode:           "Source Code",
+	KindConfig:         "Config",
 	KindImage:          "Image",
+	KindVideo:          "Video",
+	KindAudio:          "Audio",
 	KindArchive:        "Archive",
+	KindDiskImage:      "Disk Image",
+	KindExecutable:     "Executable",
 	KindFile:           "File",
 	LoadingDir:         "Loading folder...",
 	EmptyDir:           "This folder is empty",

@@ -116,7 +116,7 @@ func TestReadVirtualTrashAndCompanionDelete(t *testing.T) {
 		byName[e.Name] = e
 	}
 	pdf, ok := byName["季度总结.pdf"]
-	if !ok || pdf.Path != rFile || pdf.IsDir || pdf.Kind != KindDoc || pdf.Size != 8192 {
+	if !ok || pdf.Path != rFile || pdf.IsDir || pdf.Kind != KindPDF || pdf.Badge != "PDF" || pdf.Size != 8192 {
 		t.Fatalf("unexpected pdf entry: %+v", pdf)
 	}
 	dir, ok := byName["OldDemo"]

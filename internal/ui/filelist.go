@@ -142,12 +142,36 @@ func entryIcon(kind fsops.EntryKind) icons.Name {
 	switch kind {
 	case fsops.KindFolder:
 		return icons.Folder
+	case fsops.KindApp:
+		return icons.AppWindow
+	case fsops.KindPDF:
+		return icons.FilePDF
+	case fsops.KindDoc:
+		return icons.FileDoc
+	case fsops.KindSpreadsheet:
+		return icons.FileSheet
+	case fsops.KindPresentation:
+		return icons.Presentation
+	case fsops.KindMarkdown:
+		return icons.FileMarkdown
+	case fsops.KindText:
+		return icons.FileText
 	case fsops.KindCode:
 		return icons.FileCode
+	case fsops.KindConfig:
+		return icons.FileConfig
 	case fsops.KindImage:
 		return icons.Image
+	case fsops.KindVideo:
+		return icons.Film
+	case fsops.KindAudio:
+		return icons.Music
 	case fsops.KindArchive:
 		return icons.Archive
+	case fsops.KindDiskImage:
+		return icons.Disc
+	case fsops.KindExecutable:
+		return icons.Executable
 	default:
 		return icons.File
 	}
@@ -159,14 +183,34 @@ func entryColor(pal *theme.Palette, kind fsops.EntryKind) ui.Color {
 		return pal.FolderColor
 	case fsops.KindApp:
 		return pal.Accent
-	case fsops.KindCode:
-		return pal.CodeColor
+	case fsops.KindPDF:
+		return pal.PDFColor
 	case fsops.KindDoc:
 		return pal.DocColor
+	case fsops.KindSpreadsheet:
+		return pal.SpreadsheetColor
+	case fsops.KindPresentation:
+		return pal.PresentationColor
+	case fsops.KindMarkdown:
+		return pal.MarkdownColor
+	case fsops.KindText:
+		return pal.TextColor
+	case fsops.KindCode:
+		return pal.CodeColor
+	case fsops.KindConfig:
+		return pal.ConfigColor
 	case fsops.KindImage:
 		return pal.ImageColor
+	case fsops.KindVideo:
+		return pal.VideoColor
+	case fsops.KindAudio:
+		return pal.AudioColor
 	case fsops.KindArchive:
 		return pal.ArchiveColor
+	case fsops.KindDiskImage:
+		return pal.DiskImageColor
+	case fsops.KindExecutable:
+		return pal.ExecutableColor
 	default:
 		return pal.TextMuted
 	}
@@ -178,14 +222,34 @@ func entryKindLabel(lang i18n.Lang, kind fsops.EntryKind) string {
 		return i18n.T(lang, i18n.KindFolder)
 	case fsops.KindApp:
 		return i18n.T(lang, i18n.KindApp)
-	case fsops.KindCode:
-		return i18n.T(lang, i18n.KindCode)
+	case fsops.KindPDF:
+		return i18n.T(lang, i18n.KindPDF)
 	case fsops.KindDoc:
 		return i18n.T(lang, i18n.KindDoc)
+	case fsops.KindSpreadsheet:
+		return i18n.T(lang, i18n.KindSpreadsheet)
+	case fsops.KindPresentation:
+		return i18n.T(lang, i18n.KindPresentation)
+	case fsops.KindMarkdown:
+		return i18n.T(lang, i18n.KindMarkdown)
+	case fsops.KindText:
+		return i18n.T(lang, i18n.KindText)
+	case fsops.KindCode:
+		return i18n.T(lang, i18n.KindCode)
+	case fsops.KindConfig:
+		return i18n.T(lang, i18n.KindConfig)
 	case fsops.KindImage:
 		return i18n.T(lang, i18n.KindImage)
+	case fsops.KindVideo:
+		return i18n.T(lang, i18n.KindVideo)
+	case fsops.KindAudio:
+		return i18n.T(lang, i18n.KindAudio)
 	case fsops.KindArchive:
 		return i18n.T(lang, i18n.KindArchive)
+	case fsops.KindDiskImage:
+		return i18n.T(lang, i18n.KindDiskImage)
+	case fsops.KindExecutable:
+		return i18n.T(lang, i18n.KindExecutable)
 	default:
 		return i18n.T(lang, i18n.KindFile)
 	}

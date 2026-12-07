@@ -48,12 +48,22 @@ type Palette struct {
 	Danger       ui.Color
 	DangerSoft   ui.Color
 
-	// 文件分类语义色（用于图标着色）
-	FolderColor  ui.Color
-	CodeColor    ui.Color
-	DocColor     ui.Color
-	ImageColor   ui.Color
-	ArchiveColor ui.Color
+	// 文件分类语义色（用于图标着色与网格角标淡底）
+	FolderColor       ui.Color
+	PDFColor          ui.Color
+	DocColor          ui.Color
+	SpreadsheetColor  ui.Color
+	PresentationColor ui.Color
+	MarkdownColor     ui.Color
+	TextColor         ui.Color
+	CodeColor         ui.Color
+	ConfigColor       ui.Color
+	ImageColor        ui.Color
+	VideoColor        ui.Color
+	AudioColor        ui.Color
+	ArchiveColor      ui.Color
+	DiskImageColor    ui.Color
+	ExecutableColor   ui.Color
 }
 
 // 预构建暗/亮两套只读色板单例，保证每帧 Resolve 零内存分配。
@@ -138,11 +148,21 @@ func buildDarkPalette() *Palette {
 		AccentText:    ui.Hex("#ffffff"),
 		Danger:        ui.Hex("#f87171"),
 		DangerSoft:    ui.RGBA(248, 113, 113, 0.15),
-		FolderColor:   ui.Hex("#60a5fa"),
-		CodeColor:     ui.Hex("#34d399"),
-		DocColor:      ui.Hex("#fbbf24"),
-		ImageColor:    ui.Hex("#c084fc"),
-		ArchiveColor:  ui.Hex("#fb923c"),
+		FolderColor:       ui.Hex("#60a5fa"),
+		PDFColor:          ui.Hex("#f87171"),
+		DocColor:          ui.Hex("#818cf8"),
+		SpreadsheetColor:  ui.Hex("#4ade80"),
+		PresentationColor: ui.Hex("#fb923c"),
+		MarkdownColor:     ui.Hex("#38bdf8"),
+		TextColor:         ui.Hex("#a1a1aa"),
+		CodeColor:         ui.Hex("#34d399"),
+		ConfigColor:       ui.Hex("#facc15"),
+		ImageColor:        ui.Hex("#c084fc"),
+		VideoColor:        ui.Hex("#f472b6"),
+		AudioColor:        ui.Hex("#22d3ee"),
+		ArchiveColor:      ui.Hex("#d69e6b"),
+		DiskImageColor:    ui.Hex("#94a3b8"),
+		ExecutableColor:   ui.Hex("#2dd4bf"),
 	}
 }
 
@@ -187,10 +207,20 @@ func buildLightPalette() *Palette {
 		AccentText:    ui.Hex("#ffffff"),
 		Danger:        ui.Hex("#dc2626"),
 		DangerSoft:    ui.RGBA(220, 38, 38, 0.10),
-		FolderColor:   ui.Hex("#3b82f6"),
-		CodeColor:     ui.Hex("#059669"),
-		DocColor:      ui.Hex("#d97706"),
-		ImageColor:    ui.Hex("#9333ea"),
-		ArchiveColor:  ui.Hex("#ea580c"),
+		FolderColor:       ui.Hex("#3b82f6"),
+		PDFColor:          ui.Hex("#dc2626"),
+		DocColor:          ui.Hex("#4f46e5"),
+		SpreadsheetColor:  ui.Hex("#16a34a"),
+		PresentationColor: ui.Hex("#ea580c"),
+		MarkdownColor:     ui.Hex("#0284c7"),
+		TextColor:         ui.Hex("#64748b"),
+		CodeColor:         ui.Hex("#059669"),
+		ConfigColor:       ui.Hex("#ca8a04"),
+		ImageColor:        ui.Hex("#9333ea"),
+		VideoColor:        ui.Hex("#db2777"),
+		AudioColor:        ui.Hex("#0891b2"),
+		ArchiveColor:      ui.Hex("#9a5b13"),
+		DiskImageColor:    ui.Hex("#475569"),
+		ExecutableColor:   ui.Hex("#0d9488"),
 	}
 }
