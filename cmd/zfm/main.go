@@ -1,0 +1,155 @@
+package main
+
+import (
+	"log"
+	"runtime"
+	"sync"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+
+	"zfm/internal/config"
+	"zfm/internal/core"
+	"zfm/internal/i18n"
+	"zfm/internal/platform"
+	"zfm/internal/theme"
+	zfmui "zfm/internal/ui"
+)
+
+func main() {
+	prefsPath, _ := config.DefaultPath()
+	prefs := config.LoadFrom(prefsPath)
+
+	state := core.NewAppState()
+	config.Apply(state, prefs)
+	// 若持久化偏好包含非默认过滤/排序选项，确保首屏目录按最新偏好重建视图
+	if state.ShowHidden || state.FoldersFirst {
+		state.RefreshCurrent()
+	}
+
+	appView := zfmui.NewAppView(state, syncNativeTheme)
+
+	// 声明本应用支持简体中文与英文，避免 MyGo 宿主默认仅按英文初始化系统菜单与原生对话框
+	mygo.App.SetLanguages("zh-Hans", "en")
+
+	var (
+		appReady    bool
+		appliedLang i18n.Lang
+		appMenu     *mygo.Menu
+	)
+	syncNativeLocaleAndMenu := func() {
+		if !appReady {
+			return
+		}
+		appliedLang = state.Lang
+		mygo.App.SetLocale(localeTagForLang(state.Lang))
+		// 仅在 macOS 安装顶部系统菜单栏，避免 Windows 无边框窗口额外出现传统菜单栏
+		if runtime.GOOS == "darwin" {
+			appMenu = buildAppMenu(mygo.App.Name(), state, appView)
+			mygo.App.SetMenu(appMenu)
+		}
+	}
+
+	// 偏好变更时实时同步系统语言/原生菜单栏，并在后台串行落盘（零阻塞 UI 线程）
+	var saveMu sync.Mutex
+	state.SetOnPrefsChange(func() {
+		if appReady {
+			if state.Lang != appliedLang {
+				syncNativeLocaleAndMenu()
+			} else if appMenu != nil {
+				syncNativeMenuChecks(appMenu, state)
+			}
+		}
+		if prefsPath == "" {
+			return
+		}
+		snap := config.Snapshot(state)
+		go func() {
+			saveMu.Lock()
+			defer saveMu.Unlock()
+			_ = config.SaveTo(prefsPath, snap)
+		}()
+	})
+
+	mygo.App.WhenReady(func() {
+		appReady = true
+		// 启动时同步持久化主题、宿主语言与 macOS 双语系统菜单栏
+		syncNativeTheme(state.ThemeMode)
+		syncNativeLocaleAndMenu()
+		// 注入 MyGo 原生系统回收站、文件图标、菜单应用图标、剪贴板与已安装应用枚举实现
+		platform.SetTrashHandler(mygo.Shell.TrashItem)
+		platform.SetFileIconHandler(mygo.Shell.FileIcon)
+		zfmui.SetMenuIconBuilder(func(data []byte) (ui.MenuIcon, error) {
+			return mygo.NewMenuIcon(data, false)
+		})
+		platform.SetClipboardTextHandler(func(text string) error {
+			mygo.Clipboard.WriteText(text)
+			return nil
+		})
+		platform.SetInstalledAppsHandler(func() ([]platform.InstalledApp, error) {
+			raw, err := mygo.Shell.InstalledApps()
+			if err != nil {
+				return nil, err
+			}
+			out := make([]platform.InstalledApp, len(raw))
+			for i, a := range raw {
+				out[i] = platform.InstalledApp{Name: a.Name, ID: a.ID, Path: a.Path}
+			}
+			return out, nil
+		})
+
+		// StateKey 令 MyGo 记忆窗口位置、尺寸与最大化/全屏状态（用户数据目录的 window-state.json）
+		win := mygo.NewWindow(mygo.WindowOptions{
+			Title:                "ZFM",
+			Width:                1280,
+			Height:               800,
+			MinWidth:             1120,
+			MinHeight:            720,
+			StateKey:             "main",
+			TitleBarStyle:        mygo.TitleBarHidden,
+			TitleBarHeight:       42,
+			TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
+			BackgroundColor:      "light-dark(#ffffff, #1e1e22)",
+			Content:              ui.View(appView.View),
+		})
+		// 注入「打开方式 → 其他…」原生应用选择对话框（macOS 默认定位至 /Applications）
+		platform.SetPickOpenWithAppHandler(func(title string) (string, error) {
+			opts := mygo.OpenDialogOptions{
+				Parent: win,
+				Title:  title,
+			}
+			if runtime.GOOS == "darwin" {
+				opts.DefaultPath = "/Applications"
+				opts.Filters = []mygo.FileFilter{{Name: "Applications", Extensions: []string{"app"}}}
+			}
+			paths, err := mygo.Dialog.Open(opts)
+			if err != nil || len(paths) == 0 {
+				return "", err
+			}
+			return paths[0], nil
+		})
+		// 后台目录扫描完成后，通过无锁合并的 Invalidate 唤醒主线程重绘
+		state.SetOnWake(win.Invalidate)
+		// 宿主图标与已安装应用处理器就绪后异步刷新一次，以获取完整列表并预热菜单应用图标
+		state.RefreshOpenInTargetsAsync()
+		state.RefreshInstalledAppsAsync()
+		// 若启动初始目录在窗口挂载前已完成，主动请求首帧同步
+		win.Invalidate()
+	})
+
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// syncNativeTheme 将应用内手动切换的主题同步给宿主窗口（确保 Windows 窗口按钮与 macOS 外观一致）。
+func syncNativeTheme(mode theme.Mode) {
+	switch mode {
+	case theme.ModeDark:
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	case theme.ModeLight:
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
+}
