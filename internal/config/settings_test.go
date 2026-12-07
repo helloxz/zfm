@@ -11,16 +11,16 @@ import (
 	"zfm/internal/theme"
 )
 
-func TestPrefsLoadSaveRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "zfm", "prefs.json")
+func TestSettingsLoadSaveRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "zfm", "settings.json")
 
 	// 文件不存在时回退默认值
 	got := LoadFrom(path)
-	if got != DefaultPrefs() {
+	if got != DefaultSettings() {
 		t.Fatalf("expected defaults, got %+v", got)
 	}
 
-	want := Prefs{
+	want := Settings{
 		Theme:        "dark",
 		Lang:         "en",
 		ViewMode:     "grid",
@@ -59,13 +59,13 @@ func TestPrefsLoadSaveRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{corrupt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if fallback := LoadFrom(path); fallback != DefaultPrefs() {
+	if fallback := LoadFrom(path); fallback != DefaultSettings() {
 		t.Fatalf("expected fallback to defaults on corrupt JSON, got %+v", fallback)
 	}
 }
 
-func TestPrefsLegacySortMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "prefs.json")
+func TestSettingsLegacySortMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
 	// 模拟旧版配置文件：完全没有 sort_by / sort_asc 字段
 	legacy := `{"theme":"dark","lang":"en","view_mode":"list","show_hidden":false,"folders_first":false}`
 	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
@@ -74,7 +74,7 @@ func TestPrefsLegacySortMigration(t *testing.T) {
 
 	got := LoadFrom(path)
 	if got.SortBy != "modified" || got.SortAsc {
-		t.Fatalf("expected legacy prefs migrated to modified desc, got by=%q asc=%v", got.SortBy, got.SortAsc)
+		t.Fatalf("expected legacy settings migrated to modified desc, got by=%q asc=%v", got.SortBy, got.SortAsc)
 	}
 	if got.Theme != "dark" || got.Lang != "en" {
 		t.Fatalf("legacy fields should be preserved, got %+v", got)
@@ -108,8 +108,8 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.ConfigDir != wantCfg {
 			t.Fatalf("expected ConfigDir=%q, got %q", wantCfg, p.ConfigDir)
 		}
-		if p.PrefsPath != filepath.Join(wantCfg, "prefs.json") {
-			t.Fatalf("unexpected PrefsPath=%q", p.PrefsPath)
+		if p.SettingsPath != filepath.Join(wantCfg, "settings.json") {
+			t.Fatalf("unexpected SettingsPath=%q", p.SettingsPath)
 		}
 		if p.CacheDir == "" || p.DataDir == "" {
 			t.Fatalf("expected non-empty DataDir and CacheDir, got %+v", p)
@@ -137,7 +137,7 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.ConfigDir != filepath.Join(wantRoot, "config") ||
 			p.DataDir != filepath.Join(wantRoot, "data") ||
 			p.CacheDir != filepath.Join(wantRoot, "cache") ||
-			p.PrefsPath != filepath.Join(wantRoot, "config", "prefs.json") {
+			p.SettingsPath != filepath.Join(wantRoot, "config", "settings.json") {
 			t.Fatalf("unexpected dev paths: %+v (want under %q)", p, wantRoot)
 		}
 	})
@@ -155,7 +155,7 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.ConfigDir != filepath.Join(custom, "config") ||
 			p.DataDir != filepath.Join(custom, "data") ||
 			p.CacheDir != filepath.Join(custom, "cache") ||
-			p.PrefsPath != filepath.Join(custom, "config", "prefs.json") {
+			p.SettingsPath != filepath.Join(custom, "config", "settings.json") {
 			t.Fatalf("unexpected override paths: %+v", p)
 		}
 	})

@@ -22,12 +22,12 @@ import (
 )
 
 func main() {
-	prefsPath, _ := config.DefaultPath()
-	prefs := config.LoadFrom(prefsPath)
+	settingsPath, _ := config.DefaultPath()
+	settings := config.LoadFrom(settingsPath)
 
 	state := core.NewAppState()
-	config.Apply(state, prefs)
-	// 若持久化偏好包含非默认过滤/排序选项，确保首屏目录按最新偏好重建视图
+	config.Apply(state, settings)
+	// 若持久化设置包含非默认过滤/排序选项，确保首屏目录按最新设置重建视图
 	if state.ShowHidden || state.FoldersFirst {
 		state.RefreshCurrent()
 	}
@@ -57,7 +57,7 @@ func main() {
 		}
 	}
 
-	// 偏好变更时实时同步系统语言/原生菜单栏，并在后台串行落盘（零阻塞 UI 线程）
+	// 设置变更时实时同步系统语言/原生菜单栏，并在后台串行落盘（零阻塞 UI 线程）
 	var saveMu sync.Mutex
 	state.SetOnPrefsChange(func() {
 		if appReady {
@@ -67,14 +67,14 @@ func main() {
 				syncNativeMenuChecks(appMenu, state)
 			}
 		}
-		if prefsPath == "" {
+		if settingsPath == "" {
 			return
 		}
 		snap := config.Snapshot(state)
 		go func() {
 			saveMu.Lock()
 			defer saveMu.Unlock()
-			_ = config.SaveTo(prefsPath, snap)
+			_ = config.SaveTo(settingsPath, snap)
 		}()
 	})
 

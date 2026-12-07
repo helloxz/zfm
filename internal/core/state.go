@@ -280,7 +280,7 @@ type AppState struct {
 	ShowHidden   bool
 	FoldersFirst bool // false 表示文件夹与文件按排序字段混合排列（默认）；true 表示文件夹置顶
 
-	// 最近使用的排序（新 Tab 默认继承，并持久化到 prefs.json）
+	// 最近使用的排序（新 Tab 默认继承，并持久化到 settings.json）
 	SortBy  fsops.SortField
 	SortAsc bool
 
@@ -737,7 +737,7 @@ func (s *AppState) CommitEditPath() {
 }
 
 // SetSort 更新当前激活面板的排序字段与顺序，并重建内存可视快照；
-// 同时记住为全局最近排序（新 Tab 继承）并异步持久化到 prefs.json。
+// 同时记住为全局最近排序（新 Tab 继承）并异步持久化到 settings.json。
 func (s *AppState) SetSort(field fsops.SortField, asc bool) {
 	p := s.ActivePane()
 	if p == nil {

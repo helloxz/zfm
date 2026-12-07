@@ -47,7 +47,7 @@ const (
 	SortSize
 )
 
-// String 返回排序字段的稳定持久化标识（写入 prefs.json 时使用）。
+// String 返回排序字段的稳定持久化标识（写入 settings.json 时使用）。
 func (f SortField) String() string {
 	switch f {
 	case SortModTime:

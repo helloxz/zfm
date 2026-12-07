@@ -16,7 +16,7 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 
 ## 3. 目录架构与职责边界
 - `cmd/zfm/`：程序入口、原生窗口配置（`TitleBarHidden`）、偏好加载/异步落盘与系统主题同步。
-- `internal/config/`：配置与数据目录解析（`ResolvePaths`）及轻量用户偏好持久化（主题、语言、视图模式、隐藏文件，原子写入 `prefs.json`）。
+- `internal/config/`：配置与数据目录解析（`ResolvePaths`）及轻量用户设置持久化（主题、语言、视图模式、隐藏文件、文件夹置顶、排序，原子写入 `settings.json`）。
 - `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState` / 异步操作队列），**禁止引入 UI 渲染依赖**。
 - `internal/fsops/`：分批可取消目录扫描、低分配排序过滤、文件增删改查与流式复制/移动。
 - `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、隐藏文件、默认打开）。

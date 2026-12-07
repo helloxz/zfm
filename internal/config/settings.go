@@ -16,15 +16,15 @@ import (
 // Paths 统一管理应用的配置、持久业务数据（如索引库）与可重建缓存目录。
 // 生产环境遵循各平台系统标准路径；dev 开发模式自动隔离在项目根目录的 data/ 下，避免与正式版冲突。
 type Paths struct {
-	ConfigDir string // 轻量配置目录（prefs.json、快捷键、收藏夹等）
-	DataDir   string // 持久业务数据目录（搜索索引、历史库等）
-	CacheDir  string // 可随时清空重建的缓存目录（缩略图、图标磁盘缓存等）
-	PrefsPath string // 主偏好文件完整路径
-	IsDev     bool   // 当前是否处于开发隔离模式
+	ConfigDir    string // 轻量配置目录（settings.json、快捷键、收藏夹等）
+	DataDir      string // 持久业务数据目录（搜索索引、历史库等）
+	CacheDir     string // 可随时清空重建的缓存目录（缩略图、图标磁盘缓存等）
+	SettingsPath string // 主设置文件完整路径
+	IsDev        bool   // 当前是否处于开发隔离模式
 }
 
-// Prefs 表示需要跨会话持久化的轻量用户偏好。
-type Prefs struct {
+// Settings 表示需要跨会话持久化的轻量用户设置。
+type Settings struct {
 	Theme        string `json:"theme"`         // "system" | "light" | "dark"
 	Lang         string `json:"lang"`          // "zh" | "en"
 	ViewMode     string `json:"view_mode"`     // "list" | "grid"
@@ -34,9 +34,9 @@ type Prefs struct {
 	SortAsc      bool   `json:"sort_asc"`      // true 升序；false 降序
 }
 
-// DefaultPrefs 返回默认偏好配置。
-func DefaultPrefs() Prefs {
-	return Prefs{
+// DefaultSettings 返回默认设置。
+func DefaultSettings() Settings {
+	return Settings{
 		Theme:        "system",
 		Lang:         "zh",
 		ViewMode:     "list",
@@ -93,31 +93,31 @@ func ResolvePaths() (Paths, error) {
 	}
 
 	return Paths{
-		ConfigDir: configDir,
-		DataDir:   dataDir,
-		CacheDir:  cacheDir,
-		PrefsPath: filepath.Join(configDir, "prefs.json"),
-		IsDev:     false,
+		ConfigDir:    configDir,
+		DataDir:      dataDir,
+		CacheDir:     cacheDir,
+		SettingsPath: filepath.Join(configDir, "settings.json"),
+		IsDev:        false,
 	}, nil
 }
 
-// DefaultPath 返回当前运行模式下主偏好文件（prefs.json）的完整路径。
+// DefaultPath 返回当前运行模式下主设置文件（settings.json）的完整路径。
 func DefaultPath() (string, error) {
 	p, err := ResolvePaths()
 	if err != nil {
 		return "", err
 	}
-	return p.PrefsPath, nil
+	return p.SettingsPath, nil
 }
 
 func buildScopedPaths(root string, isDev bool) Paths {
 	cfgDir := filepath.Join(root, "config")
 	return Paths{
-		ConfigDir: cfgDir,
-		DataDir:   filepath.Join(root, "data"),
-		CacheDir:  filepath.Join(root, "cache"),
-		PrefsPath: filepath.Join(cfgDir, "prefs.json"),
-		IsDev:     isDev,
+		ConfigDir:    cfgDir,
+		DataDir:      filepath.Join(root, "data"),
+		CacheDir:     filepath.Join(root, "cache"),
+		SettingsPath: filepath.Join(cfgDir, "settings.json"),
+		IsDev:        isDev,
 	}
 }
 
@@ -151,9 +151,9 @@ func walkUpForGoMod(start string) string {
 	}
 }
 
-// LoadFrom 从指定 JSON 文件读取偏好；文件不存在或格式损坏时静默回退到默认值，不阻塞启动。
-func LoadFrom(path string) Prefs {
-	def := DefaultPrefs()
+// LoadFrom 从指定 JSON 文件读取设置；文件不存在或格式损坏时静默回退到默认值，不阻塞启动。
+func LoadFrom(path string) Settings {
+	def := DefaultSettings()
 	if path == "" {
 		return def
 	}
@@ -161,7 +161,7 @@ func LoadFrom(path string) Prefs {
 	if err != nil {
 		return def
 	}
-	var p Prefs
+	var p Settings
 	if err := json.Unmarshal(data, &p); err != nil {
 		return def
 	}
@@ -174,7 +174,7 @@ func LoadFrom(path string) Prefs {
 	if p.ViewMode == "" {
 		p.ViewMode = def.ViewMode
 	}
-	// 旧版 prefs.json 没有 sort_by 字段时迁移到新的默认排序（修改时间降序）；
+	// 配置缺少 sort_by 字段时回退到新的默认排序（修改时间降序）；
 	// sort_asc 缺省为零值 false，恰好与降序默认一致。
 	if p.SortBy == "" {
 		p.SortBy = def.SortBy
@@ -182,8 +182,8 @@ func LoadFrom(path string) Prefs {
 	return p
 }
 
-// SaveTo 以“写临时文件 + 原子重命名”的方式保存偏好，防止异常退出导致配置文件损坏。
-func SaveTo(path string, p Prefs) error {
+// SaveTo 以“写临时文件 + 原子重命名”的方式保存设置，防止异常退出导致配置文件损坏。
+func SaveTo(path string, p Settings) error {
 	if path == "" {
 		return nil
 	}
@@ -206,8 +206,8 @@ func SaveTo(path string, p Prefs) error {
 	return nil
 }
 
-// Apply 将已加载的偏好配置应用到 core.AppState。
-func Apply(s *core.AppState, p Prefs) {
+// Apply 将已加载的设置应用到 core.AppState。
+func Apply(s *core.AppState, p Settings) {
 	if s == nil {
 		return
 	}
@@ -248,9 +248,9 @@ func Apply(s *core.AppState, p Prefs) {
 	}
 }
 
-// Snapshot 从 core.AppState 提取当前偏好快照用于持久化保存。
-func Snapshot(s *core.AppState) Prefs {
-	p := DefaultPrefs()
+// Snapshot 从 core.AppState 提取当前设置快照用于持久化保存。
+func Snapshot(s *core.AppState) Settings {
+	p := DefaultSettings()
 	if s == nil {
 		return p
 	}
