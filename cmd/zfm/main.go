@@ -26,7 +26,7 @@ func main() {
 	settings := config.LoadFrom(settingsPath)
 
 	state := core.NewAppState()
-	// 注入缓存根目录（Markdown 预览的网络图片等）；解析失败时保持为空，相关功能退化为不落盘。
+	// 注入缓存根目录（图片缩略图、Markdown 预览网络图片等）；解析失败时保持为空，相关功能退化为不落盘。
 	if paths, err := config.ResolvePaths(); err == nil {
 		state.CacheDir = paths.CacheDir
 	}

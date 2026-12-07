@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -360,5 +361,221 @@ func TestImageThumbCacheSetScopesStableAcrossDualPane(t *testing.T) {
 	c.SetScopes("/tmp/left", "/tmp/other")
 	if g5 := c.gen.Load(); g5 <= g3 {
 		t.Fatalf("expected gen increment when a pane directory changes, got %d -> %d", g3, g5)
+	}
+}
+
+func TestImageThumbCacheDiskPersistenceAndInvalidation(t *testing.T) {
+	imgDir := t.TempDir()
+	diskDir := t.TempDir()
+
+	// 1. 不透明横向 JPEG（400x200）-> 应落盘为 JPEG 缩略图，再次加载直接命中磁盘绕过原图解码
+	jpgPath := filepath.Join(imgDir, "photo.jpg")
+	if err := os.WriteFile(jpgPath, makeTestJPEGWithExifOrientation(t, 400, 200, 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info1, err := os.Stat(jpgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry1 := fsops.Entry{Path: jpgPath, Ext: "jpg", Kind: fsops.KindImage, Size: info1.Size(), ModTime: info1.ModTime().Unix()}
+
+	c1 := newImageThumbCacheWithDisk(nil, diskDir)
+	if bmp := c1.Get(entry1); bmp != nil {
+		t.Fatalf("expected nil on cold miss")
+	}
+	c1.WaitIdle()
+	if bmp := c1.Get(entry1); bmp == nil {
+		t.Fatalf("expected thumbnail ready after cold decode")
+	}
+	if c1.origDecodeCount.Load() != 1 {
+		t.Fatalf("expected 1 original decode on cold miss, got %d", c1.origDecodeCount.Load())
+	}
+
+	// 验证落盘文件存在且采用 JPEG 格式（以 SOI 0xFF 0xD8 开头）
+	cachePath := c1.diskCachePath(thumbKey{path: entry1.Path, modTime: entry1.ModTime, size: entry1.Size})
+	rawDisk, err := os.ReadFile(cachePath)
+	if err != nil || len(rawDisk) < 2 {
+		t.Fatalf("expected disk cache file %s, err=%v", cachePath, err)
+	}
+	if rawDisk[0] != 0xFF || rawDisk[1] != 0xD8 {
+		t.Fatalf("expected opaque thumb encoded as JPEG, got header %x %x", rawDisk[0], rawDisk[1])
+	}
+
+	// 2. 新建缓存实例（模拟内存 LRU 淘汰或重启）读取同一条目：应直接命中磁盘缓存、origDecodeCount 为 0
+	c2 := newImageThumbCacheWithDisk(nil, diskDir)
+	c2.Get(entry1)
+	c2.WaitIdle()
+	bmp2 := c2.Get(entry1)
+	if bmp2 == nil {
+		t.Fatalf("expected thumbnail loaded from disk cache")
+	}
+	if w, h := bmp2.Size(); w != thumbMaxSide || h != thumbMaxSide/2 {
+		t.Fatalf("expected 176x88 thumb from disk, got %dx%d", w, h)
+	}
+	if c2.diskHitCount.Load() != 1 || c2.origDecodeCount.Load() != 0 {
+		t.Fatalf("expected 1 disk hit and 0 original decodes, got disk=%d orig=%d", c2.diskHitCount.Load(), c2.origDecodeCount.Load())
+	}
+
+	// 3. 原图被修改（尺寸与时间变化）后应自动失效并重新解码原图
+	if err := os.WriteFile(jpgPath, makeTestJPEGWithExifOrientation(t, 200, 400, 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nextMod := info1.ModTime().Add(5 * time.Second)
+	_ = os.Chtimes(jpgPath, nextMod, nextMod)
+	info2, err := os.Stat(jpgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry2 := fsops.Entry{Path: jpgPath, Ext: "jpg", Kind: fsops.KindImage, Size: info2.Size(), ModTime: info2.ModTime().Unix()}
+	c2.Get(entry2)
+	c2.WaitIdle()
+	bmp3 := c2.Get(entry2)
+	if bmp3 == nil {
+		t.Fatalf("expected refreshed thumbnail after source change")
+	}
+	if w, h := bmp3.Size(); w != thumbMaxSide/2 || h != thumbMaxSide {
+		t.Fatalf("expected 88x176 updated portrait thumb, got %dx%d", w, h)
+	}
+	if c2.origDecodeCount.Load() != 1 {
+		t.Fatalf("expected 1 original decode after invalidation, got %d", c2.origDecodeCount.Load())
+	}
+}
+
+func TestImageThumbCacheTransparentPNGDiskEncoding(t *testing.T) {
+	imgDir := t.TempDir()
+	diskDir := t.TempDir()
+
+	// 生成含半透明像素的 PNG，验证磁盘缓存选择 PNG 编码保留透明通道
+	pngPath := filepath.Join(imgDir, "badge.png")
+	src := image.NewNRGBA(image.Rect(0, 0, 240, 240))
+	for y := range 120 {
+		for x := range 240 {
+			src.SetNRGBA(x, y, color.NRGBA{R: 200, G: 80, B: 40, A: 128})
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pngPath, b.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(pngPath)
+	entry := fsops.Entry{Path: pngPath, Ext: "png", Kind: fsops.KindImage, Size: info.Size(), ModTime: info.ModTime().Unix()}
+
+	c := newImageThumbCacheWithDisk(nil, diskDir)
+	c.Get(entry)
+	c.WaitIdle()
+
+	cachePath := c.diskCachePath(thumbKey{path: entry.Path, modTime: entry.ModTime, size: entry.Size})
+	rawDisk, err := os.ReadFile(cachePath)
+	if err != nil || len(rawDisk) < 4 {
+		t.Fatalf("expected disk png cache file, err=%v", err)
+	}
+	if !bytes.Equal(rawDisk[:4], []byte{0x89, 'P', 'N', 'G'}) {
+		t.Fatalf("expected transparent thumb encoded as PNG, got header %x", rawDisk[:4])
+	}
+	decoded, err := png.Decode(bytes.NewReader(rawDisk))
+	if err != nil {
+		t.Fatalf("decode cached png: %v", err)
+	}
+	_, _, _, bottomAlpha := decoded.At(thumbMaxSide/2, thumbMaxSide-4).RGBA()
+	if bottomAlpha != 0 {
+		t.Fatalf("expected transparent bottom preserved in disk png, got alpha=%d", bottomAlpha)
+	}
+}
+
+func TestPruneThumbDiskCacheEvictsOldestAndTempFiles(t *testing.T) {
+	diskDir := t.TempDir()
+	b0 := filepath.Join(diskDir, "aa")
+	b1 := filepath.Join(diskDir, "bb")
+	if err := os.MkdirAll(b0, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(b1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	oldFile := filepath.Join(b0, "old.thumb")
+	midFile := filepath.Join(b0, "mid.thumb")
+	newFile := filepath.Join(b1, "new.thumb")
+	tmpFile := filepath.Join(b1, ".tmp-thumb-leftover")
+
+	payload := bytes.Repeat([]byte("a"), 1024)
+	for _, f := range []string{oldFile, midFile, newFile} {
+		if err := os.WriteFile(f, payload, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(tmpFile, []byte("partial"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = os.Chtimes(oldFile, now.Add(-3*time.Hour), now.Add(-3*time.Hour))
+	_ = os.Chtimes(midFile, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	_ = os.Chtimes(newFile, now.Add(-1*time.Hour), now.Add(-1*time.Hour))
+
+	// 总量 3072 > limit(2500)，裁剪目标 1500 -> 应清理 tmpFile、oldFile 与 midFile，仅保留最新的 newFile（1024 <= 1500）
+	pruneThumbDiskCache(diskDir, 2500, 1500)
+
+	if _, err := os.Stat(tmpFile); !os.IsNotExist(err) {
+		t.Fatalf("expected leftover temp file removed")
+	}
+	if _, err := os.Stat(oldFile); !os.IsNotExist(err) {
+		t.Fatalf("expected oldest thumb evicted")
+	}
+	if _, err := os.Stat(midFile); !os.IsNotExist(err) {
+		t.Fatalf("expected second-oldest thumb evicted to reach target")
+	}
+	if _, err := os.Stat(newFile); err != nil {
+		t.Fatalf("expected newest thumb retained, err=%v", err)
+	}
+}
+
+func TestImageThumbCacheDropsOffscreenQueuedJobs(t *testing.T) {
+	imgDir := t.TempDir()
+	jpgPath := filepath.Join(imgDir, "scroll_item.jpg")
+	if err := os.WriteFile(jpgPath, makeTestJPEGWithExifOrientation(t, 320, 200, 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(jpgPath)
+	entry := fsops.Entry{Path: jpgPath, Ext: "jpg", Kind: fsops.KindImage, Size: info.Size(), ModTime: info.ModTime().Unix()}
+
+	c := newImageThumbCache(nil)
+	// 先模拟第 1 帧将任务推入栈（暂不启动 worker，先持锁推入并在推进多帧后交由 worker 消费）
+	c.BeginFrame() // frame 1
+	key := thumbKey{path: entry.Path, modTime: entry.ModTime, size: entry.Size}
+	job := &thumbJob{key: key, ext: entry.Ext, gen: c.gen.Load(), seenFrame: c.frameSeq.Load()}
+	c.mu.Lock()
+	c.inflight[key] = job
+	c.activeJobs++
+	c.pushGenLocked(job)
+	c.mu.Unlock()
+
+	// 推进帧号超过宽限窗口，模拟该卡片早已滚出当前视口
+	for range thumbFrameStaleGap + 2 {
+		c.BeginFrame()
+	}
+
+	c.ensureWorkersStarted()
+	c.WaitIdle()
+
+	// 过期任务应被直接跳过，未触发原图解码，且未写入 skipped 占位
+	if c.origDecodeCount.Load() != 0 {
+		t.Fatalf("expected offscreen stale job skipped without decoding, got %d decodes", c.origDecodeCount.Load())
+	}
+	c.mu.Lock()
+	_, hasItem := c.items[key]
+	c.mu.Unlock()
+	if hasItem {
+		t.Fatalf("expected skipped offscreen job not recorded as skipped in LRU")
+	}
+
+	// 模拟用户滚回该条目，此时再次请求应正常解码并缓存
+	c.Get(entry)
+	c.WaitIdle()
+	if bmp := c.Get(entry); bmp == nil {
+		t.Fatalf("expected thumbnail decoded after scrolling back into view")
 	}
 }

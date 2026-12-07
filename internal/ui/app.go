@@ -1,6 +1,7 @@
 package zfmui
 
 import (
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo/transfer"
@@ -288,12 +289,16 @@ func (v *AppView) versionText() string {
 
 // NewAppView 创建主界面渲染控制器。
 func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppView {
+	thumbDiskDir := ""
+	if state != nil && state.CacheDir != "" {
+		thumbDiskDir = filepath.Join(state.CacheDir, "thumbs")
+	}
 	v := &AppView{
 		state:          state,
 		paneViews:      make(map[uint64]*paneViewState),
 		nativeIcons:    newNativeIconCache(state.Wake),
 		menuIcons:      newMenuIconCache(state.Wake),
-		thumbs:         newImageThumbCache(state.Wake),
+		thumbs:         newImageThumbCacheWithDisk(state.Wake, thumbDiskDir),
 		lastAppProbeAt: time.Now(),
 		OnThemeChange:  onThemeChange,
 	}
@@ -344,6 +349,8 @@ func (v *AppView) HandleCloseCommand() {
 // View 是 MyGo 每帧调用的声明式渲染入口。
 // 注意：渲染帧内仅读取内存状态与静态缓存，严禁执行阻塞磁盘 I/O 或高频大对象分配。
 func (v *AppView) View(c *ui.Context) {
+	// 递增缩略图渲染帧号，使后台 worker 能即时跳过快速滚动中已经离屏的过期解码任务。
+	v.thumbs.BeginFrame()
 	// 窗口从后台重新激活时，即时异步刷新系统挂载卷列表（感知新挂载的 DMG / 移动盘）；
 	// 已安装应用与外部打开目标变化极少，按冷却间隔节流，避免每次切回窗口重复全量扫描应用目录。
 	active := c.WindowActive()
