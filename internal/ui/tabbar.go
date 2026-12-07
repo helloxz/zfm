@@ -22,7 +22,7 @@ const (
 // renderTabBar 渲染方案 A 的顶部一体化多标签栏：
 // 隐藏横向滚动条，将 "+" 新建按钮与溢出时的 "⌄" 标签页下拉列表永远固定在末尾；空白区支持窗口拖拽。
 func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
-	// 先执行上一帧标签右键菜单产生的延迟操作：PopoverMenu 的 build 回调
+	// 先执行上一帧标签右键菜单产生的延迟操作：ContextMenu 的 build 回调
 	// 可能在标签 range 渲染期间触发，若当场插入/缩容 Tabs 会让后续迭代读到错误或已置空的元素。
 	v.applyPendingTabMenuAction()
 
@@ -196,7 +196,7 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		Cursor(ui.CursorPointer).
 		Shrink(0).
 		Label(title).
-		PopoverMenu(func(m *ui.Menu) {
+		ContextMenu(func(m *ui.Menu) {
 			v.buildTabContextMenu(m, tb)
 		})
 

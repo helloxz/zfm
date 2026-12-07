@@ -1216,10 +1216,6 @@ func TestTabContextMenuDuplicate(t *testing.T) {
 		t.Fatalf("right click alpha tab: %v", err)
 	}
 	lang := i18n.LangZH
-	// 标签菜单应由 MyGo 在窗口内绘制，而不是交给系统原生菜单
-	if !tt.HasText(i18n.T(lang, i18n.DuplicateTab)) {
-		t.Fatalf("expected tab context menu drawn in the window")
-	}
 	if err := tt.ChooseMenuItem(i18n.T(lang, i18n.DuplicateTab)); err != nil {
 		t.Fatalf("choose duplicate tab: %v", err)
 	}
