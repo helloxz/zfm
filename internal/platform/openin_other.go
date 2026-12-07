@@ -44,3 +44,7 @@ func openDirInPlatform(target OpenInTarget, dirPath string) error {
 		return fmt.Errorf("unsupported open-in target: %d", target)
 	}
 }
+
+func openInTargetIconPathPlatform(_ OpenInTarget) string {
+	return ""
+}

@@ -45,6 +45,11 @@ func DetectOpenInTargets() []OpenInTarget {
 	return detectOpenInTargetsPlatform()
 }
 
+// OpenInTargetIconPath 返回指定外部打开目标对应的宿主应用包或可执行文件路径，供后台异步提取原生菜单图标。
+func OpenInTargetIconPath(target OpenInTarget) string {
+	return openInTargetIconPathPlatform(target)
+}
+
 // SetOpenDirInHandler 允许测试注入外部打开处理器，避免在单测中真实拉起访达/终端/编辑器。
 func SetOpenDirInHandler(fn func(target OpenInTarget, dirPath string) error) {
 	openDirInMu.Lock()

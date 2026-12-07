@@ -28,6 +28,14 @@ func permDeleteShortcut() (ui.Modifiers, ui.Key) {
 	return ui.Shift, ui.KeyDelete
 }
 
+// copyPathShortcut 返回符合各平台习惯的“复制路径”快捷键（macOS: Opt+Cmd+C, Windows/Linux: Ctrl+Shift+C）。
+func copyPathShortcut() (ui.Modifiers, ui.Key) {
+	if runtime.GOOS == "darwin" {
+		return ui.Alt | ui.Cmd, ui.KeyC
+	}
+	return ui.Cmd | ui.Shift, ui.KeyC
+}
+
 // selectedPaths 返回当前面板所有选中条目的有序路径列表；若多选集为空则回退到当前焦点行。
 func selectedPaths(pane *core.PaneState, pv *paneViewState) []string {
 	if pane == nil || len(pane.Visible) == 0 {
@@ -83,6 +91,17 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 			v.buildOpenInMenu(sm, entry.Path, false)
 		})
 	}
+	if single && !entry.IsDir && entry.Kind != fsops.KindApp && !inVirtualTrash {
+		if platform.SupportsSystemOpenWithDialog() {
+			if m.Item(i18n.T(lang, i18n.MenuOpenWith) + "…").Chosen() {
+				v.state.OpenWithSystemDialog(entry.Path)
+			}
+		} else {
+			m.Submenu(i18n.T(lang, i18n.MenuOpenWith), func(sm *ui.Menu) {
+				v.buildOpenWithMenu(sm, entry)
+			})
+		}
+	}
 	if single && fsops.CanEditEntry(entry) {
 		if m.Item(i18n.T(lang, i18n.MenuEdit)).Shortcut(ui.Cmd, ui.KeyE).Chosen() {
 			v.state.OpenTextEditor(entry, inTrash || inVirtualTrash)
@@ -96,6 +115,10 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 
 	if m.Item(i18n.T(lang, i18n.MenuCopy)).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 		v.state.CopyPaths(targets)
+	}
+	cpMod, cpKey := copyPathShortcut()
+	if m.Item(i18n.T(lang, i18n.MenuCopyPath)).Shortcut(cpMod, cpKey).Disabled(inVirtualTrash).Chosen() {
+		v.state.CopyPathText(targets)
 	}
 	if m.Item(i18n.T(lang, i18n.MenuCut)).Shortcut(ui.Cmd, ui.KeyX).Disabled(inVirtualTrash).Chosen() {
 		v.state.CutPaths(targets)
@@ -156,10 +179,36 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 				v.state.OpenTrashExternal()
 			}
 		} else {
+			if m.Item(i18n.T(lang, i18n.MenuCopyPath)).Chosen() {
+				v.state.CopyPathText([]string{pane.Path})
+			}
 			m.Submenu(i18n.T(lang, i18n.OpenIn), func(sm *ui.Menu) {
 				v.buildOpenInMenu(sm, pane.Path, false)
 			})
 		}
+	}
+}
+
+// buildOpenWithMenu 构建 macOS 文件条目的「打开方式」子菜单：
+// 基于内存缓存的本机已装应用按文件类型推荐候选并附带原生应用图标，底部提供「其他…」原生应用选择器。
+func (v *AppView) buildOpenWithMenu(m *ui.Menu, entry fsops.Entry) {
+	lang := v.state.Lang
+	apps := v.state.RecommendOpenWithApps(entry)
+	for _, app := range apps {
+		app := app
+		item := m.Item(app.Name)
+		if icon := v.menuIcons.Get(app.Path); icon != nil {
+			item.Icon(icon)
+		}
+		if item.Chosen() {
+			v.state.OpenWithApp(entry.Path, app.Path)
+		}
+	}
+	if len(apps) > 0 {
+		m.Separator()
+	}
+	if m.Item(i18n.T(lang, i18n.MenuOpenWithOther)).Chosen() {
+		v.state.OpenWithOther(entry.Path)
 	}
 }
 
@@ -172,7 +221,13 @@ func (v *AppView) buildOpenInMenu(m *ui.Menu, dirPath string, fullLabel bool) {
 		if fullLabel {
 			key = i18n.OpenInFileManager
 		}
-		if m.Item(i18n.T(lang, key)).Chosen() {
+		item := m.Item(i18n.T(lang, key))
+		if iconPath := v.state.OpenInIconPaths[platform.OpenTargetFileManager]; iconPath != "" {
+			if icon := v.menuIcons.Get(iconPath); icon != nil {
+				item.Icon(icon)
+			}
+		}
+		if item.Chosen() {
 			v.state.OpenTrashExternal()
 		}
 		return
@@ -194,7 +249,13 @@ func (v *AppView) buildOpenInMenu(m *ui.Menu, dirPath string, fullLabel bool) {
 		if !isEditor {
 			hasSystem = true
 		}
-		if m.Item(openInTargetLabel(lang, t, fullLabel)).Chosen() {
+		item := m.Item(openInTargetLabel(lang, t, fullLabel))
+		if iconPath := v.state.OpenInIconPaths[t]; iconPath != "" {
+			if icon := v.menuIcons.Get(iconPath); icon != nil {
+				item.Icon(icon)
+			}
+		}
+		if item.Chosen() {
 			v.state.OpenIn(t, dirPath)
 		}
 	}

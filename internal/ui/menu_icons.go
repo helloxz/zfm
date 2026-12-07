@@ -1,0 +1,176 @@
+package zfmui
+
+import (
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+
+	"zfm/internal/platform"
+)
+
+const (
+	// 32px 对应原生菜单 16×16pt 在 2x Retina 屏下的高清像素尺寸（与 mygo.NewMenuIcon 推荐尺寸一致）。
+	menuIconPixelSize  = 32
+	maxCachedMenuIcons = 128
+	menuIconQueueCap   = 64
+)
+
+var (
+	menuIconBuilderMu sync.RWMutex
+	menuIconBuilderFn func(png []byte) (ui.MenuIcon, error)
+)
+
+// SetMenuIconBuilder 允许入口层注入宿主菜单图标构造器（mygo.NewMenuIcon），保持 internal/ui 不直接依赖顶层 mygo 包。
+func SetMenuIconBuilder(fn func(png []byte) (ui.MenuIcon, error)) {
+	menuIconBuilderMu.Lock()
+	menuIconBuilderFn = fn
+	menuIconBuilderMu.Unlock()
+}
+
+func getMenuIconBuilder() func(png []byte) (ui.MenuIcon, error) {
+	menuIconBuilderMu.RLock()
+	fn := menuIconBuilderFn
+	menuIconBuilderMu.RUnlock()
+	return fn
+}
+
+type cachedMenuIcon struct {
+	icon     ui.MenuIcon
+	failed   bool
+	lastUsed uint64
+}
+
+// menuIconCache 异步加载并缓存「在…中打开」与「打开方式」菜单中的原生应用图标（16pt）：
+// 菜单打开帧仅做 O(1) 内存查表，PNG 获取与 NewMenuIcon 转换全部在后台 worker 完成，绝不阻塞 UI 线程。
+type menuIconCache struct {
+	onReady   func()
+	startOnce sync.Once
+	queue     chan string
+	wg        sync.WaitGroup
+
+	mu       sync.Mutex
+	items    map[string]*cachedMenuIcon
+	inflight map[string]struct{}
+	tick     uint64
+}
+
+func newMenuIconCache(onReady func()) *menuIconCache {
+	return &menuIconCache{
+		onReady:  onReady,
+		queue:    make(chan string, menuIconQueueCap),
+		items:    make(map[string]*cachedMenuIcon, 24),
+		inflight: make(map[string]struct{}, 16),
+	}
+}
+
+// Prefetch 在后台预热一组应用路径的菜单图标，确保用户首次右键或展开弹出菜单时即可直接看到完整图标。
+func (c *menuIconCache) Prefetch(paths []string) {
+	if c == nil || !platform.HasFileIconHandler() || getMenuIconBuilder() == nil {
+		return
+	}
+	for _, p := range paths {
+		if p != "" {
+			_ = c.Get(p)
+		}
+	}
+}
+
+// Get 尝试从内存缓存读取应用菜单图标；未命中时非阻塞投递后台加载任务并立即返回 nil。
+func (c *menuIconCache) Get(appPath string) ui.MenuIcon {
+	if c == nil || appPath == "" || !platform.HasFileIconHandler() || getMenuIconBuilder() == nil {
+		return nil
+	}
+
+	c.mu.Lock()
+	if entry, ok := c.items[appPath]; ok {
+		c.tick++
+		entry.lastUsed = c.tick
+		icon := entry.icon
+		c.mu.Unlock()
+		return icon
+	}
+	if _, busy := c.inflight[appPath]; busy {
+		c.mu.Unlock()
+		return nil
+	}
+	c.inflight[appPath] = struct{}{}
+	c.mu.Unlock()
+
+	c.startOnce.Do(func() {
+		go c.worker()
+	})
+
+	c.wg.Add(1)
+	select {
+	case c.queue <- appPath:
+	default:
+		c.wg.Done()
+		c.mu.Lock()
+		delete(c.inflight, appPath)
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+// WaitIdle 等待所有已入队的菜单图标后台加载任务完成，供无头 UI 测试精准同步。
+func (c *menuIconCache) WaitIdle() {
+	if c == nil {
+		return
+	}
+	c.wg.Wait()
+}
+
+func (c *menuIconCache) worker() {
+	for appPath := range c.queue {
+		c.loadOne(appPath)
+		c.wg.Done()
+	}
+}
+
+func (c *menuIconCache) loadOne(appPath string) {
+	builder := getMenuIconBuilder()
+	var icon ui.MenuIcon
+	var err error
+	if builder != nil {
+		var raw []byte
+		raw, err = platform.FileIcon(appPath, menuIconPixelSize)
+		if err == nil && len(raw) > 0 {
+			icon, err = builder(raw)
+		}
+	}
+
+	c.mu.Lock()
+	delete(c.inflight, appPath)
+	c.tick++
+	if err != nil || icon == nil {
+		c.items[appPath] = &cachedMenuIcon{failed: true, lastUsed: c.tick}
+	} else {
+		c.items[appPath] = &cachedMenuIcon{icon: icon, lastUsed: c.tick}
+	}
+	c.evictIfNeededLocked(appPath)
+	c.mu.Unlock()
+
+	if icon != nil && c.onReady != nil {
+		c.onReady()
+	}
+}
+
+func (c *menuIconCache) evictIfNeededLocked(keep string) {
+	if len(c.items) <= maxCachedMenuIcons {
+		return
+	}
+	var oldestKey string
+	var oldestTick uint64 = ^uint64(0)
+	for k, v := range c.items {
+		if k == keep {
+			continue
+		}
+		if v.lastUsed < oldestTick {
+			oldestTick = v.lastUsed
+			oldestKey = k
+		}
+	}
+	if oldestKey != "" {
+		delete(c.items, oldestKey)
+	}
+}

@@ -134,6 +134,11 @@ const (
 	AppTerminal
 	AppVSCode
 	AppZed
+	MenuOpenWith
+	MenuOpenWithOther
+	MenuCopyPath
+	ToastPathCopied
+	PickAppTitle
 	keyCount
 )
 
@@ -258,6 +263,11 @@ var zhTable = [keyCount]string{
 	AppTerminal:          "终端",
 	AppVSCode:            "VS Code",
 	AppZed:               "Zed",
+	MenuOpenWith:         "打开方式",
+	MenuOpenWithOther:    "其他…",
+	MenuCopyPath:         "复制路径",
+	ToastPathCopied:      "已复制路径",
+	PickAppTitle:         "选择应用程序",
 }
 
 var enTable = [keyCount]string{
@@ -381,6 +391,11 @@ var enTable = [keyCount]string{
 	AppTerminal:          "Terminal",
 	AppVSCode:            "VS Code",
 	AppZed:               "Zed",
+	MenuOpenWith:         "Open With",
+	MenuOpenWithOther:    "Other…",
+	MenuCopyPath:         "Copy Path",
+	ToastPathCopied:      "Path copied",
+	PickAppTitle:         "Choose Application",
 }
 
 func init() {

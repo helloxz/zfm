@@ -113,3 +113,26 @@ func windowsExeCandidates(relPaths ...string) []string {
 	}
 	return out
 }
+
+func openInTargetIconPathPlatform(target OpenInTarget) string {
+	switch target {
+	case OpenTargetFileManager:
+		if winDir := os.Getenv("WINDIR"); winDir != "" {
+			return filepath.Join(winDir, "explorer.exe")
+		}
+		return `C:\Windows\explorer.exe`
+	case OpenTargetTerminal:
+		for _, bin := range []string{"wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"} {
+			if p, err := exec.LookPath(bin); err == nil {
+				return p
+			}
+		}
+		return ""
+	case OpenTargetVSCode:
+		return resolveWindowsVSCode()
+	case OpenTargetZed:
+		return resolveWindowsZed()
+	default:
+		return ""
+	}
+}

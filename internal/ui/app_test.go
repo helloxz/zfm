@@ -1235,3 +1235,141 @@ func TestOpenInToolbarAndContextSubmenu(t *testing.T) {
 		t.Fatalf("expected OpenTrashExternal invoked inside virtual trash")
 	}
 }
+
+func TestOpenWithAndCopyPathContextMenu(t *testing.T) {
+	root, _ := makeSampleDir(t)
+
+	mockApps := []platform.InstalledApp{
+		{Name: "Visual Studio Code", ID: "com.microsoft.VSCode", Path: "/Applications/Visual Studio Code.app"},
+		{Name: "Zed", ID: "dev.zed.Zed", Path: "/Applications/Zed.app"},
+		{Name: "预览", ID: "com.apple.Preview", Path: "/System/Applications/Preview.app"},
+		{Name: "文本编辑", ID: "com.apple.TextEdit", Path: "/System/Applications/TextEdit.app"},
+	}
+	platform.SetInstalledAppsHandler(func() ([]platform.InstalledApp, error) {
+		return mockApps, nil
+	})
+	defer platform.SetInstalledAppsHandler(nil)
+
+	var openedFile, openedApp string
+	platform.SetOpenWithAppHandler(func(filePath, appPath string) error {
+		openedFile = filePath
+		openedApp = appPath
+		return nil
+	})
+	defer platform.SetOpenWithAppHandler(nil)
+
+	pickCalled := false
+	platform.SetPickOpenWithAppHandler(func(title string) (string, error) {
+		pickCalled = true
+		return "/Applications/Nova.app", nil
+	})
+	defer platform.SetPickOpenWithAppHandler(nil)
+
+	var copiedPath string
+	platform.SetClipboardTextHandler(func(text string) error {
+		copiedPath = text
+		return nil
+	})
+	defer platform.SetClipboardTextHandler(nil)
+
+	// 注入模拟 32px PNG 图标与菜单图标构造器，验证菜单图标异步预热并缓存成功
+	var iconBuf bytes.Buffer
+	iconImg := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	if err := png.Encode(&iconBuf, iconImg); err != nil {
+		t.Fatal(err)
+	}
+	menuPNG := iconBuf.Bytes()
+	platform.SetFileIconHandler(func(path string, size int) ([]byte, error) {
+		return menuPNG, nil
+	})
+	defer platform.SetFileIconHandler(nil)
+
+	builtMenuIcons := 0
+	SetMenuIconBuilder(func(data []byte) (ui.MenuIcon, error) {
+		builtMenuIcons++
+		return nil, nil
+	})
+	defer SetMenuIconBuilder(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+	v.menuIcons.WaitIdle()
+	if builtMenuIcons == 0 {
+		t.Fatalf("expected menu icons prefetched in background for Open With / Open In menus")
+	}
+
+	mainPath := filepath.Join(root, "main.go")
+	readmePath := filepath.Join(root, "README.md")
+	imgPath := filepath.Join(root, "architecture.png")
+
+	// 1. 右键 main.go -> 「复制路径」静默写入完整绝对路径（不弹 Toast）
+	if err := tt.RightClick("main.go"); err != nil {
+		t.Fatalf("right click main.go: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuCopyPath)); err != nil {
+		t.Fatalf("choose copy path: %v", err)
+	}
+	if copiedPath != mainPath {
+		t.Fatalf("copied path = %q, want %q", copiedPath, mainPath)
+	}
+	if toasts := state.DrainToasts(); len(toasts) != 0 {
+		t.Fatalf("expected no toast after Copy Path, got %+v", toasts)
+	}
+
+	// 2. 选中 README.md 按快捷键（macOS Opt+Cmd+C / Windows Ctrl+Shift+C）复制完整路径
+	if err := tt.Click("README.md"); err != nil {
+		t.Fatalf("click README.md: %v", err)
+	}
+	cpMod, cpKey := copyPathShortcut()
+	tt.Key(cpMod, cpKey)
+	if copiedPath != readmePath {
+		t.Fatalf("shortcut copied path = %q, want %q", copiedPath, readmePath)
+	}
+
+	// 3. macOS 下验证「打开方式」子菜单推荐应用与「其他…」原生应用选择器
+	if !platform.SupportsSystemOpenWithDialog() {
+		openWithLabel := i18n.T(i18n.LangZH, i18n.MenuOpenWith)
+
+		// 右键 main.go -> 打开方式 -> Visual Studio Code
+		if err := tt.RightClick("main.go"); err != nil {
+			t.Fatalf("right click main.go for open with: %v", err)
+		}
+		if err := tt.ChooseMenuItem(openWithLabel, "Visual Studio Code"); err != nil {
+			t.Fatalf("choose VS Code from Open With submenu: %v", err)
+		}
+		state.WaitAllAsync()
+		if openedFile != mainPath || openedApp != "/Applications/Visual Studio Code.app" {
+			t.Fatalf("unexpected OpenWithApp call: file=%q app=%q", openedFile, openedApp)
+		}
+
+		// 右键 architecture.png -> 打开方式 -> 预览
+		if err := tt.RightClick("architecture.png"); err != nil {
+			t.Fatalf("right click architecture.png: %v", err)
+		}
+		if err := tt.ChooseMenuItem(openWithLabel, "预览"); err != nil {
+			t.Fatalf("choose Preview for png: %v", err)
+		}
+		state.WaitAllAsync()
+		if openedFile != imgPath || openedApp != "/System/Applications/Preview.app" {
+			t.Fatalf("unexpected OpenWithApp call for png: file=%q app=%q", openedFile, openedApp)
+		}
+
+		// 右键 main.go -> 打开方式 -> 其他… -> 使用选择器返回的 App 打开
+		if err := tt.RightClick("main.go"); err != nil {
+			t.Fatalf("right click main.go for open with other: %v", err)
+		}
+		if err := tt.ChooseMenuItem(openWithLabel, i18n.T(i18n.LangZH, i18n.MenuOpenWithOther)); err != nil {
+			t.Fatalf("choose Other from Open With submenu: %v", err)
+		}
+		state.WaitAllAsync()
+		if !pickCalled || openedFile != mainPath || openedApp != "/Applications/Nova.app" {
+			t.Fatalf("expected picker invoked and opened with Nova.app, pick=%v file=%q app=%q", pickCalled, openedFile, openedApp)
+		}
+	}
+}

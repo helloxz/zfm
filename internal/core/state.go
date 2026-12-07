@@ -268,8 +268,11 @@ type AppState struct {
 	Locations       []SidebarEntry
 	SidebarSelected string
 
-	// 本机可用的外部打开目标缓存（异步探测并更新，渲染帧零 I/O 直接消费）
-	OpenInTargets []platform.OpenInTarget
+	// 本机可用的外部打开目标与已安装应用缓存（异步探测并更新，渲染帧零 I/O 直接消费）
+	OpenInTargets   []platform.OpenInTarget
+	OpenInIconPaths map[platform.OpenInTarget]string
+	InstalledApps   []platform.InstalledApp
+	MenuAppsVersion uint64 // OpenInTargets 或 InstalledApps 更新时递增，触发 UI 层一次性预热菜单图标
 
 	// 全局浏览与外观偏好
 	ViewMode     ViewMode
@@ -295,10 +298,11 @@ type AppState struct {
 	pending        []loadResult
 	pendingOps     []opResult
 	pendingEditor  []editorAsyncResult
-	toasts         []ToastNotice
-	volumesLoading bool
-	openInLoading  bool
-	onWake         func()
+	toasts               []ToastNotice
+	volumesLoading       bool
+	openInLoading        bool
+	installedAppsLoading bool
+	onWake               func()
 	onPrefsChange  func()
 	loadGroup      sync.WaitGroup
 }
@@ -334,6 +338,7 @@ func NewAppStateWithPath(initialPath string) *AppState {
 
 	s.RefreshVolumes()
 	s.RefreshOpenInTargetsAsync()
+	s.RefreshInstalledAppsAsync()
 	s.NewTab(initialPath)
 	return s
 }
@@ -410,9 +415,18 @@ func (s *AppState) RefreshOpenInTargetsAsync() {
 	go func() {
 		defer s.loadGroup.Done()
 		targets := platform.DetectOpenInTargets()
+		iconPaths := make(map[platform.OpenInTarget]string, len(targets))
+		for _, t := range targets {
+			if p := platform.OpenInTargetIconPath(t); p != "" {
+				iconPaths[t] = p
+			}
+		}
 		s.asyncMu.Lock()
 		s.openInLoading = false
-		s.pendingOps = append(s.pendingOps, opResult{openInTargets: &targets})
+		s.pendingOps = append(s.pendingOps, opResult{
+			openInTargets:   &targets,
+			openInIconPaths: iconPaths,
+		})
 		wake := s.onWake
 		s.asyncMu.Unlock()
 		if wake != nil {

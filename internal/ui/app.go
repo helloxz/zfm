@@ -213,7 +213,9 @@ type AppView struct {
 	state            *core.AppState
 	paneViews        map[uint64]*paneViewState
 	appIcons         *appIconCache
+	menuIcons        *menuIconCache
 	thumbs           *imageThumbCache
+	lastMenuAppsVer  uint64
 	slotTable        ui.ListState
 	slotGrid         ui.GridState
 	slotGridScroll   ui.ScrollState
@@ -234,6 +236,7 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 		state:         state,
 		paneViews:     make(map[uint64]*paneViewState),
 		appIcons:      newAppIconCache(state.Wake),
+		menuIcons:     newMenuIconCache(state.Wake),
 		thumbs:        newImageThumbCache(state.Wake),
 		OnThemeChange: onThemeChange,
 	}
@@ -251,12 +254,18 @@ func (v *AppView) View(c *ui.Context) {
 		v.lastWindowActive = true
 		v.state.RefreshVolumesAsync()
 		v.state.RefreshOpenInTargetsAsync()
+		v.state.RefreshInstalledAppsAsync()
 	} else {
 		v.lastWindowActive = active
 	}
 
 	// 主线程每帧先批量消费已完成的后台目录扫描、文件操作结果与 Toast 提示
 	v.state.DrainAsync()
+	// 当后台探测到新的外部打开目标或本机应用列表时，一次性异步预热菜单 16pt 应用图标
+	if v.state.MenuAppsVersion != v.lastMenuAppsVer {
+		v.lastMenuAppsVer = v.state.MenuAppsVersion
+		v.menuIcons.Prefetch(v.state.OpenWithCandidateAppPaths())
+	}
 	for _, n := range v.state.DrainToasts() {
 		kind := "success"
 		if n.IsError {
@@ -472,6 +481,14 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 		if fsops.CanEditEntry(e) {
 			v.state.OpenTextEditor(e, pane.IsTrash() || pane.IsVirtualTrash())
 		}
+	}
+	// 先匹配带修饰键的「复制路径」（Opt+Cmd+C / Ctrl+Shift+C），再匹配普通复制（Cmd/Ctrl+C）
+	cpMod, cpKey := copyPathShortcut()
+	if c.Shortcut(cpMod, cpKey) {
+		if pane != nil && !pane.IsVirtualTrash() {
+			v.state.CopyPathText(selectedPaths(pane, pv))
+		}
+		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyC) {
 		v.state.CopyPaths(selectedPaths(pane, pv))

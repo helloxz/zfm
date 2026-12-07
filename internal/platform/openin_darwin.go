@@ -82,3 +82,37 @@ func launchDarwinAppOrCLI(bundlePaths []string, cliName, fallbackAppName, dirPat
 	}
 	return exec.Command("open", "-a", fallbackAppName, dirPath).Start()
 }
+
+func openInTargetIconPathPlatform(target OpenInTarget) string {
+	switch target {
+	case OpenTargetFileManager:
+		return firstExistingDir("/System/Library/CoreServices/Finder.app")
+	case OpenTargetTerminal:
+		return firstExistingDir("/System/Applications/Utilities/Terminal.app", "/Applications/Utilities/Terminal.app")
+	case OpenTargetVSCode:
+		return firstExistingDir(
+			"/Applications/Visual Studio Code.app",
+			filepath.Join(HomeDir(), "Applications", "Visual Studio Code.app"),
+			"/Applications/Visual Studio Code - Insiders.app",
+			filepath.Join(HomeDir(), "Applications", "Visual Studio Code - Insiders.app"),
+		)
+	case OpenTargetZed:
+		return firstExistingDir(
+			"/Applications/Zed.app",
+			filepath.Join(HomeDir(), "Applications", "Zed.app"),
+			"/Applications/Zed Preview.app",
+			filepath.Join(HomeDir(), "Applications", "Zed Preview.app"),
+		)
+	default:
+		return ""
+	}
+}
+
+func firstExistingDir(paths ...string) string {
+	for _, p := range paths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return p
+		}
+	}
+	return ""
+}
