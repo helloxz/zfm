@@ -221,7 +221,7 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 type AppView struct {
 	state            *core.AppState
 	paneViews        map[uint64]*paneViewState
-	appIcons         *appIconCache
+	nativeIcons      *nativeIconCache
 	menuIcons        *menuIconCache
 	thumbs           *imageThumbCache
 	lastMenuAppsVer  uint64
@@ -258,7 +258,7 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 	return &AppView{
 		state:         state,
 		paneViews:     make(map[uint64]*paneViewState),
-		appIcons:      newAppIconCache(state.Wake),
+		nativeIcons:   newNativeIconCache(state.Wake),
 		menuIcons:     newMenuIconCache(state.Wake),
 		thumbs:        newImageThumbCache(state.Wake),
 		OnThemeChange: onThemeChange,

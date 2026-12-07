@@ -73,8 +73,8 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 				rowBox.Opacity(0.62)
 			}
 			rowBox.Children(func() {
-				if entry.Kind == fsops.KindApp {
-					if bmp := v.appIcons.Get(entry.Path, entry.ModTime); bmp != nil {
+				if usesNativeIcon(entry) {
+					if bmp := v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size); bmp != nil {
 						ui.Image(c, bmp).Size(16, 16).Fit(ui.Contain).Shrink(0)
 					} else {
 						ui.Icon(c, icons.Get(entryIcon(entry.Kind))).

@@ -12,20 +12,20 @@ import (
 const VirtualTrashPath = "zfm://trash"
 
 var (
-	trashMu         sync.RWMutex
-	trashFn         func(path string) error
-	trashDirMu      sync.RWMutex
-	trashDirFn      func() string
-	openTrashExtMu  sync.RWMutex
-	openTrashExtFn  func() error
-	openFDAMu       sync.RWMutex
-	openFDAFn       func() error
-	ejectMu         sync.RWMutex
-	ejectFn         func(path string) error
-	volumesMu       sync.RWMutex
-	volumesFn       func() []Volume
-	fileIconMu      sync.RWMutex
-	fileIconFn      func(path string, size int) ([]byte, error)
+	trashMu        sync.RWMutex
+	trashFn        func(path string) error
+	trashDirMu     sync.RWMutex
+	trashDirFn     func() string
+	openTrashExtMu sync.RWMutex
+	openTrashExtFn func() error
+	openFDAMu      sync.RWMutex
+	openFDAFn      func() error
+	ejectMu        sync.RWMutex
+	ejectFn        func(path string) error
+	volumesMu      sync.RWMutex
+	volumesFn      func() []Volume
+	fileIconMu     sync.RWMutex
+	fileIconFn     func(path string, size int) ([]byte, error)
 )
 
 // ErrFileIconUnsupported 表示当前运行环境未注入宿主文件图标处理器。
@@ -87,10 +87,18 @@ func Volumes() []Volume {
 }
 
 // SetFileIconHandler 允许入口层注入宿主框架原生文件图标实现（如 mygo.Shell.FileIcon）。
+// Windows 下注入的函数会被包装：调用线程会临时锁定并初始化 COM STA，
+// 使 IShellItemImageFactory 等 Shell 图标接口可安全地在后台 worker 中使用。
 func SetFileIconHandler(fn func(path string, size int) ([]byte, error)) {
 	fileIconMu.Lock()
-	fileIconFn = fn
+	fileIconFn = wrapFileIcon(fn)
 	fileIconMu.Unlock()
+}
+
+// UsesNativeExecutableIcon 返回当前平台是否应使用系统原生图标展示该扩展名。
+// Windows 下 .exe/.msi 由 Shell 提供内嵌图标；其他平台保持应用内的语义图标。
+func UsesNativeExecutableIcon(ext string) bool {
+	return usesNativeExecutableIconPlatform(ext)
 }
 
 // HasFileIconHandler 返回是否已注册原生文件图标处理器，便于渲染层快速跳过无效异步请求。
@@ -101,7 +109,8 @@ func HasFileIconHandler() bool {
 	return ok
 }
 
-// FileIcon 获取指定路径（如 macOS .app 应用包）的原生 PNG 图标字节流，应在后台 worker 中调用。
+// FileIcon 获取指定路径（如 macOS .app 应用包、Windows .exe/.msi）的原生 PNG 图标字节流，
+// 应在后台 worker 中调用。Windows 下网络盘/UNC 共享会直接返回错误，由调用方回退应用内图标。
 func FileIcon(path string, size int) ([]byte, error) {
 	fileIconMu.RLock()
 	fn := fileIconFn

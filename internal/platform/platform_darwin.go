@@ -99,6 +99,17 @@ func IsAppBundle(name string, isDir bool) bool {
 	return isDir && len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".app")
 }
 
+// usesNativeExecutableIconPlatform 在 macOS 下保持 .app 原生图标；
+// .exe/.msi 继续使用应用内语义图标，不做无意义的 Shell 查询。
+func usesNativeExecutableIconPlatform(_ string) bool {
+	return false
+}
+
+// wrapFileIcon 在 macOS 下无需 COM 初始化，直接透传宿主图标实现。
+func wrapFileIcon(fn func(path string, size int) ([]byte, error)) func(path string, size int) ([]byte, error) {
+	return fn
+}
+
 // OpenDefault 调用 macOS 默认关联程序异步打开文件或目录。
 func OpenDefault(path string) error {
 	return exec.Command("open", path).Start()

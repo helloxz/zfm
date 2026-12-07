@@ -57,7 +57,7 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 
 		card.Children(func() {
-			// 统一 64px 高预览槽：保证图片缩略图、.app 应用图标与普通文件图标下方的文件名基线齐平
+			// 统一 64px 高预览槽：保证图片缩略图、.app/.exe 原生图标与普通文件图标下方的文件名基线齐平
 			ui.Box(c).
 				FillWidth().
 				Height(gridPreviewHeight).
@@ -155,9 +155,9 @@ func (v *AppView) renderGridCardPreview(c *ui.Context, pal *theme.Palette, entry
 		}
 	}
 
-	if entry.Kind == fsops.KindApp {
-		if appBmp := v.appIcons.Get(entry.Path, entry.ModTime); appBmp != nil {
-			ui.Image(c, appBmp).
+	if usesNativeIcon(entry) {
+		if nativeBmp := v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size); nativeBmp != nil {
+			ui.Image(c, nativeBmp).
 				Size(gridIconBoxSize, gridIconBoxSize).
 				Fit(ui.Contain).
 				Shrink(0)
@@ -167,7 +167,9 @@ func (v *AppView) renderGridCardPreview(c *ui.Context, pal *theme.Palette, entry
 
 	fg := entryColor(pal, entry.Kind)
 	icon := icons.Get(entryIcon(entry.Kind))
-	showBadge := !entry.IsDir && entry.Kind != fsops.KindApp && entry.Badge != ""
+	// 原生图标条目（macOS .app、Windows .exe/.msi）在加载完成前也不叠加扩展名角标，
+	// 避免占位图标（22px 图标 + 角标）与加载后的 56px 原生图标之间发生尺寸跳动。
+	showBadge := !entry.IsDir && !usesNativeIcon(entry) && entry.Badge != ""
 
 	ui.Box(c).
 		Width(gridIconBoxSize).

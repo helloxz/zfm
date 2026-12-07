@@ -824,12 +824,12 @@ func TestGridNewTabZeroLayoutShiftAndAppIcons(t *testing.T) {
 			t.Fatalf("expected .app recognized as KindApp with IsDir=false, got IsDir=%v Kind=%v", appEntry.IsDir, appEntry.Kind)
 		}
 
-		v.appIcons.WaitIdle()
+		v.nativeIcons.WaitIdle()
 		tt.Frame()
 		if iconCalls == 0 {
 			t.Fatalf("expected FileIcon handler called for .app bundle")
 		}
-		if v.appIcons.Get(appEntry.Path, appEntry.ModTime) == nil {
+		if v.nativeIcons.Get(appEntry.Path, appEntry.ModTime, appEntry.Size) == nil {
 			t.Fatalf("expected decoded app bitmap cached after WaitIdle")
 		}
 		if !tt.HasText(i18n.T(i18n.LangZH, i18n.KindApp)) {
@@ -845,6 +845,83 @@ func TestGridNewTabZeroLayoutShiftAndAppIcons(t *testing.T) {
 		}
 		saveSnapshot(t, tt, "app_icon_list.png")
 	}
+}
+
+func TestExecutableNativeIconUsesInjectedHandler(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"setup.exe", "package.msi"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("MZ"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 注入真实 PNG 图标，验证 exe/msi 走与 .app 相同的异步解码与缓存路径。
+	var iconBuf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 64 {
+			img.SetNRGBA(x, y, color.NRGBA{R: 52, G: 132, B: 245, A: 255})
+		}
+	}
+	if err := png.Encode(&iconBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := iconBuf.Bytes()
+
+	iconCalls := 0
+	platform.SetFileIconHandler(func(path string, size int) ([]byte, error) {
+		iconCalls++
+		return pngBytes, nil
+	})
+	defer platform.SetFileIconHandler(nil)
+
+	// 在 macOS 上临时模拟 Windows 的扩展名判定，覆盖同一条渲染与缓存路径。
+	previous := usesNativeExecutableIcon
+	usesNativeExecutableIcon = func(ext string) bool { return ext == "exe" || ext == "msi" }
+	defer func() { usesNativeExecutableIcon = previous }()
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 列表视图首次渲染即投递异步加载；WaitIdle 后应拿到两张原生图标。
+	v.nativeIcons.WaitIdle()
+	tt.Frame()
+	if iconCalls < 2 {
+		t.Fatalf("expected FileIcon handler called for both exe and msi, got %d", iconCalls)
+	}
+
+	for _, name := range []string{"setup.exe", "package.msi"} {
+		var entry *fsops.Entry
+		for i := range state.ActivePane().Visible {
+			if state.ActivePane().Visible[i].Name == name {
+				entry = &state.ActivePane().Visible[i]
+				break
+			}
+		}
+		if entry == nil {
+			t.Fatalf("expected %s in visible entries", name)
+		}
+		if entry.Kind != fsops.KindExecutable {
+			t.Fatalf("expected %s recognized as KindExecutable, got %v", name, entry.Kind)
+		}
+		if v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size) == nil {
+			t.Fatalf("expected decoded native bitmap cached for %s", name)
+		}
+	}
+
+	// 网格视图下原生图标走早返回，不再叠加 EXE/MSI 扩展名角标，与 .app 保持一致。
+	state.SetViewMode(core.ViewGrid)
+	tt.Frame()
+	if tt.HasText("EXE") || tt.HasText("MSI") {
+		t.Fatalf("expected no extension badge for native executable icons")
+	}
+	saveSnapshot(t, tt, "windows_exec_icon_grid.png")
 }
 
 func TestSwitchTabRestoresGridFocusAndAccent(t *testing.T) {

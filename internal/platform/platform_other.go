@@ -34,6 +34,16 @@ func IsAppBundle(_ string, _ bool) bool {
 	return false
 }
 
+// usesNativeExecutableIconPlatform 在其他平台下不启用 exe/msi 原生图标。
+func usesNativeExecutableIconPlatform(_ string) bool {
+	return false
+}
+
+// wrapFileIcon 在非 Windows 平台无需 COM 初始化，直接透传宿主图标实现。
+func wrapFileIcon(fn func(path string, size int) ([]byte, error)) func(path string, size int) ([]byte, error) {
+	return fn
+}
+
 // OpenDefault 调用 xdg-open 打开文件。
 func OpenDefault(path string) error {
 	return exec.Command("xdg-open", path).Start()

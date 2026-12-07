@@ -5,18 +5,29 @@ package platform
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
+)
+
+const (
+	coinitApartmentThreaded = 0x2 // COINIT_APARTMENTTHREADED
+	driveRemote             = 4   // DRIVE_REMOTE
 )
 
 var (
 	kernel32             = syscall.NewLazyDLL("kernel32.dll")
 	procGetLogicalDrives = kernel32.NewProc("GetLogicalDrives")
 	procGetVolumeInfoW   = kernel32.NewProc("GetVolumeInformationW")
+	procGetDriveTypeW    = kernel32.NewProc("GetDriveTypeW")
 	shell32              = syscall.NewLazyDLL("shell32.dll")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
 	procSHFileOperationW = shell32.NewProc("SHFileOperationW")
+	ole32                = syscall.NewLazyDLL("ole32.dll")
+	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize   = ole32.NewProc("CoUninitialize")
 )
 
 // RootDir 返回 Windows 默认系统盘根目录。
@@ -95,6 +106,65 @@ func IsHidden(name, fullPath string) bool {
 // IsAppBundle 在 Windows 下恒为 false（macOS .app 专属概念）。
 func IsAppBundle(_ string, _ bool) bool {
 	return false
+}
+
+// usesNativeExecutableIconPlatform 在 Windows 下为 .exe/.msi 启用 Shell 原生图标；
+// .lnk 暂不纳入，避免与后续快捷方式语义扩展耦合。
+func usesNativeExecutableIconPlatform(ext string) bool {
+	return ext == "exe" || ext == "msi"
+}
+
+// wrapFileIcon 让注入的 Shell/COM 图标实现可在后台 goroutine 安全调用：
+// Windows 的 IShellItemImageFactory 要求调用线程已初始化 COM，而 Go 的普通
+// goroutine 不保证线程亲和；这里临时锁定 OS 线程并进入 STA 单元。
+// S_OK/S_FALSE 都表示本线程已可用，返回前成对释放，避免破坏调用方已有的 COM 状态。
+//
+// 网络盘/UNC 共享的 Shell 图标提取可能因网络抖动长时间阻塞唯一的 worker，
+// 因此一期直接跳过，由调用方回退应用内图标，保证本地目录的图标加载不被拖住。
+func wrapFileIcon(fn func(path string, size int) ([]byte, error)) func(path string, size int) ([]byte, error) {
+	if fn == nil {
+		return nil
+	}
+	return func(path string, size int) ([]byte, error) {
+		if isRemotePath(path) {
+			return nil, fmt.Errorf("mygo: skip native icon on a remote path: %s", path)
+		}
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+		if r == 0 || r == 1 { // S_OK / S_FALSE
+			defer procCoUninitialize.Call()
+		}
+		return fn(path, size)
+	}
+}
+
+// isRemotePath 判断路径是否位于网络盘或 UNC 共享。
+func isRemotePath(path string) bool {
+	p := path
+	// 去掉 Windows 扩展长度/设备命名空间前缀，避免把本地 \\?\C:\... 误判为 UNC。
+	for _, prefix := range []string{`\\?\`, `\\.\`, `//?/`, `//./`} {
+		if strings.HasPrefix(p, prefix) {
+			p = p[len(prefix):]
+			break
+		}
+	}
+	if strings.HasPrefix(p, `UNC\`) || strings.HasPrefix(p, `UNC/`) {
+		return true
+	}
+	if strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//") {
+		return true
+	}
+	vol := filepath.VolumeName(p)
+	if vol == "" {
+		return false
+	}
+	root, err := syscall.UTF16PtrFromString(vol + `\`)
+	if err != nil {
+		return false
+	}
+	t, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(root)))
+	return t == driveRemote
 }
 
 // OpenDefault 调用 Windows ShellExecuteW 以系统默认程序异步打开文件。
