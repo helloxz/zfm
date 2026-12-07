@@ -1,6 +1,7 @@
 # MyGo 开发与构建产物
 .mygo/
 dist/
+data/
 
 # 系统与临时文件
 .DS_Store

@@ -16,7 +16,7 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 
 ## 3. 目录架构与职责边界
 - `cmd/zfm/`：程序入口、原生窗口配置（`TitleBarHidden`）、偏好加载/异步落盘与系统主题同步。
-- `internal/config/`：轻量用户偏好持久化（主题、语言、视图模式、隐藏文件，原子写入 `prefs.json`）。
+- `internal/config/`：配置与数据目录解析（`ResolvePaths`）及轻量用户偏好持久化（主题、语言、视图模式、隐藏文件，原子写入 `prefs.json`）。
 - `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState` / 异步操作队列），**禁止引入 UI 渲染依赖**。
 - `internal/fsops/`：分批可取消目录扫描、低分配排序过滤、文件增删改查与流式复制/移动。
 - `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、隐藏文件、默认打开）。
@@ -24,6 +24,12 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
 - `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `filelist` / `filegrid` / `context_menu` / `settings_modal` / `confirm_modal` / `widgets` 拆分）。
 - `assets/icons/`：`go:embed` 内嵌精简 SVG 图标，全局 `sync.Once` 一次解析复用。
+
+### 配置、数据与缓存路径约定
+- 统一由 `internal/config.ResolvePaths()` 按环境分层解析（`ConfigDir` / `DataDir` / `CacheDir`），防止开发版与正式版配置冲突：
+  - **环境变量覆盖**：设置 `ZFM_DATA_DIR` 时，全部落盘到 `<ZFM_DATA_DIR>/{config,data,cache}`。
+  - **开发模式**（`go tool mygo dev` 自动注入 `MYGO_DEV=1`）：隔离到 `<项目根目录>/data/{config,data,cache}`（已加入 `.gitignore`）。
+  - **生产环境**：遵循系统标准目录——macOS 配置与持久数据位于 `~/Library/Application Support/zfm`，可重建缓存位于 `~/Library/Caches/zfm`；Windows 配置位于 `%AppData%\zfm`，持久数据与缓存分别位于 `%LocalAppData%\zfm` 与 `%LocalAppData%\zfm\cache`。
 
 ### 二期双栏预留约定
 - 一期**不做分屏**；每个 `Tab` 持有一个 `Panes []*PaneState` 切片（一期长度为 1），二期扩展为最多 2 个即可无缝支持**左右双栏分屏**（不做上下/嵌套分屏）。

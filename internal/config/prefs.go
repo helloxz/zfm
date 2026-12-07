@@ -4,11 +4,23 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	"zfm/internal/core"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
+
+// Paths 统一管理应用的配置、持久业务数据（如索引库）与可重建缓存目录。
+// 生产环境遵循各平台系统标准路径；dev 开发模式自动隔离在项目根目录的 data/ 下，避免与正式版冲突。
+type Paths struct {
+	ConfigDir string // 轻量配置目录（prefs.json、快捷键、收藏夹等）
+	DataDir   string // 持久业务数据目录（搜索索引、历史库等）
+	CacheDir  string // 可随时清空重建的缓存目录（缩略图、图标磁盘缓存等）
+	PrefsPath string // 主偏好文件完整路径
+	IsDev     bool   // 当前是否处于开发隔离模式
+}
 
 // Prefs 表示需要跨会话持久化的轻量用户偏好。
 type Prefs struct {
@@ -28,13 +40,108 @@ func DefaultPrefs() Prefs {
 	}
 }
 
-// DefaultPath 返回当前平台标准的偏好文件路径（macOS: ~/Library/Application Support/zfm/prefs.json，Windows: %AppData%\zfm\prefs.json）。
+// IsDevMode 判断当前进程是否由 `go tool mygo dev` 以开发模式启动。
+func IsDevMode() bool {
+	return os.Getenv("MYGO_DEV") == "1" || strings.EqualFold(os.Getenv("MYGO_ENV"), "development")
+}
+
+// ResolvePaths 按优先级解析配置/数据/缓存目录：
+//  1. 显式环境变量 ZFM_DATA_DIR（便于便携部署或多实例调试）
+//  2. 开发模式（MYGO_DEV=1 / MYGO_ENV=development）：隔离到 <project>/data/{config,data,cache}
+//  3. 生产环境：按平台标准分层（macOS: Application Support + Caches；Windows: %AppData% + %LocalAppData%）
+func ResolvePaths() (Paths, error) {
+	if custom := strings.TrimSpace(os.Getenv("ZFM_DATA_DIR")); custom != "" {
+		return buildScopedPaths(filepath.Clean(custom), IsDevMode()), nil
+	}
+
+	if IsDevMode() {
+		root := findProjectRoot()
+		if root == "" {
+			var err error
+			root, err = os.Getwd()
+			if err != nil {
+				return Paths{}, err
+			}
+		}
+		return buildScopedPaths(filepath.Join(root, "data"), true), nil
+	}
+
+	cfgBase, err := os.UserConfigDir()
+	if err != nil {
+		return Paths{}, err
+	}
+	configDir := filepath.Join(cfgBase, "zfm")
+	cacheBase, cacheErr := os.UserCacheDir()
+
+	dataDir := configDir
+	cacheDir := filepath.Join(configDir, "cache")
+	if cacheErr == nil && cacheBase != "" {
+		if runtime.GOOS == "windows" {
+			// Windows 下索引与大缓存放入 %LocalAppData%，避免拖慢 Roaming 配置同步
+			dataDir = filepath.Join(cacheBase, "zfm")
+			cacheDir = filepath.Join(cacheBase, "zfm", "cache")
+		} else {
+			cacheDir = filepath.Join(cacheBase, "zfm")
+		}
+	}
+
+	return Paths{
+		ConfigDir: configDir,
+		DataDir:   dataDir,
+		CacheDir:  cacheDir,
+		PrefsPath: filepath.Join(configDir, "prefs.json"),
+		IsDev:     false,
+	}, nil
+}
+
+// DefaultPath 返回当前运行模式下主偏好文件（prefs.json）的完整路径。
 func DefaultPath() (string, error) {
-	dir, err := os.UserConfigDir()
+	p, err := ResolvePaths()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "zfm", "prefs.json"), nil
+	return p.PrefsPath, nil
+}
+
+func buildScopedPaths(root string, isDev bool) Paths {
+	cfgDir := filepath.Join(root, "config")
+	return Paths{
+		ConfigDir: cfgDir,
+		DataDir:   filepath.Join(root, "data"),
+		CacheDir:  filepath.Join(root, "cache"),
+		PrefsPath: filepath.Join(cfgDir, "prefs.json"),
+		IsDev:     isDev,
+	}
+}
+
+// findProjectRoot 从当前工作目录或可执行文件路径向上查找包含 go.mod 的项目根目录，
+// 确保 macOS 下从 .mygo/*.app 启动开发版时仍能准确定位到项目根下的 data/ 目录。
+func findProjectRoot() string {
+	if wd, err := os.Getwd(); err == nil {
+		if root := walkUpForGoMod(wd); root != "" {
+			return root
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if root := walkUpForGoMod(filepath.Dir(exe)); root != "" {
+			return root
+		}
+	}
+	return ""
+}
+
+func walkUpForGoMod(start string) string {
+	dir := filepath.Clean(start)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // LoadFrom 从指定 JSON 文件读取偏好；文件不存在或格式损坏时静默回退到默认值，不阻塞启动。
