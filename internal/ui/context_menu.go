@@ -131,7 +131,7 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuCut)).Shortcut(ui.Cmd, ui.KeyX).Disabled(inVirtualTrash).Chosen() {
 		v.state.CutPaths(targets)
 	}
-	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems() || inVirtualTrash).Chosen() {
+	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(inVirtualTrash || !v.state.CanPaste()).Chosen() {
 		v.state.PasteIntoCurrent()
 	}
 	// 左右双栏且对侧为不同真实目录时，提供一步到位的「复制到另一栏 / 移动到另一栏」
@@ -187,7 +187,7 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	}
 
 	if !inVirtualTrash {
-		if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
+		if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.CanPaste()).Chosen() {
 			v.state.PasteIntoCurrent()
 		}
 	}

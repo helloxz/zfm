@@ -104,6 +104,11 @@ func main() {
 			mygo.Clipboard.WriteText(text)
 			return nil
 		})
+		// 注入系统文件剪贴板读写：让 Cmd+C/X 的文件能被访达、微信等外部应用粘贴，
+		// 同时支持把外部应用复制的文件粘贴进 zfm（macOS 写 public.file-url，Windows 写 CF_HDROP）。
+		platform.SetClipboardFilesHandler(func(paths []string) error {
+			return mygo.Clipboard.WriteFiles(paths...)
+		}, mygo.Clipboard.ReadFiles)
 		platform.SetInstalledAppsHandler(func() ([]platform.InstalledApp, error) {
 			raw, err := mygo.Shell.InstalledApps()
 			if err != nil {

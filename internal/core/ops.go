@@ -225,35 +225,79 @@ func (s *AppState) CommitRename() {
 	}()
 }
 
-// CopyPaths 将选中路径写入应用剪贴板（复制模式，静默不弹成功 Toast）。
+// clipboardFilePaths 过滤虚拟回收站、空值与非法路径并规范化，
+// 确保写入系统剪贴板的都是外部应用可访问的本地绝对路径。
+func clipboardFilePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "" || platform.IsVirtualTrash(p) {
+			continue
+		}
+		clean := platform.CleanPath(p)
+		if clean == "" || !filepath.IsAbs(clean) {
+			continue
+		}
+		out = append(out, clean)
+	}
+	return out
+}
+
+// sameClipboardPaths 忽略顺序比较两组路径，用于判断系统剪贴板是否就是 zfm 自己写入的内容。
+func sameClipboardPaths(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	ac := slices.Clone(a)
+	bc := slices.Clone(b)
+	slices.Sort(ac)
+	slices.Sort(bc)
+	return slices.Equal(ac, bc)
+}
+
+// syncSystemClipboardFiles 把复制/剪切结果同步到系统剪贴板，供访达、微信等外部应用直接粘贴。
+// 宿主未注入文件剪贴板时静默降级；仅真实写入错误提示一次，不打断应用内复制流程。
+func (s *AppState) syncSystemClipboardFiles(paths []string) {
+	err := platform.WriteClipboardFiles(paths)
+	if err == nil || errors.Is(err, platform.ErrClipboardFilesUnsupported) {
+		return
+	}
+	s.pushToast(i18n.T(s.Lang, i18n.ToastOpFailed), err.Error(), true)
+}
+
+// CopyPaths 将选中路径写入应用剪贴板并同步到系统文件剪贴板（复制模式，静默不弹成功 Toast）。
 func (s *AppState) CopyPaths(paths []string) {
-	if len(paths) == 0 {
+	cleanPaths := clipboardFilePaths(paths)
+	if len(cleanPaths) == 0 {
 		return
 	}
 	s.Clipboard = ClipboardState{
-		Paths: slices.Clone(paths),
+		Paths: cleanPaths,
 		Cut:   false,
 	}
 	clear(s.cutSet)
+	s.syncSystemClipboardFiles(cleanPaths)
 }
 
-// CutPaths 将选中路径写入应用剪贴板（剪切模式，静默并通过条目半透明样式反馈）。
+// CutPaths 将选中路径写入应用剪贴板并同步到系统文件剪贴板（剪切模式，静默并通过条目半透明样式反馈）。
+// 跨应用粘贴时系统剪贴板只能表达“复制”，移动语义仍由 zfm 内部剪切粘贴保证。
 func (s *AppState) CutPaths(paths []string) {
-	if len(paths) == 0 {
+	cleanPaths := clipboardFilePaths(paths)
+	if len(cleanPaths) == 0 {
 		return
 	}
 	s.Clipboard = ClipboardState{
-		Paths: slices.Clone(paths),
+		Paths: cleanPaths,
 		Cut:   true,
 	}
 	if s.cutSet == nil {
-		s.cutSet = make(map[string]struct{}, len(paths))
+		s.cutSet = make(map[string]struct{}, len(cleanPaths))
 	} else {
 		clear(s.cutSet)
 	}
-	for _, p := range paths {
+	for _, p := range cleanPaths {
 		s.cutSet[p] = struct{}{}
 	}
+	s.syncSystemClipboardFiles(cleanPaths)
 }
 
 // IsCutPath 在 O(1) 内判断条目是否正处于剪贴板待移动状态，供渲染帧置灰展示。
@@ -265,14 +309,48 @@ func (s *AppState) IsCutPath(path string) bool {
 	return ok
 }
 
+// CanPaste 判断当前是否有可粘贴的文件：应用内剪贴板或系统文件剪贴板任一非空。
+// 仅供右键菜单等用户触发的低频路径调用，避免在渲染帧内读取系统剪贴板。
+func (s *AppState) CanPaste() bool {
+	if s.Clipboard.HasItems() {
+		return true
+	}
+	paths, err := platform.ReadClipboardFiles()
+	if err != nil {
+		return false
+	}
+	return len(clipboardFilePaths(paths)) > 0
+}
+
 // PasteIntoCurrent 将剪贴板条目异步复制或移动到当前激活面板所在目录：
 // 同目录原地复制直接自动追加编号生成副本；跨目录存在同名项目时先弹出一次汇总确认框。
 func (s *AppState) PasteIntoCurrent() {
 	p := s.ActivePane()
-	if p == nil || !s.Clipboard.HasItems() || p.IsVirtualTrash() {
+	if p == nil || p.IsVirtualTrash() {
 		return
 	}
-	s.startTransferAsync(p.ID, p.Path, slices.Clone(s.Clipboard.Paths), s.Clipboard.Cut, s.Clipboard.Cut, false)
+	paths, move := s.pasteSources()
+	if len(paths) == 0 {
+		return
+	}
+	s.startTransferAsync(p.ID, p.Path, paths, move, move, false)
+}
+
+// pasteSources 解析本次粘贴的来源与移动语义：
+// 应用内剪贴板与系统文件剪贴板一致时沿用内部状态（保留剪切/移动）；
+// 不一致说明用户在访达等外部应用重新复制了文件，改以系统剪贴板为准并退化为复制。
+func (s *AppState) pasteSources() ([]string, bool) {
+	internal := s.Clipboard.Paths
+	move := s.Clipboard.Cut
+	if sysPaths, err := platform.ReadClipboardFiles(); err == nil {
+		clean := clipboardFilePaths(sysPaths)
+		if len(clean) > 0 && !sameClipboardPaths(clean, internal) {
+			s.Clipboard = ClipboardState{Paths: slices.Clone(clean)}
+			clear(s.cutSet)
+			return clean, false
+		}
+	}
+	return slices.Clone(internal), move
 }
 
 // TransferToOtherPane 在左右双栏模式下将选中条目直接异步复制或移动到对侧分栏所在目录，
