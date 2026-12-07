@@ -6,6 +6,9 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	// 链接 MyGo 内置控件、原生对话框与菜单角色的简体中文文案；
+	// 未导入时其内置文案回退英文，并在每次启动时打印提示。
+	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/config"
