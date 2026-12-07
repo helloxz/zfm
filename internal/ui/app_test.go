@@ -2077,3 +2077,119 @@ func TestPasteAutoSelectToastConflictModalAndHeaderAlignment(t *testing.T) {
 		t.Fatalf("expected newly created %q selected after Keep Both", dupMain)
 	}
 }
+
+// menuHasLabel 判断无头测试暴露的菜单标签列表（"-" 为分隔线）中是否包含指定菜单项。
+func menuHasLabel(items []string, want string) bool {
+	for _, it := range items {
+		if it == want {
+			return true
+		}
+	}
+	return false
+}
+
+// TestEntryContextMenuNewItems 验证详细列表被条目填满、不存在可右键空白时，
+// 条目右键菜单仍提供「新建文件夹 / 新建文件」入口；虚拟回收站内不提供。
+func TestEntryContextMenuNewItems(t *testing.T) {
+	newFolderLabel := i18n.T(i18n.LangZH, i18n.NewFolder)
+	newFileLabel := i18n.T(i18n.LangZH, i18n.NewFile)
+
+	t.Run("full-list-row-menu", func(t *testing.T) {
+		root := t.TempDir()
+		// 40 行 × 36px 已超过 720px 窗口的列表可视高度，复现“列表铺满、没有空白区域”的场景
+		for i := 0; i < 40; i++ {
+			name := fmt.Sprintf("file-%02d.txt", i)
+			if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		state := core.NewAppStateWithPath(root)
+		state.WaitAllAsync()
+
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+		tt.SetDark(false)
+		tt.Frame()
+
+		// 默认按修改时间倒序，最后创建的 file-39 始终位于首行可视区
+		if err := tt.RightClick("file-39.txt"); err != nil {
+			t.Fatalf("right click row: %v", err)
+		}
+		menu := tt.Menu()
+		if !menuHasLabel(menu, newFolderLabel) || !menuHasLabel(menu, newFileLabel) {
+			t.Fatalf("expected new folder/file items in row menu, got: %v", menu)
+		}
+		if !menuHasLabel(menu, i18n.T(i18n.LangZH, i18n.MenuOpen)) {
+			t.Fatalf("expected entry actions kept in row menu, got: %v", menu)
+		}
+
+		if err := tt.ChooseMenuItem(newFolderLabel); err != nil {
+			t.Fatalf("choose new folder from row menu: %v", err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+		if state.ActivePane().RenamingPath == "" {
+			t.Fatalf("expected inline rename after creating folder from row menu")
+		}
+		tt.Type("row-menu-folder")
+		tt.Key(0, ui.KeyEnter)
+		state.WaitAllAsync()
+		tt.Frame()
+		if _, err := os.Stat(filepath.Join(root, "row-menu-folder")); err != nil {
+			t.Fatalf("expected folder created from row menu: %v", err)
+		}
+	})
+
+	t.Run("virtual-trash-offers-none", func(t *testing.T) {
+		binDir := filepath.Join(t.TempDir(), "$Recycle.Bin", "S-1-5-21-1001")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rFile := filepath.Join(binDir, "$R123456.md")
+		iFile := filepath.Join(binDir, "$I123456.md")
+		if err := os.WriteFile(rFile, []byte("# plan"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		u16 := append(utf16.Encode([]rune(`C:\Users\xiaoz\Desktop\项目计划.md`)), 0)
+		meta := make([]byte, 28+len(u16)*2)
+		binary.LittleEndian.PutUint64(meta[0:8], 2)
+		binary.LittleEndian.PutUint64(meta[8:16], 1024)
+		ft := (time.Now().Unix() + 11644473600) * 10_000_000
+		binary.LittleEndian.PutUint64(meta[16:24], uint64(ft))
+		binary.LittleEndian.PutUint32(meta[24:28], uint32(len(u16)))
+		for i, ch := range u16 {
+			binary.LittleEndian.PutUint16(meta[28+i*2:28+i*2+2], ch)
+		}
+		if err := os.WriteFile(iFile, meta, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		platform.SetTrashDirHandler(func() string { return platform.VirtualTrashPath })
+		defer platform.SetTrashDirHandler(nil)
+		fsops.SetRecycleBinDirsHandler(func() []string { return []string{binDir} })
+		defer fsops.SetRecycleBinDirsHandler(nil)
+
+		state := core.NewAppStateWithPath(t.TempDir())
+		state.WaitAllAsync()
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.SetTitleBar(ui.TitleBar{Height: 42, Right: 138})
+		tt.SetDark(false)
+		state.OpenTrash()
+		state.WaitAllAsync()
+		tt.Frame()
+
+		if err := tt.RightClick("项目计划.md"); err != nil {
+			t.Fatalf("right click virtual recycle item: %v", err)
+		}
+		menu := tt.Menu()
+		if menuHasLabel(menu, newFolderLabel) || menuHasLabel(menu, newFileLabel) {
+			t.Fatalf("expected no create items in virtual recycle bin menu, got: %v", menu)
+		}
+		if !menuHasLabel(menu, i18n.T(i18n.LangZH, i18n.MenuDeletePerm)) {
+			t.Fatalf("expected permanent delete kept in virtual recycle bin menu, got: %v", menu)
+		}
+	})
+}

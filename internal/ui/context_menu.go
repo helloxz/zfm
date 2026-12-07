@@ -151,6 +151,18 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 
 	m.Separator()
 
+	// 列表视图的行满宽铺满内容区时不存在可右键的空白像素，因此在条目菜单末尾也提供新建入口，
+	// 保证任意位置右键都能创建；判定条件与空白区背景菜单保持一致：虚拟回收站内不可新建。
+	if !inVirtualTrash {
+		if m.Item(i18n.T(lang, i18n.NewFolder)).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
+			v.state.CreateNewFolder()
+		}
+		if m.Item(i18n.T(lang, i18n.NewFile)).Chosen() {
+			v.state.CreateNewFile()
+		}
+		m.Separator()
+	}
+
 	if !inTrash {
 		tMod, tKey := trashShortcut()
 		if m.Item(i18n.T(lang, i18n.MenuMoveToTrash)).Shortcut(tMod, tKey).Chosen() {
