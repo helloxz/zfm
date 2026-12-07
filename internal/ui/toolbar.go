@@ -1,6 +1,8 @@
 package zfmui
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 
 	"zfm/assets/icons"
@@ -8,6 +10,10 @@ import (
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
+
+// pathSuggestScrollGrace 是滚动结束后继续暂停悬停底色的静默期：
+// 略长于一帧的位移间隔，可桥接滚轮逐档滚动与触控板的减速动画，避免底色在帧间闪回。
+const pathSuggestScrollGrace = 140 * time.Millisecond
 
 // renderToolbar 渲染方案 A 的主工作区工具栏：
 // 左侧为后退/前进/返回上级/刷新与可编辑面包屑路径栏，右侧为实时过滤框与列表/网格切换。
@@ -153,7 +159,6 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 				}
 				openInBtn.Children(func() {
 					ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextSecondary).Shrink(0)
-					ui.Icon(c, icons.Get(icons.ChevronDown)).FontSize(10).TextColor(pal.TextMuted).Shrink(0)
 				})
 				openInBtn.PopoverMenuButton(func(m *ui.Menu) {
 					v.buildOpenInMenu(m, pane.Path, true)
@@ -255,10 +260,15 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 	})
 }
 
+// renderPathEditor 渲染手动路径编辑框：输入时在下方展示当前目录的直属子目录候选
+// （基于 MyGo 的 ComboboxBase，自带 ↑↓ 选择、Enter/点击选中、Esc 关闭与无障碍语义），
+// 既避免手输错误，也能直接逐级选择。候选全部来自 core 的只读快照，本函数不读盘。
 func (v *AppView) renderPathEditor(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
 	lang := v.state.Lang
-	ti := ui.TextInput(c.Key("path-editor"), &pane.PathInput).
+	cb := ui.ComboboxBase(c, &pane.PathInput)
+	in := cb.Input.
 		Bind(&pv.pathHandle).
+		AutoComplete(ui.AutoCompleteList).
 		Placeholder(i18n.T(lang, i18n.PathPlaceholder)).
 		PlaceholderColor(pal.TextMuted).
 		Height(28).
@@ -273,15 +283,77 @@ func (v *AppView) renderPathEditor(c *ui.Context, pal *theme.Palette, pane *core
 
 	if pane.FocusPathInput {
 		pane.FocusPathInput = false
+		// 新一次编辑从顶部开始：清掉上一次弹层残留的滚动跟踪，避免首帧被误判为正在滚动
+		pv.suggestScroll = ui.ScrollState{}
+		pv.suggestScrollY = 0
+		pv.suggestScrollAt = time.Time{}
 		pv.pathHandle.SelectAll(c)
 		return
 	}
 
-	if ti.Submitted() {
+	// 每次输入变化只重建候选快照：当前目录走内存，其他目录由 core 后台异步补齐
+	if in.Changed() {
+		v.state.RefreshPathSuggestions()
+	}
+
+	// 滚动期间暂停悬停底色：MyGo 的 ComboboxBase 把鼠标悬停与键盘高亮合成了同一个索引，
+	// 滚动时内容会从静止指针下经过，指针的细微移动就会让背景条逐帧换行、视觉上跳闪。
+	// 用“最近一次偏移变化的时间”判定滚动，覆盖滚轮/触控板由减速动画驱动的逐帧位移；
+	// 静默期结束后补一帧，让底色自动恢复而不必等下一次鼠标事件。
+	now := c.Now()
+	if y := pv.suggestScroll.Y; y != pv.suggestScrollY {
+		pv.suggestScrollY = y
+		pv.suggestScrollAt = now
+		c.After(pathSuggestScrollGrace)
+	}
+	scrolling := !pv.suggestScrollAt.IsZero() && now.Sub(pv.suggestScrollAt) < pathSuggestScrollGrace
+
+	if len(pane.Suggestions) > 0 {
+		cb.Popup(func(panel ui.Element) {
+			panel.
+				Margin(4, 0, 0, 0).
+				Padding(4).
+				Radius(8).
+				Background(pal.CanvasBg).
+				Border(1, pal.Border).
+				Shadow(0, 6, 20, 0, ui.RGBA(0, 0, 0, 0.18))
+			// 候选超出弹层高度时由滚动容器承接，键盘高亮项自动滚入视口
+			ui.Scroll(c).MaxHeight(260).TrackScroll(&pv.suggestScroll).Children(func() {
+				for _, name := range pane.Suggestions {
+					item := cb.Item(name).
+						Height(26).
+						Padding(0, 6).
+						Gap(7).
+						Radius(5).
+						AlignItems(ui.Center).
+						Cursor(ui.CursorPointer)
+					if !scrolling && item.Highlighted() {
+						item.Background(pal.SurfaceHover)
+					}
+					item.Children(func() {
+						ui.Icon(c, icons.Get(icons.Folder)).FontSize(12).TextColor(pal.FolderColor).Shrink(0)
+						ui.Text(c, name).FontSize(12).TextColor(pal.TextPrimary).SingleLine()
+					})
+				}
+			})
+		})
+		// 选中候选即拼接为完整路径并跳转，避免再按一次回车
+		if name, ok := cb.Chosen(); ok {
+			v.state.ApplyPathSuggestion(name)
+			return
+		}
+	} else {
+		// 候选清空时滚动容器随之卸载，复位跟踪状态让下次弹层从顶部开始
+		pv.suggestScroll = ui.ScrollState{}
+		pv.suggestScrollY = 0
+		pv.suggestScrollAt = time.Time{}
+	}
+
+	if in.Submitted() {
 		v.state.CommitEditPath()
 		return
 	}
-	if c.Shortcut(0, ui.KeyEscape) || ti.PressedOutside() || ti.FocusLeft() {
+	if c.Shortcut(0, ui.KeyEscape) || in.PressedOutside() || in.FocusLeft() {
 		v.state.CancelEditPath()
 	}
 }

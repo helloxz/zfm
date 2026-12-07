@@ -1674,3 +1674,163 @@ func TestFineGrainedFileKindsAndGridBadges(t *testing.T) {
 	tt.Frame()
 	saveSnapshot(t, tt, "kinds_grid_light.png")
 }
+
+func TestAppViewPathAutocomplete(t *testing.T) {
+	root := t.TempDir()
+	cur := filepath.Join(root, "cur")
+	cmd := filepath.Join(root, "zz-cmd")
+	for _, dir := range []string{cur, cmd} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cur, "note.md"), []byte("# hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	state := core.NewAppStateWithPath(cur)
+	state.WaitAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 1. 进入路径编辑：下拉候选应来自当前目录已加载的内存快照
+	tt.Key(ui.Cmd, ui.KeyL)
+	if !state.ActivePane().EditingPath {
+		t.Fatalf("expected EditingPath=true after Cmd+L")
+	}
+	tt.Frame()
+	// 当前目录下只有 note.md（文件）→ 没有可补全的子目录
+	if len(state.ActivePane().Suggestions) != 0 {
+		t.Fatalf("expected no subdir suggestions for %q, got %+v", cur, state.ActivePane().Suggestions)
+	}
+
+	// 2. 输入父目录前缀：候选由后台轻量扫描补齐
+	sep := string(filepath.Separator)
+	tt.Type(root + sep + "zz")
+	tt.Frame()
+	state.WaitAsync()
+	tt.Frame()
+	if !tt.HasText("zz-cmd") {
+		t.Fatalf("expected dropdown to show zz-cmd, texts=%v", tt.Texts())
+	}
+	saveSnapshot(t, tt, "path_autocomplete_open.png")
+
+	// 3. 点击候选即时跳转，路径编辑随之结束
+	if err := tt.Click("zz-cmd"); err != nil {
+		t.Fatalf("click suggestion: %v", err)
+	}
+	state.WaitAsync()
+	tt.Frame()
+	if state.ActivePane().Path != cmd {
+		t.Fatalf("expected navigate to %q, got %q", cmd, state.ActivePane().Path)
+	}
+	if state.ActivePane().EditingPath {
+		t.Fatalf("expected path editing closed after choosing suggestion")
+	}
+
+	// 4. 候选点击后不得误触发外部点击取消逻辑：重新进入编辑并输入完整路径仍可回车跳转
+	tt.Key(ui.Cmd, ui.KeyL)
+	tt.Frame()
+	tt.Type(root)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAsync()
+	tt.Frame()
+	if state.ActivePane().Path != root {
+		t.Fatalf("expected Enter to navigate to typed path, got %q", state.ActivePane().Path)
+	}
+
+	// 5. 键盘路径：↓ 打开下拉并高亮首项，Enter 直接选中进入
+	tt.Key(ui.Cmd, ui.KeyL)
+	tt.Frame()
+	if got := state.ActivePane().Suggestions; len(got) != 2 || got[0] != "cur" || got[1] != "zz-cmd" {
+		t.Fatalf("expected current dir subdirs in dropdown, got %+v", got)
+	}
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	state.WaitAsync()
+	tt.Frame()
+	if state.ActivePane().Path != cur {
+		t.Fatalf("expected keyboard selection to enter %q, got %q", cur, state.ActivePane().Path)
+	}
+	saveSnapshot(t, tt, "path_autocomplete.png")
+}
+
+func TestAppViewPathAutocompleteHoverPausedWhileScrolling(t *testing.T) {
+	root := t.TempDir()
+	for i := 0; i < 14; i++ {
+		if err := os.Mkdir(filepath.Join(root, fmt.Sprintf("folder-%02d-long-name", i)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAsync()
+	// 过滤掉文件列表里的同名目录，让后文的文本/像素定位只命中下拉候选行
+	state.SetSearchQuery("no-such-entry")
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1000, 700)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 打开路径编辑并按下 ↓ 展开下拉（首项高亮），再把指针悬停到第 5 行
+	tt.Key(ui.Cmd, ui.KeyL)
+	tt.Frame()
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	row, ok := tt.Find("folder-04-long-name")
+	if !ok {
+		t.Fatalf("expected dropdown row, texts=%v", tt.Texts())
+	}
+	cx, cy := row.X+row.W+24, row.Y+row.H/2
+	tt.Move(cx, cy)
+	tt.Frame()
+
+	// 悬停行右侧是纯色背景条，取样作为“悬停底色”基准
+	ref := tt.Image().RGBAAt(int(cx), int(cy))
+	hasHoverFill := func() bool {
+		img := tt.Image()
+		x := int(cx)
+		y0, y1 := int(row.Y)-60, int(row.Y)+240
+		b := img.Bounds()
+		if y0 < b.Min.Y {
+			y0 = b.Min.Y
+		}
+		if y1 > b.Max.Y {
+			y1 = b.Max.Y
+		}
+		for y := y0; y < y1; y++ {
+			if img.RGBAAt(x, y) == ref {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasHoverFill() {
+		t.Fatalf("expected hover background before scrolling")
+	}
+	saveSnapshot(t, tt, "path_autocomplete_hover.png")
+
+	// 滚动过程中不得再绘制悬停底色，避免内容从静止指针下经过时背景条逐帧跳变
+	tt.Wheel(cx, cy, 0, 40)
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	if hasHoverFill() {
+		t.Fatalf("hover background painted while the dropdown scrolls")
+	}
+
+	// 静默期结束后自动恢复高亮
+	tt.Advance(600 * time.Millisecond)
+	tt.Frame()
+	if !hasHoverFill() {
+		t.Fatalf("hover background not restored after scrolling stopped")
+	}
+	saveSnapshot(t, tt, "path_autocomplete_scroll.png")
+}

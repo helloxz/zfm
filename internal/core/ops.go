@@ -150,6 +150,7 @@ func (s *AppState) StartRename(path, currentName string) {
 		return
 	}
 	p.EditingPath = false
+	p.clearPathSuggestions()
 	p.RenamingPath = path
 	p.RenameInput = currentName
 	p.FocusRename = true

@@ -37,10 +37,9 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 	if pane == nil {
 		return
 	}
-	// 切目录时通知缩略图缓存推进代际，立即跳过队列中旧目录的待解码任务
-	if v.state.ViewMode == core.ViewGrid {
-		v.thumbs.SetScope(pane.Path)
-	}
+	// 切目录时通知缩略图缓存推进代际，立即跳过队列中旧目录的待解码任务。
+	// 列表与网格视图共用同一缩略图缓存，故不按 ViewMode 区分，保证两种视图下缩略图都能按需加载。
+	v.thumbs.SetScope(pane.Path)
 
 	ui.Column(c).
 		Grow(1).

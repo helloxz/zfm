@@ -114,7 +114,12 @@ type loadResult struct {
 	sortAsc      bool
 	entries      []fsops.Entry
 	visible      []fsops.Entry
+	subdirs      []fsops.Subdir // 后台顺手收集并排序好的直属子目录，供路径栏补全零延迟过滤
 	unfiltered   int
+	// suggestOnly 标记路径栏补全的轻量目录读取结果（不覆盖 Entries，也不影响加载状态）
+	suggestOnly  bool
+	suggestDir   string
+	suggestNames []fsops.Subdir
 	err          error
 }
 
@@ -151,9 +156,16 @@ type PaneState struct {
 	ErrIsPermission bool // 目录读取是否因系统权限拒绝（如 macOS TCC 限制读取 ~/.Trash）
 	Entries         []fsops.Entry
 	Visible         []fsops.Entry
-	UnfilteredCount int    // 遵循 ShowHidden 但忽略搜索关键字的条目总数
-	Version         uint64 // 目录切换或快照更新时递增，供 UI 层按需重建索引
-	NavVersion      uint64 // 仅在路径切换时递增，用于区分切目录与排序/过滤
+	Subdirs         []fsops.Subdir // 直属子目录（已排序），供路径栏补全在渲染帧零磁盘过滤
+	UnfilteredCount int            // 遵循 ShowHidden 但忽略搜索关键字的条目总数
+	Version         uint64         // 目录切换或快照更新时递增，供 UI 层按需重建索引
+	NavVersion      uint64         // 仅在路径切换时递增，用于区分切目录与排序/过滤
+
+	// 路径栏自动补全候选（主线程读写，渲染层只读消费）：
+	// SuggestDir 为选中项的拼接前缀（保留用户输入的 "~/" 写法，相对输入时回退为当前目录绝对路径），
+	// Suggestions 为按当前前缀过滤后的直属子目录名称。
+	SuggestDir  string
+	Suggestions []string
 
 	// 当前主选中行索引（-1 表示未选中）；多选集合由 UI 层 ui.Selection[string] 维护并按需统计
 	SelectedRow int
@@ -164,6 +176,10 @@ type PaneState struct {
 	filterTimer *time.Timer
 	crumbPath   string
 	crumbs      []Breadcrumb
+
+	// 路径栏补全的后台读取状态（单目录单飞：同一目录在途时不重复读盘）
+	cancelSuggest     context.CancelFunc
+	suggestReadingDir string
 }
 
 // NewPaneState 创建并初始化单个浏览面板状态。
@@ -192,8 +208,10 @@ func (p *PaneState) dispose() {
 	}
 	p.Entries = nil
 	p.Visible = nil
+	p.Subdirs = nil
 	p.History = nil
 	p.crumbs = nil
+	p.clearPathSuggestions()
 }
 
 // CanBack 返回是否可以后退。
@@ -368,6 +386,10 @@ type AppState struct {
 	onWake               func()
 	onPrefsChange        func()
 	loadGroup            sync.WaitGroup
+
+	// 路径栏补全的最近目录缓存（单槽，主线程读写）：避免在同一父目录内来回输入/退格时重复读盘
+	suggestCacheDir   string
+	suggestCacheNames []fsops.Subdir
 }
 
 // NewAppState 构建默认应用状态，自动探测当前用户主目录与系统卷/盘符。
@@ -632,6 +654,7 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 		return
 	}
 	p.EditingPath = false
+	p.clearPathSuggestions()
 	p.RenamingPath = ""
 	p.RenameInput = ""
 	p.FocusRename = false
@@ -673,6 +696,7 @@ func (s *AppState) BackCurrent() bool {
 	p.Entries = nil
 	p.Visible = nil
 	p.EditingPath = false
+	p.clearPathSuggestions()
 	p.RenamingPath = ""
 	p.RenameInput = ""
 	p.FocusRename = false
@@ -695,6 +719,7 @@ func (s *AppState) ForwardCurrent() bool {
 	p.Entries = nil
 	p.Visible = nil
 	p.EditingPath = false
+	p.clearPathSuggestions()
 	p.RenamingPath = ""
 	p.RenameInput = ""
 	p.FocusRename = false
@@ -759,6 +784,9 @@ func (s *AppState) StartEditPath() {
 		p.PathInput = p.Path
 	}
 	p.FocusPathInput = true
+	// 进入编辑即预计算一次候选：输入框停在当前目录时可直接用内存快照
+	// （打开后按 ↓ 或点击输入框即可看到直属子目录）。
+	s.RefreshPathSuggestions()
 }
 
 // CancelEditPath 退出路径编辑模式。
@@ -766,6 +794,7 @@ func (s *AppState) CancelEditPath() {
 	if p := s.ActivePane(); p != nil {
 		p.EditingPath = false
 		p.FocusPathInput = false
+		p.clearPathSuggestions()
 	}
 }
 
@@ -778,6 +807,7 @@ func (s *AppState) CommitEditPath() {
 	raw := strings.TrimSpace(p.PathInput)
 	p.EditingPath = false
 	p.FocusPathInput = false
+	p.clearPathSuggestions()
 	if raw == "" {
 		return
 	}
@@ -808,6 +838,7 @@ func (s *AppState) FocusSearchBox() {
 	if p := s.ActivePane(); p != nil {
 		p.EditingPath = false
 		p.FocusSearch = true
+		p.clearPathSuggestions()
 	}
 }
 
@@ -973,9 +1004,12 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		}
 		// 过滤与排序均在后台 goroutine 提前完成，主线程拿到结果后直接替换切片指针即可。
 		var visible []fsops.Entry
+		var subdirs []fsops.Subdir
 		var unfiltered int
 		if err == nil {
 			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
+			// 顺手提取并排序直属子目录：路径栏补全随后只需内存前缀过滤
+			subdirs = fsops.CollectSubdirs(entries)
 		}
 
 		s.asyncMu.Lock()
@@ -990,6 +1024,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 			sortAsc:      sortAsc,
 			entries:      entries,
 			visible:      visible,
+			subdirs:      subdirs,
 			unfiltered:   unfiltered,
 			err:          err,
 		})
@@ -1042,6 +1077,11 @@ func (s *AppState) DrainAsync() bool {
 		if p == nil {
 			continue
 		}
+		if res.suggestOnly {
+			s.applyPathSuggestResult(p, res)
+			applied = true
+			continue
+		}
 		if res.filterOnly {
 			if p.filterSeq != res.seq {
 				continue
@@ -1070,12 +1110,21 @@ func (s *AppState) DrainAsync() bool {
 			p.ErrMsg = ""
 			p.ErrIsPermission = false
 			p.Entries = res.entries
+			p.Subdirs = res.subdirs
 			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
 			if res.showHidden == s.ShowHidden && res.foldersFirst == s.FoldersFirst && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
 				p.Visible = res.visible
 				p.UnfilteredCount = res.unfiltered
 			} else {
 				p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(nil, res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, s.FoldersFirst)
+			}
+			// 用户在目录加载完成前就打开了路径编辑：用刚就绪的子目录快照补齐候选
+			if p.EditingPath {
+				split, base, dir := pathSuggestTarget(p)
+				if dir == p.Path {
+					p.SuggestDir = base
+					p.Suggestions = fsops.FilterSubdirs(p.Subdirs, strings.ToLower(split.prefix), s.ShowHidden, maxPathSuggestions)
+				}
 			}
 			// 目录刷新完成后，自动定位到刚刚新建或重命名的条目并按需开启行内重命名
 			s.applyPendingFocus(p)

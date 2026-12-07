@@ -253,6 +253,115 @@ func formatModTime(t time.Time) string {
 	return string(buf[:])
 }
 
+// Subdir 表示一个直属子目录的名称与隐藏标记，专供路径输入框的自动补全使用。
+// 相比完整 Entry 不携带大小、修改时间与图标分类，补全列表无需展示这些字段。
+type Subdir struct {
+	Name      string
+	NameLower string // 预先小写化，供输入时高频前缀匹配复用，避免重复转换
+	Hidden    bool
+}
+
+// CollectSubdirs 从已读取的目录条目中提取直属子目录并按名称（不区分大小写）排序。
+// 在后台目录扫描完成时调用一次，之后渲染帧与输入时只做内存前缀过滤，零磁盘访问。
+func CollectSubdirs(entries []Entry) []Subdir {
+	if len(entries) == 0 {
+		return nil
+	}
+	// 目录实为少数时按四分之一预留容量，避免大文件目录下过度分配
+	out := make([]Subdir, 0, len(entries)/4+1)
+	for _, e := range entries {
+		if !e.IsDir {
+			continue
+		}
+		out = append(out, Subdir{Name: e.Name, NameLower: e.NameLower, Hidden: e.Hidden})
+	}
+	slices.SortFunc(out, func(a, b Subdir) int {
+		return cmp.Compare(a.NameLower, b.NameLower)
+	})
+	return out
+}
+
+// ListSubdirs 轻量读取指定目录的直属子目录（不递归），只返回名称与隐藏标记。
+// 与 ReadDir 相同地分批读取并检测 ctx 取消，但跳过大小、修改时间与类型分类计算，
+// 供路径栏补全在后台按需低开销调用。
+func ListSubdirs(ctx context.Context, dirPath string) ([]Subdir, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	f, err := os.Open(dirPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	dirPrefix := dirJoinPrefix(dirPath)
+
+	const batchSize = 512
+	var out []Subdir
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		dirEntries, readErr := f.ReadDir(batchSize)
+		for _, de := range dirEntries {
+			name := de.Name()
+			fullPath := dirPrefix + name
+			isDir := de.IsDir()
+			var info os.FileInfo
+			// 软链目录在补全中应可用，因此仅在类型为软链时额外 Stat 一次
+			if !isDir && de.Type()&os.ModeSymlink != 0 {
+				if target, statErr := os.Stat(fullPath); statErr == nil {
+					isDir = target.IsDir()
+					info = target
+				}
+			}
+			if !isDir {
+				continue
+			}
+			out = append(out, Subdir{
+				Name:      name,
+				NameLower: strings.ToLower(name),
+				Hidden:    platform.IsHiddenWithInfo(name, fullPath, info),
+			})
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return nil, readErr
+		}
+	}
+	slices.SortFunc(out, func(a, b Subdir) int {
+		return cmp.Compare(a.NameLower, b.NameLower)
+	})
+	return out, nil
+}
+
+// FilterSubdirs 按已小写化的前缀过滤直属子目录，遵循隐藏文件开关并限制返回条数。
+// 返回的名称用于直接拼接用户输入的目录部分，因此保持原始大小写。
+func FilterSubdirs(all []Subdir, lowerPrefix string, showHidden bool, limit int) []string {
+	if len(all) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(all), limit))
+	for _, sd := range all {
+		if sd.Hidden && !showHidden {
+			continue
+		}
+		if lowerPrefix != "" && !strings.HasPrefix(sd.NameLower, lowerPrefix) {
+			continue
+		}
+		out = append(out, sd.Name)
+		if len(out) >= limit {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // FilterAndSort 根据隐藏文件开关、搜索关键字、排序条件与是否文件夹置顶生成新的可视快照切片。
 // foldersFirst=true 时文件夹始终排在文件之前；false 时文件夹与文件按排序字段混合排列。
 func FilterAndSort(all []Entry, showHidden bool, query string, field SortField, asc, foldersFirst bool) []Entry {

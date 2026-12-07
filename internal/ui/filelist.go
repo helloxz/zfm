@@ -15,6 +15,16 @@ const (
 	colIDModified = "modified"
 	colIDKind     = "kind"
 	colIDSize     = "size"
+
+	// listIconSlot 是详细列表第一列前导槽的边长：缩略图、原生图标与语义图标共用同一占位宽度，
+	// 保证缩略图异步加载前后文件名的起始位置不横向跳动。
+	listIconSlot float32 = 26
+	// listThumbSize 是缩略图在槽内的实际绘制边长：与语义/原生图标同高，
+	// 既保持图片可辨认，又避免色块比普通图标“抢眼”而破坏列表整体视觉比例。
+	listThumbSize float32 = 18
+	// listIconSize 是语义图标与原生图标的统一绘制边长：与 18px 缩略图同高，
+	// 让整列前导图标在体积与视觉重量上保持一致，避免默认文件图标偏小。
+	listIconSize float32 = 18
 )
 
 // renderFileList 基于 MyGo 原生虚拟化 ui.Table 渲染方案 A 的详细列表视图：
@@ -73,21 +83,43 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 				rowBox.Opacity(0.62)
 			}
 			rowBox.Children(func() {
-				if usesNativeIcon(entry) {
-					if bmp := v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size); bmp != nil {
-						ui.Image(c, bmp).Size(16, 16).Fit(ui.Contain).Shrink(0)
-					} else {
-						ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
-							FontSize(15).
-							TextColor(entryColor(pal, entry.Kind)).
-							Shrink(0)
+				// 固定 26×26 前导槽 + 18×18 缩略图：缩略图仅在槽内居中绘制，
+				// 既与 15px 语义图标保持相近视觉体积，也避免行宽随加载状态变化。
+				iconSlot := ui.Box(c).
+					Width(listIconSlot).
+					Height(listIconSlot).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0)
+				iconSlot.Children(func() {
+					if entry.Kind == fsops.KindImage {
+						if thumb := v.thumbs.Get(entry); thumb != nil {
+							ui.Box(c).
+								Width(listThumbSize).
+								Height(listThumbSize).
+								Radius(3).
+								Border(1, pal.Border).
+								Background(pal.SurfaceBg).
+								Clip().
+								Children(func() {
+									ui.Image(c, thumb).
+										Size(listThumbSize, listThumbSize).
+										Fit(ui.Cover)
+								})
+							return
+						}
 					}
-				} else {
+					if usesNativeIcon(entry) {
+						if bmp := v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size); bmp != nil {
+							ui.Image(c, bmp).Size(listIconSize, listIconSize).Fit(ui.Contain).Shrink(0)
+							return
+						}
+					}
 					ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
-						FontSize(15).
+						FontSize(listIconSize).
 						TextColor(entryColor(pal, entry.Kind)).
 						Shrink(0)
-				}
+				})
 				if pane.RenamingPath == entry.Path {
 					v.renderRenameInput(c, pal, pane, pv, false)
 				} else {

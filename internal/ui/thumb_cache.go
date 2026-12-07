@@ -48,7 +48,7 @@ func supportsImageThumb(ext string) bool {
 	return fsops.SupportsBuiltInImageExt(ext)
 }
 
-// imageThumbCache 按视口按需异步生成并 LRU 缓存图片缩略图（供网格视图与图片查看器左侧缩略图条共享）：
+// imageThumbCache 按视口按需异步生成并 LRU 缓存图片缩略图（供网格视图、详细列表视图与图片查看器左侧缩略图条共享）：
 // 渲染帧仅做 O(1) 内存查表；文件体积校验、分辨率头拦截、EXIF 方向校正与降采样均在有限后台 worker 完成。
 type imageThumbCache struct {
 	onReady   func()

@@ -265,3 +265,74 @@ func TestGridViewImageThumbnailsRendering(t *testing.T) {
 	tt.Frame()
 	saveSnapshot(t, tt, "grid_image_thumbnails_dark.png")
 }
+
+// TestListViewImageThumbnailsRendering 校验详细列表视图同样按需加载并渲染图片缩略图：
+// 白名单光栅图片应产出位图，SVG 等不支持格式回退为语义图标，且列表行高与前导槽宽度保持稳定。
+func TestListViewImageThumbnailsRendering(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "Photos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.md"), []byte("# doc"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sunset_wide.jpg"), makeTestJPEGWithExifOrientation(t, 480, 270, 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	{
+		sq := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+		for y := range 200 {
+			for x := range 200 {
+				sq.SetNRGBA(x, y, color.NRGBA{R: 60, G: uint8(90 + y/3), B: uint8(140 + x/3), A: 255})
+			}
+		}
+		var b bytes.Buffer
+		_ = png.Encode(&b, sq)
+		if err := os.WriteFile(filepath.Join(dir, "avatar_square.png"), b.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "diagram.svg"), []byte("<svg/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	state := core.NewAppStateWithPath(dir)
+	state.SetViewMode(core.ViewList)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 列表模式下同样需要后台解码与重绘，验证 SetScope 不再只作用于网格视图
+	v.thumbs.WaitIdle()
+	tt.Frame()
+
+	for _, name := range []string{"sunset_wide.jpg", "avatar_square.png"} {
+		found := false
+		for _, e := range state.ActivePane().Visible {
+			if e.Name == name {
+				found = true
+				if v.thumbs.Get(e) == nil {
+					t.Fatalf("expected list-view thumbnail ready for %s", name)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected entry %s in visible list", name)
+		}
+	}
+	// 不支持的 SVG 不生成缩略图，渲染时应回退语义图标
+	for _, e := range state.ActivePane().Visible {
+		if e.Name == "diagram.svg" && v.thumbs.Get(e) != nil {
+			t.Fatalf("expected svg entry to have no thumbnail")
+		}
+	}
+	saveSnapshot(t, tt, "list_image_thumbnails_light.png")
+
+	state.SetThemeMode(2) // ModeDark
+	tt.Frame()
+	saveSnapshot(t, tt, "list_image_thumbnails_dark.png")
+}

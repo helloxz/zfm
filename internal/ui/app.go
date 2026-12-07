@@ -59,6 +59,11 @@ type paneViewState struct {
 	// gridRect / gridCardHits 复用切片缓存当前视口可见网格卡片的窗口坐标，用于右键按下瞬间提前切换选中高亮。
 	gridRect     ui.Rect
 	gridCardHits []gridCardHit
+	// 路径补全下拉的滚动状态：滚动期间暂停悬停底色，避免内容从静止指针下经过时背景条逐帧跳变
+	// （MyGo 的 ComboboxBase 把鼠标悬停与键盘高亮合成同一索引，滚动会让它随内容反复换行）。
+	suggestScroll   ui.ScrollState
+	suggestScrollY  float32
+	suggestScrollAt time.Time // 最近一次滚动偏移变化的时间，用于覆盖滚轮/触控板的逐帧减速动画
 }
 
 // selectedStats 在 O(已选数量) 内计算当前可视列表中被选中条目的数量与文件总字节数。

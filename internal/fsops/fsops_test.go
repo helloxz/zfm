@@ -189,3 +189,79 @@ func TestClassifyFileAndBadge(t *testing.T) {
 		}
 	}
 }
+
+func TestListSubdirsAndFilter(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"Alpha", "zeta", ".hidden"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 普通文件不应出现在补全候选中
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 指向目录的软链应被视为可进入目录；无权限创建时跳过该断言
+	linked := os.Symlink(filepath.Join(dir, "Alpha"), filepath.Join(dir, "Zlink")) == nil
+
+	subdirs, err := ListSubdirs(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("ListSubdirs failed: %v", err)
+	}
+	want := []string{".hidden", "Alpha", "zeta"}
+	if linked {
+		want = []string{".hidden", "Alpha", "zeta", "Zlink"}
+	}
+	// 按名称不区分大小写排序：.hidden < alpha < zeta < zlink
+	if len(subdirs) != len(want) {
+		t.Fatalf("expected %d subdirs, got %d (%+v)", len(want), len(subdirs), subdirs)
+	}
+	for i, name := range want {
+		if subdirs[i].Name != name {
+			t.Fatalf("subdirs[%d] = %q, want %q (%+v)", i, subdirs[i].Name, name, subdirs)
+		}
+	}
+	if !subdirs[0].Hidden {
+		t.Fatalf("expected .hidden marked hidden")
+	}
+	if subdirs[1].Hidden {
+		t.Fatalf("expected Alpha not hidden")
+	}
+
+	// 默认隐藏 .hidden，且前缀匹配不区分大小写
+	if got := FilterSubdirs(subdirs, "a", false, 10); len(got) != 1 || got[0] != "Alpha" {
+		t.Fatalf("expected [Alpha] for prefix a, got %+v", got)
+	}
+	if got := FilterSubdirs(subdirs, "", false, 2); len(got) != 2 || got[0] != "Alpha" {
+		t.Fatalf("expected first 2 visible subdirs, got %+v", got)
+	}
+	all := FilterSubdirs(subdirs, "", true, 50)
+	if len(all) != len(want) || all[0] != ".hidden" {
+		t.Fatalf("expected all subdirs including hidden, got %+v", all)
+	}
+
+	// CollectSubdirs 与 ListSubdirs 对同一目录应得到一致结果
+	entries, err := ReadDir(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collected := CollectSubdirs(entries)
+	if len(collected) != len(subdirs) {
+		t.Fatalf("CollectSubdirs mismatch: %+v vs %+v", collected, subdirs)
+	}
+	for i := range collected {
+		if collected[i] != subdirs[i] {
+			t.Fatalf("CollectSubdirs[%d] = %+v, want %+v", i, collected[i], subdirs[i])
+		}
+	}
+
+	// ctx 取消应立即返回
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ListSubdirs(ctx, dir); err == nil {
+		t.Fatalf("expected canceled context error")
+	}
+	if _, err := ListSubdirs(context.Background(), filepath.Join(dir, "missing")); err == nil {
+		t.Fatalf("expected error for missing dir")
+	}
+}
