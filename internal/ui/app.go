@@ -278,6 +278,10 @@ func (v *AppView) HandleCloseCommand() {
 		}
 		return
 	}
+	if v.state.Properties.Open {
+		v.state.CloseProperties()
+		return
+	}
 	if v.state.AboutOpen {
 		v.state.AboutOpen = false
 		return
@@ -377,9 +381,10 @@ func (v *AppView) View(c *ui.Context) {
 				})
 		})
 
-	// 模态弹窗覆盖层：设置/关于弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗 + 内置图片查看器弹窗
+	// 模态弹窗覆盖层：设置/关于弹窗 + 显示简介/属性弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗 + 内置图片查看器弹窗
 	v.renderSettingsModal(c, pal)
 	v.renderAboutModal(c, pal)
+	v.renderPropertiesModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
 	v.renderTextEditorModal(c, pal)
 	v.renderImageViewerModal(c, pal)
@@ -485,6 +490,10 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if v.state.Editor.Open || v.state.ImageViewer.Open {
 		return
 	}
+	// 属性弹窗为应用级模态，Esc 与关闭按钮由弹窗自身处理，避免全局文件快捷键误触发
+	if v.state.Properties.Open {
+		return
+	}
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		v.state.ToggleSettings()
 	}
@@ -520,6 +529,14 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 
 	// 当焦点位于文本输入框（路径编辑 / 过滤框 / 行内重命名）时，避免劫持复制粘贴删除等文本快捷键
 	if c.FocusTakesText() {
+		return
+	}
+
+	// 显示简介 / 属性：与访达一致使用 Cmd+I（Windows 为 Ctrl+I），仅作用于当前选中行
+	if c.Shortcut(ui.Cmd, ui.KeyI) {
+		if pane != nil && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+			v.state.OpenProperties(pane.Visible[pane.SelectedRow])
+		}
 		return
 	}
 

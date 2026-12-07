@@ -110,6 +110,10 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuRename)).Shortcut(0, ui.KeyF2).Disabled(!single || inVirtualTrash).Chosen() {
 		v.state.StartRename(entry.Path, entry.Name)
 	}
+	// 「显示简介 / 属性」仅支持单条；虚拟回收站条目没有真实路径，无法读取元数据
+	if m.Item(i18n.T(lang, i18n.MenuProperties)).Disabled(!single || inVirtualTrash).Chosen() {
+		v.state.OpenProperties(entry)
+	}
 
 	m.Separator()
 

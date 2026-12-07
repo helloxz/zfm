@@ -206,6 +206,19 @@ const (
 	AboutIntro
 	Version
 	CheckForUpdates
+	MenuProperties
+	PropertiesTitle
+	PropGeneral
+	PropLocation
+	PropCreated
+	PropPermissions
+	PropPath
+	PropSymlink
+	PropCalculating
+	PropPartial
+	PropUnavailable
+	PropFiles
+	PropFolders
 	keyCount
 )
 
@@ -402,6 +415,19 @@ var zhTable = [keyCount]string{
 	AboutIntro:                  "轻量、原生、零 WebView 的桌面文件管理器。",
 	Version:                     "版本",
 	CheckForUpdates:             "检查更新",
+	MenuProperties:              "属性",
+	PropertiesTitle:             "属性",
+	PropGeneral:                 "基本信息",
+	PropLocation:                "位置",
+	PropCreated:                 "创建时间",
+	PropPermissions:             "权限",
+	PropPath:                    "路径",
+	PropSymlink:                 "链接目标",
+	PropCalculating:             "计算中…",
+	PropPartial:                 "部分内容无法读取，大小可能不完整",
+	PropUnavailable:             "无法读取该项目的详细信息",
+	PropFiles:                   "文件",
+	PropFolders:                 "文件夹",
 }
 
 var enTable = [keyCount]string{
@@ -597,6 +623,19 @@ var enTable = [keyCount]string{
 	AboutIntro:                  "A lightweight, native desktop file manager with no webview.",
 	Version:                     "Version",
 	CheckForUpdates:             "Check for Updates",
+	MenuProperties:              "Properties",
+	PropertiesTitle:             "Properties",
+	PropGeneral:                 "General",
+	PropLocation:                "Where",
+	PropCreated:                 "Created",
+	PropPermissions:             "Permissions",
+	PropPath:                    "Path",
+	PropSymlink:                 "Link Target",
+	PropCalculating:             "Calculating…",
+	PropPartial:                 "Some contents couldn't be read; the size may be incomplete",
+	PropUnavailable:             "Could not read details for this item",
+	PropFiles:                   "Files",
+	PropFolders:                 "Folders",
 }
 
 func init() {
@@ -625,6 +664,10 @@ func applyPlatformStrings(isWindows bool) {
 		enTable[OpenInFileManager] = "Open in Explorer"
 		enTable[AppFileManager] = "Explorer"
 		enTable[EmptyTrashDir] = "Recycle Bin is empty"
+		zhTable[MenuProperties] = "属性"
+		zhTable[PropertiesTitle] = "属性"
+		enTable[MenuProperties] = "Properties"
+		enTable[PropertiesTitle] = "Properties"
 		return
 	}
 
@@ -647,6 +690,10 @@ func applyPlatformStrings(isWindows bool) {
 	enTable[OpenInFileManager] = "Open in Finder"
 	enTable[AppFileManager] = "Finder"
 	enTable[EmptyTrashDir] = "Trash is empty"
+	zhTable[MenuProperties] = "显示简介"
+	zhTable[PropertiesTitle] = "显示简介"
+	enTable[MenuProperties] = "Get Info"
+	enTable[PropertiesTitle] = "Get Info"
 }
 
 // T 返回指定语言和键对应的静态文案。

@@ -289,6 +289,9 @@ type AppState struct {
 	SettingsOpen bool
 	AboutOpen    bool
 
+	// 「显示简介 / 属性」弹窗的纯业务会话状态（后台补齐大小、创建时间与权限）
+	Properties PropertiesSession
+
 	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗与轻量 Toast 通知
 	Clipboard          ClipboardState
 	cutSet             map[string]struct{} // 已剪切路径集合，供渲染帧 O(1) 判断是否置灰显示

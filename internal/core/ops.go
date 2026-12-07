@@ -41,6 +41,7 @@ type opResult struct {
 	openInTargets   *[]platform.OpenInTarget
 	openInIconPaths map[platform.OpenInTarget]string
 	installedApps   *[]platform.InstalledApp
+	properties      *propertiesResult
 	toast           *ToastNotice
 }
 
@@ -532,6 +533,9 @@ func (s *AppState) applyOpResult(op opResult) {
 	if op.installedApps != nil {
 		s.InstalledApps = *op.installedApps
 		s.MenuAppsVersion++
+	}
+	if op.properties != nil {
+		s.applyPropertiesResult(*op.properties)
 	}
 	if op.toast != nil {
 		s.asyncMu.Lock()
