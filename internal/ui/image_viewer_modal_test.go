@@ -2,6 +2,7 @@ package zfmui
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -203,6 +204,65 @@ func TestImageViewerTrashButtonAndShortcut(t *testing.T) {
 	tt.Frame()
 	if state.ImageViewer.Open || v.imageViewerView.bmp != nil {
 		t.Fatalf("expected viewer closed and bitmap released after trashing last image, open=%v bmp=%v", state.ImageViewer.Open, v.imageViewerView.bmp)
+	}
+}
+
+// TestImageViewerOCRButtonAndDrawer 验证 macOS 图片查看器 OCR 按钮与底部抽屉：
+// 点击后展示识别文本，Esc 优先关闭抽屉而不关闭查看器。
+func TestImageViewerOCRButtonAndDrawer(t *testing.T) {
+	if !platform.SupportsTextRecognition() {
+		t.Skip("text recognition is only available on macOS")
+	}
+
+	dir := t.TempDir()
+	writeViewerTestPNG(t, filepath.Join(dir, "ocr_target.png"), 120, 80, color.NRGBA{R: 200, G: 200, B: 200, A: 255})
+
+	platform.SetTextRecognitionHandler(func(ctx context.Context, path string) (string, error) {
+		return "Hello OCR\n第二行文字", nil
+	})
+	defer platform.SetTextRecognitionHandler(nil)
+
+	state := core.NewAppStateWithPath(dir)
+	state.WaitAllAsync()
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1180, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	if err := state.OpenEntry(state.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if err := tt.Click(i18n.T(state.Lang, i18n.ImgViewerOCR)); err != nil {
+		t.Fatalf("click OCR button: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if !state.ImageViewer.OCROpen || state.ImageViewer.OCRLoading {
+		t.Fatalf("expected OCR drawer with finished result, open=%v loading=%v", state.ImageViewer.OCROpen, state.ImageViewer.OCRLoading)
+	}
+	if !tt.HasText("Hello OCR") || !tt.HasText("第二行文字") {
+		t.Fatalf("expected OCR text rendered, got texts: %v", tt.Texts())
+	}
+
+	// Esc 优先关闭 OCR 抽屉，查看器保持打开
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if state.ImageViewer.OCROpen {
+		t.Fatal("expected Esc to close OCR drawer")
+	}
+	if !state.ImageViewer.Open {
+		t.Fatal("expected viewer still open after closing OCR drawer")
+	}
+
+	// 再次 Esc 才关闭查看器
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if state.ImageViewer.Open {
+		t.Fatal("expected second Esc to close viewer")
 	}
 }
 

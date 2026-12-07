@@ -32,6 +32,7 @@ const (
 	viewerMaxModalH     float32 = 860
 	viewerMinStageSide  float32 = 120
 	viewerMaxStageImage float32 = 2048
+	viewerOCRPanelH     float32 = 210
 )
 
 var (
@@ -47,6 +48,7 @@ type imageViewerViewState struct {
 	lastIndex    int
 	listState    ui.ListState
 	infoScroll   ui.ScrollState
+	ocrScroll    ui.ScrollState
 
 	// 预格式化状态栏文本缓存，避免每帧 fmt.Sprintf / strings.Join 分配。
 	cachedIndex     int
@@ -63,6 +65,7 @@ func (iv *imageViewerViewState) reset() {
 	iv.lastIndex = -1
 	iv.listState = ui.ListState{}
 	iv.infoScroll = ui.ScrollState{}
+	iv.ocrScroll = ui.ScrollState{}
 	iv.cachedIndex = -1
 	iv.cachedTotal = -1
 	iv.cachedCounter = ""
@@ -165,6 +168,7 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 	if sess.ShowInfo {
 		infoW = viewerInfoWidth
 	}
+	// OCR 抽屉以绝对定位浮层覆盖在内容区之上，不参与流式布局，图片区域始终保持完整尺寸
 	stageHeight := max(modalH-viewerHeaderHeight-viewerFooterHeight, viewerMinStageSide)
 	stageMaxW := clampFloat32(modalW-sidebarW-infoW-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
 	stageMaxH := clampFloat32(stageHeight-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
@@ -177,9 +181,17 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 			Background(ui.RGBA(0, 0, 0, 0.56)).
 			Modal()
 
-		// 弹窗级快捷键：Esc / Cmd+W 关闭，左右方向键切换，I 切换信息面板
-		if back.OverlayShortcut(0, ui.KeyEscape) || back.OverlayShortcut(ui.Cmd, ui.KeyW) {
+		// 弹窗级快捷键：Esc 优先关闭 OCR 抽屉，再关闭查看器；Cmd+W 始终关闭查看器
+		if back.OverlayShortcut(ui.Cmd, ui.KeyW) {
 			v.closeImageViewer()
+			return
+		}
+		if back.OverlayShortcut(0, ui.KeyEscape) {
+			if sess.OCROpen {
+				v.state.CloseImageViewerOCR()
+			} else {
+				v.closeImageViewer()
+			}
 			return
 		}
 		if back.OverlayShortcut(0, ui.KeyLeft) {
@@ -226,6 +238,10 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 							v.renderImageViewerStage(c, pal, sess, iv, stageHeight, stageMaxW, stageMaxH)
 							if sess.ShowInfo {
 								v.renderImageViewerInfoPanel(c, pal, sess, iv)
+							}
+							// OCR 浮层必须最后构建，确保绘制在图片与左右面板之上
+							if sess.OCROpen {
+								v.renderImageViewerOCRPanel(c, pal, sess, iv)
 							}
 						})
 
@@ -312,6 +328,13 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 					At:   ui.AnchorBottomEnd,
 					Self: ui.AnchorTopEnd,
 				})
+
+				// 系统 OCR 仅 macOS 提供（Windows / Linux 编译期剔除，按钮不渲染）
+				if platform.SupportsTextRecognition() {
+					if viewerHeaderIconButton(c.Key("img-ocr-btn"), pal, icons.TextRecognition, i18n.T(lang, i18n.ImgViewerOCR), false, sess.OCROpen, true) {
+						v.state.ToggleImageViewerOCR()
+					}
+				}
 
 				if viewerHeaderIconButton(c.Key("img-info-btn"), pal, icons.InfoCircle, i18n.T(lang, i18n.ImgViewerInfo), false, sess.ShowInfo, true) {
 					v.state.ToggleImageViewerInfo()
@@ -697,6 +720,131 @@ func (v *AppView) renderImageViewerFooter(c *ui.Context, pal *theme.Palette, ses
 				SingleLine().
 				TruncateMiddle().
 				MinWidth(0)
+		})
+}
+
+// renderImageViewerOCRPanel 渲染系统 OCR 浮动卡片：覆盖在查看器内容区上方，不参与流式布局，
+// 避免撑开图片区域。卡片内部包含加载态、空结果、失败重试与可选中复制的识别文本。
+func (v *AppView) renderImageViewerOCRPanel(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState) {
+	lang := v.state.Lang
+	text := strings.TrimSpace(sess.OCRText)
+
+	ui.Column(c.Key("img-viewer-ocr-panel")).
+		Absolute().
+		Left(12).
+		Right(12).
+		Bottom(12).
+		Height(viewerOCRPanelH).
+		Radius(10).
+		Background(pal.ShellBg).
+		Border(1, pal.BorderStrong).
+		Shadow(0, 4, 22, 0, ui.RGBA(0, 0, 0, 0.22)).
+		Clip().
+		AlignItems(ui.Stretch).
+		Children(func() {
+			// 标题栏：图标 + 标题 + 复制/关闭操作
+			ui.Row(c).
+				Height(34).
+				Padding(0, 12).
+				Gap(8).
+				AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).
+				Children(func() {
+					ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+						ui.Icon(c, icons.Get(icons.TextRecognition)).
+							FontSize(14).
+							TextColor(pal.TextSecondary)
+						ui.Text(c, i18n.T(lang, i18n.ImgViewerOCRTitle)).
+							FontSize(12).
+							FontWeight(600).
+							TextColor(pal.TextPrimary).
+							SingleLine()
+					})
+
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+						if text != "" && !sess.OCRLoading {
+							if viewerHeaderIconButton(c.Key("img-ocr-copy"), pal, icons.Copy, i18n.T(lang, i18n.ImgViewerOCRCopy), false, false, true) {
+								v.state.CopyImageViewerOCRText()
+							}
+						}
+						if viewerHeaderIconButton(c.Key("img-ocr-close"), pal, icons.Close, i18n.T(lang, i18n.Close), false, false, true) {
+							v.state.CloseImageViewerOCR()
+						}
+					})
+				})
+
+			ui.Scroll(c.Key("img-ocr-scroll")).
+				Grow(1).
+				MinHeight(0).
+				TrackScroll(&iv.ocrScroll).
+				Children(func() {
+					switch {
+					case sess.OCRLoading:
+						ui.Row(c).FillWidth().Padding(16, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Spinner(c).FontSize(13).TextColor(pal.TextSecondary)
+							ui.Text(c, i18n.T(lang, i18n.ImgViewerOCRLoading)).
+								FontSize(12).
+								TextColor(pal.TextSecondary).
+								SingleLine()
+						})
+
+					case sess.OCRErrMsg != "":
+						ui.Column(c).FillWidth().Padding(14, 14).Gap(8).AlignItems(ui.Stretch).Children(func() {
+							ui.Text(c, i18n.T(lang, i18n.ImgViewerOCRFailed)).
+								FontSize(12).
+								FontWeight(600).
+								TextColor(pal.Danger).
+								SingleLine()
+							ui.Text(c, sess.OCRErrMsg).
+								FontSize(11).
+								TextColor(pal.TextMuted).
+								FillWidth().
+								MinWidth(0)
+
+							retryLabel := i18n.T(lang, i18n.Retry)
+							retryBtn := ui.ButtonBase(c.Key("img-ocr-retry")).
+								Height(26).
+								Padding(0, 10).
+								Radius(6).
+								Center().
+								Cursor(ui.CursorPointer).
+								Background(pal.SurfaceBg).
+								Border(1, pal.Border).
+								Label(retryLabel)
+							if retryBtn.Hovered() {
+								retryBtn.Background(pal.SurfaceHover)
+							}
+							retryBtn.Children(func() {
+								ui.Text(c, retryLabel).FontSize(12).TextColor(pal.TextPrimary).SingleLine()
+							})
+							if retryBtn.Clicked() {
+								v.state.StartImageViewerOCR()
+							}
+						})
+
+					case text == "":
+						ui.Column(c).FillWidth().Padding(16, 16).Center().Children(func() {
+							ui.Text(c, i18n.T(lang, i18n.ImgViewerOCREmpty)).
+								FontSize(12).
+								TextColor(pal.TextMuted)
+						})
+
+					default:
+						// Selectable 支持拖选、双击选词、Cmd+C 与右键 Copy/Select All
+						ui.Column(c).
+							FillWidth().
+							Padding(10, 14).
+							AlignItems(ui.Stretch).
+							Selectable().
+							Children(func() {
+								ui.Text(c, sess.OCRText).
+									FontSize(12).
+									TextColor(pal.TextPrimary).
+									FillWidth().
+									MinWidth(0)
+							})
+					}
+				})
 		})
 }
 

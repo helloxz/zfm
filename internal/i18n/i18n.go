@@ -151,6 +151,7 @@ const (
 	MenuOpenWithOther
 	MenuCopyPath
 	ToastPathCopied
+	ToastTextCopied
 	PickAppTitle
 	SortFoldersFirst
 	SysMenuAbout
@@ -205,6 +206,12 @@ const (
 	ImgViewerFieldOrientation
 	ImgViewerFieldSoftware
 	ImgViewerFieldGPS
+	ImgViewerOCR
+	ImgViewerOCRTitle
+	ImgViewerOCRLoading
+	ImgViewerOCREmpty
+	ImgViewerOCRFailed
+	ImgViewerOCRCopy
 	About
 	AboutIntro
 	Version
@@ -402,6 +409,7 @@ var zhTable = [keyCount]string{
 	MenuOpenWithOther:           "其他…",
 	MenuCopyPath:                "复制路径",
 	ToastPathCopied:             "已复制路径",
+	ToastTextCopied:             "已复制文字",
 	PickAppTitle:                "选择应用程序",
 	SortFoldersFirst:            "文件夹置顶",
 	SysMenuAbout:                "关于",
@@ -456,6 +464,12 @@ var zhTable = [keyCount]string{
 	ImgViewerFieldOrientation:   "方向",
 	ImgViewerFieldSoftware:      "软件",
 	ImgViewerFieldGPS:           "位置",
+	ImgViewerOCR:                "提取文字 (OCR)",
+	ImgViewerOCRTitle:           "识别出的文字",
+	ImgViewerOCRLoading:         "正在识别文字…",
+	ImgViewerOCREmpty:           "未识别到文字",
+	ImgViewerOCRFailed:          "文字识别失败",
+	ImgViewerOCRCopy:            "复制文字",
 	About:                       "关于 ZFM",
 	AboutIntro:                  "轻量、原生、零 WebView 的桌面文件管理器。",
 	Version:                     "版本",
@@ -652,6 +666,7 @@ var enTable = [keyCount]string{
 	MenuOpenWithOther:           "Other…",
 	MenuCopyPath:                "Copy Path",
 	ToastPathCopied:             "Path copied",
+	ToastTextCopied:             "Text copied",
 	PickAppTitle:                "Choose Application",
 	SortFoldersFirst:            "Keep Folders on Top",
 	SysMenuAbout:                "About",
@@ -706,6 +721,12 @@ var enTable = [keyCount]string{
 	ImgViewerFieldOrientation:   "Orientation",
 	ImgViewerFieldSoftware:      "Software",
 	ImgViewerFieldGPS:           "GPS",
+	ImgViewerOCR:                "Extract Text (OCR)",
+	ImgViewerOCRTitle:           "Recognized Text",
+	ImgViewerOCRLoading:         "Recognizing text…",
+	ImgViewerOCREmpty:           "No text found",
+	ImgViewerOCRFailed:          "Text recognition failed",
+	ImgViewerOCRCopy:            "Copy Text",
 	About:                       "About ZFM",
 	AboutIntro:                  "A lightweight, native desktop file manager with no webview.",
 	Version:                     "Version",

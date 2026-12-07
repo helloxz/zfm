@@ -60,6 +60,7 @@ type opResult struct {
 	systemFileViewer *systemFileViewerResult
 	externalOpen     *externalOpenBatch
 	viewerTrash      *imageViewerTrashResult
+	viewerOCR        *imageViewerOCRResult
 	toast            *ToastNotice
 }
 
@@ -762,6 +763,9 @@ func (s *AppState) applyOpResult(op opResult) {
 	}
 	if op.viewerTrash != nil {
 		s.applyImageViewerTrashResult(*op.viewerTrash)
+	}
+	if op.viewerOCR != nil {
+		s.applyImageViewerOCRResult(*op.viewerOCR)
 	}
 	if op.conflict != nil {
 		s.TransferConflict = *op.conflict

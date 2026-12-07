@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"hash/crc32"
 	"image"
@@ -252,5 +253,97 @@ func TestTrashCurrentImageViewerImageNoopInTrash(t *testing.T) {
 	}
 	if !s.ImageViewer.Open || len(s.ImageViewer.Items) != 1 {
 		t.Fatalf("expected viewer untouched in trash, open=%v items=%d", s.ImageViewer.Open, len(s.ImageViewer.Items))
+	}
+}
+
+// TestImageViewerOCRFlow 覆盖手动 OCR：后台结果回填、复制、切图自动关闭清空与关闭查看器取消。
+func TestImageViewerOCRFlow(t *testing.T) {
+	dir := t.TempDir()
+	writeSolidPNG(t, filepath.Join(dir, "01_red.png"), 40, 30, color.NRGBA{R: 220, G: 40, B: 40, A: 255})
+	writeSolidPNG(t, filepath.Join(dir, "02_blue.png"), 50, 40, color.NRGBA{R: 40, G: 90, B: 220, A: 255})
+
+	platform.SetTextRecognitionHandler(func(ctx context.Context, path string) (string, error) {
+		if filepath.Base(path) == "01_red.png" {
+			return "  hello OCR\n第二行  ", nil
+		}
+		return "blue image text", nil
+	})
+	defer platform.SetTextRecognitionHandler(nil)
+
+	var copiedText string
+	platform.SetClipboardTextHandler(func(text string) error {
+		copiedText = text
+		return nil
+	})
+	defer platform.SetClipboardTextHandler(nil)
+
+	s := NewAppStateWithPath(dir)
+	s.WaitAsync()
+	s.SetSort(fsops.SortName, true)
+	s.WaitAsync()
+	if err := s.OpenEntry(s.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	s.WaitAsync()
+
+	// 1. 启动 OCR：立即进入抽屉加载态
+	s.StartImageViewerOCR()
+	if !s.ImageViewer.OCROpen || !s.ImageViewer.OCRLoading {
+		t.Fatalf("expected OCR drawer loading, open=%v loading=%v", s.ImageViewer.OCROpen, s.ImageViewer.OCRLoading)
+	}
+	s.WaitAllAsync()
+	if s.ImageViewer.OCRLoading || s.ImageViewer.OCRText != "hello OCR\n第二行" {
+		t.Fatalf("unexpected OCR result: loading=%v text=%q err=%q", s.ImageViewer.OCRLoading, s.ImageViewer.OCRText, s.ImageViewer.OCRErrMsg)
+	}
+
+	// 2. 复制 OCR 文本
+	s.CopyImageViewerOCRText()
+	if copiedText != "hello OCR\n第二行" {
+		t.Fatalf("copied OCR text = %q", copiedText)
+	}
+
+	// 3. 切换图片后 OCR 抽屉自动关闭并清空，需重新点击
+	s.ImageViewerNext()
+	s.WaitAsync()
+	if s.ImageViewer.OCROpen || s.ImageViewer.OCRText != "" || s.ImageViewer.OCRLoading || s.ImageViewer.OCRErrMsg != "" {
+		t.Fatalf("expected OCR state cleared after image switch: %+v", s.ImageViewer)
+	}
+
+	// 4. 再次识别后关闭查看器，任务取消且状态清空
+	s.StartImageViewerOCR()
+	if !s.ImageViewer.OCRLoading {
+		t.Fatal("expected OCR loading before closing viewer")
+	}
+	s.CloseImageViewer()
+	s.WaitAllAsync()
+	if s.ImageViewer.Open || s.ImageViewer.OCROpen || s.ImageViewer.OCRLoading || s.ImageViewer.OCRText != "" {
+		t.Fatalf("expected viewer and OCR state fully cleared, %+v", s.ImageViewer)
+	}
+}
+
+// TestImageViewerOCRCancelOnClose 验证识别尚未完成时关闭查看器会取消后台任务并丢弃结果。
+func TestImageViewerOCRCancelOnClose(t *testing.T) {
+	dir := t.TempDir()
+	writeSolidPNG(t, filepath.Join(dir, "01_red.png"), 40, 30, color.NRGBA{R: 220, G: 40, B: 40, A: 255})
+
+	platform.SetTextRecognitionHandler(func(ctx context.Context, path string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	defer platform.SetTextRecognitionHandler(nil)
+
+	s := NewAppStateWithPath(dir)
+	s.WaitAsync()
+	if err := s.OpenEntry(s.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	s.WaitAsync()
+
+	s.StartImageViewerOCR()
+	s.CloseImageViewer()
+	s.WaitAllAsync()
+
+	if s.ImageViewer.Open || s.ImageViewer.OCROpen || s.ImageViewer.OCRText != "" || s.ImageViewer.OCRLoading {
+		t.Fatalf("expected canceled OCR dropped, %+v", s.ImageViewer)
 	}
 }

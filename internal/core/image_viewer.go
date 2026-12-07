@@ -5,11 +5,16 @@ import (
 	"errors"
 	"image"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/platform"
 )
+
+// imageViewerOCRTimeout 防止系统 OCR 子进程异常挂起，超时后回填失败提示。
+const imageViewerOCRTimeout = 30 * time.Second
 
 // ImageViewerBlockReason 表示当前图片因何种安全策略或错误无法内置预览。
 type ImageViewerBlockReason uint8
@@ -44,8 +49,23 @@ type ImageViewerSession struct {
 	// TrashingPath 保存正在后台移入回收站的图片路径，用于禁用重复点击；空字符串表示无在途删除。
 	TrashingPath string
 
-	loadSeq  uint64
-	cancelOp context.CancelFunc
+	// OCR 状态：顶栏按钮手动触发系统文字识别后，在底部抽屉展示提取结果。
+	OCROpen    bool
+	OCRLoading bool
+	OCRText    string
+	OCRErrMsg  string
+	OCRSeq     uint64
+
+	loadSeq   uint64
+	cancelOp  context.CancelFunc
+	ocrCancel context.CancelFunc
+}
+
+// imageViewerOCRResult 保存一次「查看器内系统 OCR」的后台结果，统一回主线程应用到会话。
+type imageViewerOCRResult struct {
+	seq  uint64
+	text string
+	err  error
 }
 
 // imageViewerTrashResult 保存一次「查看器内移入回收站」的后台结果，统一回主线程应用到会话快照。
@@ -143,6 +163,108 @@ func (s *AppState) ToggleImageViewerSidebar() {
 		return
 	}
 	s.ImageViewer.ShowSidebar = !s.ImageViewer.ShowSidebar
+}
+
+// ToggleImageViewerOCR 切换图片 OCR 抽屉：未打开时手动触发一次系统识别，已打开时关闭并取消。
+func (s *AppState) ToggleImageViewerOCR() {
+	if !s.ImageViewer.Open {
+		return
+	}
+	if s.ImageViewer.OCROpen {
+		s.CloseImageViewerOCR()
+		return
+	}
+	s.StartImageViewerOCR()
+}
+
+// StartImageViewerOCR 手动触发当前图片的系统 OCR 识别，并在后台异步返回结果。
+// 同一时间只允许一个识别任务；重复点击会先取消上一任务，避免并发占用系统资源。
+func (s *AppState) StartImageViewerOCR() {
+	if !s.ImageViewer.Open {
+		return
+	}
+	path := s.ImageViewer.Current.Path
+	if path == "" {
+		return
+	}
+
+	s.cancelImageViewerOCR()
+	s.ImageViewer.OCRSeq++
+	seq := s.ImageViewer.OCRSeq
+	s.ImageViewer.OCROpen = true
+	s.ImageViewer.OCRLoading = true
+	s.ImageViewer.OCRText = ""
+	s.ImageViewer.OCRErrMsg = ""
+
+	ctx, cancel := context.WithTimeout(context.Background(), imageViewerOCRTimeout)
+	s.ImageViewer.ocrCancel = cancel
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		defer cancel()
+
+		text, err := platform.RecognizeText(ctx, path)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// 用户切图/关闭查看器导致的取消直接丢弃；仅超时且仍停留在当前图片时回填错误
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				s.enqueueOpResult(opResult{viewerOCR: &imageViewerOCRResult{seq: seq, err: ctxErr}})
+			}
+			return
+		}
+		s.enqueueOpResult(opResult{viewerOCR: &imageViewerOCRResult{seq: seq, text: text, err: err}})
+	}()
+}
+
+// CloseImageViewerOCR 关闭 OCR 抽屉，并取消尚未完成的识别任务。
+func (s *AppState) CloseImageViewerOCR() {
+	s.resetImageViewerOCR()
+}
+
+// resetImageViewerOCR 取消并清空 OCR 会话状态（切图、关闭抽屉与关闭查看器时调用）。
+func (s *AppState) resetImageViewerOCR() {
+	s.cancelImageViewerOCR()
+	s.ImageViewer.OCRSeq++
+	s.ImageViewer.OCROpen = false
+	s.ImageViewer.OCRLoading = false
+	s.ImageViewer.OCRText = ""
+	s.ImageViewer.OCRErrMsg = ""
+}
+
+func (s *AppState) cancelImageViewerOCR() {
+	if s.ImageViewer.ocrCancel != nil {
+		s.ImageViewer.ocrCancel()
+		s.ImageViewer.ocrCancel = nil
+	}
+}
+
+// applyImageViewerOCRResult 在主线程应用系统 OCR 的后台结果；过期或已关闭的结果直接丢弃。
+func (s *AppState) applyImageViewerOCRResult(res imageViewerOCRResult) {
+	if !s.ImageViewer.Open || !s.ImageViewer.OCROpen || res.seq != s.ImageViewer.OCRSeq {
+		return
+	}
+	s.ImageViewer.OCRLoading = false
+	s.ImageViewer.ocrCancel = nil
+	if res.err != nil {
+		s.ImageViewer.OCRErrMsg = res.err.Error()
+		return
+	}
+	s.ImageViewer.OCRErrMsg = ""
+	s.ImageViewer.OCRText = strings.TrimSpace(res.text)
+}
+
+// CopyImageViewerOCRText 将当前 OCR 结果写入系统剪贴板，成功时给出轻量提示。
+func (s *AppState) CopyImageViewerOCRText() {
+	text := strings.TrimSpace(s.ImageViewer.OCRText)
+	if text == "" {
+		return
+	}
+	lang := s.Lang
+	if err := platform.WriteClipboardText(text); err != nil {
+		s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+		return
+	}
+	s.pushToast(i18n.T(lang, i18n.ToastTextCopied), "", false)
 }
 
 // TrashCurrentImageViewerImage 将查看器当前图片移入系统回收站：
@@ -260,6 +382,7 @@ func (s *AppState) ConsumeImageViewerLoaded() (uint64, *image.NRGBA) {
 // CloseImageViewer 关闭内置图片查看器，取消后台解码任务并彻底释放图片列表、元数据与像素引用。
 func (s *AppState) CloseImageViewer() {
 	s.cancelImageViewerOp()
+	s.resetImageViewerOCR()
 	s.ImageViewer.loadSeq++
 	s.ImageViewer.Open = false
 	s.ImageViewer.Loading = false
@@ -281,6 +404,8 @@ func (s *AppState) loadImageViewerAt(index int) {
 		return
 	}
 	s.cancelImageViewerOp()
+	// 切图即关闭并清空 OCR 抽屉，用户需要重新点击识别，避免展示上一张图片的文字
+	s.resetImageViewerOCR()
 	s.ImageViewer.loadSeq++
 	seq := s.ImageViewer.loadSeq
 
