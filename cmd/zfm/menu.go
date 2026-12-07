@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 
 	"zfm/internal/core"
 	"zfm/internal/i18n"
@@ -34,40 +36,46 @@ func buildAppMenu(appName string, state *core.AppState, appView *zfmui.AppView) 
 		return fmt.Sprintf("%s %s", i18n.T(lang, k), appName)
 	}
 
+	appSubmenu := []*mygo.MenuItem{
+		{
+			ID:    "menu-about",
+			Label: withAppName(i18n.SysMenuAbout),
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				// 编辑器/图片查看器/删除确认优先；设置弹窗则让位给关于弹窗
+				if state.Editor.Open || state.ImageViewer.Open || state.DeleteConfirmOpen {
+					return
+				}
+				state.OpenAbout()
+				state.Wake()
+			},
+		},
+		{
+			ID:          "menu-settings",
+			Label:       i18n.T(lang, i18n.SysMenuSettings),
+			Accelerator: "CmdOrCtrl+,",
+			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+				state.ToggleSettings()
+				state.Wake()
+			},
+		},
+		mygo.Separator(),
+		{Label: i18n.T(lang, i18n.SysMenuServices), Role: mygo.RoleServices},
+		mygo.Separator(),
+		{Label: withAppName(i18n.SysMenuHide), Role: mygo.RoleHide},
+		{Label: i18n.T(lang, i18n.SysMenuHideOthers), Role: mygo.RoleHideOthers},
+		{Label: i18n.T(lang, i18n.SysMenuShowAll), Role: mygo.RoleUnhide},
+		mygo.Separator(),
+		{Label: withAppName(i18n.SysMenuQuit), Role: mygo.RoleQuit},
+	}
+	if mygo.Updater.Enabled() {
+		// 仅在构建带 updates 且安装位置可写时加入；开发版/测试环境不会触发插件未初始化 panic。
+		appSubmenu = slices.Insert(appSubmenu, 1, updater.MenuItem())
+	}
+
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{
-			Label: appName,
-			Submenu: []*mygo.MenuItem{
-				{
-					ID:    "menu-about",
-					Label: withAppName(i18n.SysMenuAbout),
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						// 编辑器/图片查看器/删除确认优先；设置弹窗则让位给关于弹窗
-						if state.Editor.Open || state.ImageViewer.Open || state.DeleteConfirmOpen {
-							return
-						}
-						state.OpenAbout()
-						state.Wake()
-					},
-				},
-				{
-					ID:          "menu-settings",
-					Label:       i18n.T(lang, i18n.SysMenuSettings),
-					Accelerator: "CmdOrCtrl+,",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						state.ToggleSettings()
-						state.Wake()
-					},
-				},
-				mygo.Separator(),
-				{Label: i18n.T(lang, i18n.SysMenuServices), Role: mygo.RoleServices},
-				mygo.Separator(),
-				{Label: withAppName(i18n.SysMenuHide), Role: mygo.RoleHide},
-				{Label: i18n.T(lang, i18n.SysMenuHideOthers), Role: mygo.RoleHideOthers},
-				{Label: i18n.T(lang, i18n.SysMenuShowAll), Role: mygo.RoleUnhide},
-				mygo.Separator(),
-				{Label: withAppName(i18n.SysMenuQuit), Role: mygo.RoleQuit},
-			},
+			Label:   appName,
+			Submenu: appSubmenu,
 		},
 		{
 			Label: i18n.T(lang, i18n.SysMenuFile),

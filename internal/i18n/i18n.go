@@ -205,6 +205,7 @@ const (
 	About
 	AboutIntro
 	Version
+	CheckForUpdates
 	keyCount
 )
 
@@ -400,6 +401,7 @@ var zhTable = [keyCount]string{
 	About:                       "关于 ZFM",
 	AboutIntro:                  "轻量、原生、零 WebView 的桌面文件管理器。",
 	Version:                     "版本",
+	CheckForUpdates:             "检查更新",
 }
 
 var enTable = [keyCount]string{
@@ -594,6 +596,7 @@ var enTable = [keyCount]string{
 	About:                       "About ZFM",
 	AboutIntro:                  "A lightweight, native desktop file manager with no webview.",
 	Version:                     "Version",
+	CheckForUpdates:             "Check for Updates",
 }
 
 func init() {

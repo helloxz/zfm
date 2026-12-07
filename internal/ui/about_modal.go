@@ -27,14 +27,11 @@ func (v *AppView) renderAboutModal(c *ui.Context, pal *theme.Palette) {
 					BorderWidth(0, 0, 1, 0).
 					BorderColor(pal.Border).
 					Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icons.Get(icons.InfoCircle)).FontSize(14).TextColor(pal.TextSecondary)
-							ui.Text(c, i18n.T(lang, i18n.About)).
-								FontSize(14).
-								Bold().
-								TextColor(pal.TextPrimary).
-								SingleLine()
-						})
+						ui.Text(c, i18n.T(lang, i18n.About)).
+							FontSize(14).
+							Bold().
+							TextColor(pal.TextPrimary).
+							SingleLine()
 
 						if iconButton(c.Key("close-about"), pal, icons.Close, i18n.T(lang, i18n.Close), 26, false) {
 							v.state.AboutOpen = false
@@ -59,16 +56,47 @@ func (v *AppView) renderAboutModal(c *ui.Context, pal *theme.Palette) {
 						SingleLine()
 				})
 
-				// 项目主页
+				// 底部：检查更新 + 项目主页
 				ui.Row(c).
 					Padding(12, 0, 0, 0).
-					Gap(6).
 					AlignItems(ui.Center).
+					Justify(ui.SpaceBetween).
 					BorderWidth(1, 0, 0, 0).
 					BorderColor(pal.Border).
 					Children(func() {
-						ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextMuted)
-						ui.Link(c, "GitHub", "https://github.com/helloxz/zfm").FontSize(12)
+						if v.OnCheckUpdates != nil {
+							btn := ui.ButtonBase(c.Key("check-updates")).
+								Height(30).
+								Padding(0, 12).
+								Gap(6).
+								Radius(7).
+								AlignItems(ui.Center).
+								Background(pal.SurfaceBg).
+								Border(1, pal.Border).
+								Cursor(ui.CursorPointer).
+								Label(i18n.T(lang, i18n.CheckForUpdates))
+
+							if btn.Hovered() {
+								btn.Background(pal.SurfaceHover)
+							}
+
+							btn.Children(func() {
+								ui.Icon(c, icons.Get(icons.Refresh)).FontSize(13).TextColor(pal.TextSecondary)
+								ui.Text(c, i18n.T(lang, i18n.CheckForUpdates)).
+									FontSize(12).
+									TextColor(pal.TextPrimary).
+									SingleLine()
+							})
+
+							if btn.Clicked() {
+								v.OnCheckUpdates()
+							}
+						}
+
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextMuted)
+							ui.Link(c, "GitHub", "https://github.com/helloxz/zfm").FontSize(12)
+						})
 					})
 			})
 	})

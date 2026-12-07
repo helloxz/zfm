@@ -9,6 +9,8 @@ import (
 	// 链接 MyGo 内置控件、原生对话框与菜单角色的简体中文文案；
 	// 未导入时其内置文案回退英文，并在每次启动时打印提示。
 	_ "github.com/egoist/mygo/locales/zh-Hans"
+	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/config"
@@ -141,6 +143,11 @@ func main() {
 		// 若启动初始目录在窗口挂载前已完成，主动请求首帧同步
 		win.Invalidate()
 	})
+
+	// 启用 MyGo 原生更新窗口：后台定期检查更新，同时由关于页与 macOS 菜单触发手动检查。
+	// 开发版/未配置 updates 的构建会安全降级为“更新不可用”，不会阻塞应用启动。
+	mygo.Use(native.Plugin)
+	appView.OnCheckUpdates = updater.CheckForUpdates
 
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

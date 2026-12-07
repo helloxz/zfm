@@ -238,6 +238,9 @@ type AppView struct {
 	imageViewerView  imageViewerViewState
 	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。
 	AppVersion string
+	// OnCheckUpdates 触发手动检查更新；由入口层注入 mygo 原生更新插件的 CheckForUpdates。
+	// 为 nil 时关于弹窗不显示检查更新按钮（例如单元测试）。
+	OnCheckUpdates func()
 	// OnThemeChange 在用户手动切换暗/亮色时触发，供入口层同步系统窗口标题栏按钮外观。
 	OnThemeChange func(mode theme.Mode)
 }

@@ -17,6 +17,8 @@ func TestAboutModalContentAndInteractions(t *testing.T) {
 
 	v := NewAppView(state, nil)
 	v.AppVersion = "0.1.0"
+	checkCalls := 0
+	v.OnCheckUpdates = func() { checkCalls++ }
 
 	tt := ui.NewTester(v.View, 1120, 720)
 	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
@@ -35,10 +37,19 @@ func TestAboutModalContentAndInteractions(t *testing.T) {
 		"ZFM",
 		"v0.1.0",
 		"GitHub",
+		i18n.T(i18n.LangZH, i18n.CheckForUpdates),
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected about modal text %q, got %v", want, tt.Texts())
 		}
+	}
+
+	// 点击检查更新按钮触发入口层注入的回调
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.CheckForUpdates)); err != nil {
+		t.Fatalf("click check for updates: %v", err)
+	}
+	if checkCalls != 1 {
+		t.Fatalf("check updates callback called %d times, want 1", checkCalls)
 	}
 
 	// Esc 关闭关于弹窗

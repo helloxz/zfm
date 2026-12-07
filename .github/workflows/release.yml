@@ -31,13 +31,33 @@ jobs:
       - name: Vet
         run: go tool mygo vet .
 
-      - name: Build DMG
+      - name: Check update signing key
+        shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::缺少 MYGO_UPDATER_PRIVATE_KEY，无法生成自动更新文件"
+            exit 1
+          fi
+
+      - name: Build DMG and update files
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform "darwin/${{ matrix.arch }}" -version "${GITHUB_REF_NAME}"
+
+      - name: Verify update manifest
+        run: test -f "dist/darwin-${{ matrix.arch }}/update-darwin-${{ matrix.arch }}.json"
 
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.arch }}
-          path: dist/darwin-${{ matrix.arch }}/*.dmg
+          path: |
+            dist/darwin-${{ matrix.arch }}/*.dmg
+            dist/darwin-${{ matrix.arch }}/*.tar.gz
+            dist/darwin-${{ matrix.arch }}/update-*.json
+            dist/darwin-${{ matrix.arch }}/*.delta
+            dist/darwin-${{ matrix.arch }}/install.sh
           if-no-files-found: error
 
   windows:
@@ -54,9 +74,25 @@ jobs:
       - name: Vet
         run: go tool mygo vet .
 
+      - name: Check update signing key
+        shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::缺少 MYGO_UPDATER_PRIVATE_KEY，无法生成自动更新文件"
+            exit 1
+          fi
+
       - name: Build exe and installer
         shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: go tool mygo build -platform windows/amd64 -version "${GITHUB_REF_NAME}"
+
+      - name: Verify update manifest
+        shell: bash
+        run: test -f "dist/windows-amd64/update-windows-amd64.json"
 
       - name: Make portable zip
         shell: pwsh
@@ -65,7 +101,7 @@ jobs:
           $src = "dist/windows-amd64"
           $zip = "dist/zfm-$version-windows-amd64-portable.zip"
           $items = Get-ChildItem $src | Where-Object {
-            $_.Name -notlike "*-setup-*" -and $_.Name -ne ".mygo-files"
+            $_.Name -notlike "*-setup-*" -and $_.Name -ne ".mygo-files" -and $_.Name -notlike "*.tar.gz" -and $_.Name -notlike "update-*.json" -and $_.Name -notlike "*.delta" -and $_.Name -ne "install.ps1"
           }
           Compress-Archive -Path $items.FullName -DestinationPath $zip -Force
 
@@ -75,6 +111,10 @@ jobs:
           path: |
             dist/windows-amd64/*-setup-*.exe
             dist/*-portable.zip
+            dist/windows-amd64/*.tar.gz
+            dist/windows-amd64/update-*.json
+            dist/windows-amd64/*.delta
+            dist/windows-amd64/install.ps1
           if-no-files-found: error
 
   release:

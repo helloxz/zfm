@@ -109,7 +109,6 @@ func (v *AppView) renderSettingsModal(c *ui.Context, pal *theme.Palette) {
 
 						btn.Children(func() {
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Icon(c, icons.Get(icons.InfoCircle)).FontSize(14).TextColor(fg)
 								ui.Text(c, i18n.T(lang, i18n.About)).FontSize(12).TextColor(fg).SingleLine()
 								ui.Text(c, v.versionText()).FontSize(11).TextColor(pal.TextMuted).SingleLine()
 							})
