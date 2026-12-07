@@ -57,7 +57,6 @@ jobs:
             dist/darwin-${{ matrix.arch }}/*.tar.gz
             dist/darwin-${{ matrix.arch }}/update-*.json
             dist/darwin-${{ matrix.arch }}/*.delta
-            dist/darwin-${{ matrix.arch }}/install.sh
           if-no-files-found: error
 
   windows:
@@ -99,9 +98,9 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME -replace '^v', ''
           $src = "dist/windows-amd64"
-          $zip = "dist/zfm-$version-windows-amd64-portable.zip"
+          $zip = "dist/windows-amd64/zfm-$version-windows-amd64-portable.zip"
           $items = Get-ChildItem $src | Where-Object {
-            $_.Name -notlike "*-setup-*" -and $_.Name -ne ".mygo-files" -and $_.Name -notlike "*.tar.gz" -and $_.Name -notlike "update-*.json" -and $_.Name -notlike "*.delta" -and $_.Name -ne "install.ps1"
+            $_.Name -notlike "*-setup-*" -and $_.Name -ne ".mygo-files" -and $_.Name -notlike "*.tar.gz" -and $_.Name -notlike "update-*.json" -and $_.Name -notlike "*.delta" -and $_.Name -ne "install.ps1" -and $_.Name -notlike "*-portable.zip"
           }
           Compress-Archive -Path $items.FullName -DestinationPath $zip -Force
 
@@ -110,7 +109,7 @@ jobs:
           name: windows
           path: |
             dist/windows-amd64/*-setup-*.exe
-            dist/*-portable.zip
+            dist/windows-amd64/*-portable.zip
             dist/windows-amd64/*.tar.gz
             dist/windows-amd64/update-*.json
             dist/windows-amd64/*.delta
@@ -131,7 +130,8 @@ jobs:
 
       - name: Checksums
         working-directory: artifacts
-        run: sha256sum * > SHA256SUMS.txt
+        run: |
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
 
       - name: Create or update release
         env:
