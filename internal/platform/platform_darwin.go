@@ -91,14 +91,30 @@ func cleanCmdOutput(raw []byte) string {
 	return s
 }
 
+// ufHidden 是 macOS 的 UF_HIDDEN 文件标志位；系统内置目录（/usr、/etc、~/Library 等）
+// 普遍带此标志，访达据此默认隐藏，而 syscall 包未导出该常量。
+const ufHidden = 0x8000
+
 // IsHidden 判断文件在 macOS 下是否属于隐藏项（以 "." 开头）。
 func IsHidden(name, _ string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
-// IsHiddenWithInfo 复用已获取的 FileInfo 判定隐藏状态；macOS 仅按 "." 前缀判定，零额外 syscall。
-func IsHiddenWithInfo(name, _ string, _ os.FileInfo) bool {
-	return strings.HasPrefix(name, ".")
+// IsHiddenWithInfo 复用已获取的 FileInfo 判定隐藏状态：
+// 除 "." 前缀外，同时识别 Finder 使用的 UF_HIDDEN 标志（如 /usr、/etc、~/Library），
+// 从而与访达的默认可见性保持一致；复用扫描阶段已读到的信息，零额外 syscall。
+func IsHiddenWithInfo(name, _ string, info os.FileInfo) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	if info == nil {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st == nil {
+		return false
+	}
+	return st.Flags&ufHidden != 0
 }
 
 // IsAppBundle 判断目录项是否为 macOS .app 应用程序包。

@@ -271,6 +271,11 @@ const (
 	DragHintMoveMac
 	DragHintCopyWin
 	DragHintMoveWin
+	// 根目录角色标记（仅 macOS）：用于在类型列/网格副标题标明系统目录用途，不改变真实名称。
+	RootApplications
+	RootLibrary
+	RootSystem
+	RootUsers
 	keyCount
 )
 
@@ -532,6 +537,10 @@ var zhTable = [keyCount]string{
 	DragHintMoveMac:             "按住 Cmd 改为移动",
 	DragHintCopyWin:             "按住 Ctrl 改为复制",
 	DragHintMoveWin:             "按住 Shift 改为移动",
+	RootApplications:            "应用程序",
+	RootLibrary:                 "资源库",
+	RootSystem:                  "系统",
+	RootUsers:                   "用户",
 }
 
 var enTable = [keyCount]string{
@@ -792,6 +801,10 @@ var enTable = [keyCount]string{
 	DragHintMoveMac:             "Hold Cmd to move",
 	DragHintCopyWin:             "Hold Ctrl to copy",
 	DragHintMoveWin:             "Hold Shift to move",
+	RootApplications:            "App folder",
+	RootLibrary:                 "Library folder",
+	RootSystem:                  "System folder",
+	RootUsers:                   "Users folder",
 }
 
 func init() {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // VirtualTrashPath 表示跨盘聚合的系统回收站虚拟路径（Windows 下用于应用内浏览 $Recycle.Bin）。
@@ -26,6 +27,10 @@ var (
 	volumesFn      func() []Volume
 	fileIconMu     sync.RWMutex
 	fileIconFn     func(path string, size int) ([]byte, error)
+
+	// volumeNames 缓存「卷根路径 → 展示名」，由 Volumes() 每次枚举后整体替换。
+	// 采用不可变 map + atomic 指针，渲染帧查询无需加锁、无分配，也不会触发任何磁盘/系统调用。
+	volumeNames atomic.Pointer[map[string]string]
 )
 
 // ErrFileIconUnsupported 表示当前运行环境未注入宿主文件图标处理器。
@@ -76,14 +81,55 @@ func SetVolumesHandler(fn func() []Volume) {
 }
 
 // Volumes 枚举系统中的磁盘卷或盘符（优先使用测试注入实现，否则调用平台原生枚举）。
+// 枚举结果会同步写入卷展示名缓存，供 VolumeNameForPath 在渲染帧内零 I/O 查询。
 func Volumes() []Volume {
 	volumesMu.RLock()
 	fn := volumesFn
 	volumesMu.RUnlock()
+	var vols []Volume
 	if fn != nil {
-		return fn()
+		vols = fn()
+	} else {
+		vols = listVolumesPlatform()
 	}
-	return listVolumesPlatform()
+	rememberVolumeNames(vols)
+	return vols
+}
+
+// rememberVolumeNames 用最新一次枚举结果整体替换卷展示名缓存。
+// 卷名只随挂载/弹出/重命名变化，整体替换比逐条更新更简单，也避免了读到半更新状态。
+func rememberVolumeNames(vols []Volume) {
+	names := make(map[string]string, len(vols))
+	for _, v := range vols {
+		if v.Path == "" || v.Name == "" {
+			continue
+		}
+		names[volumeKey(v.Path)] = v.Name
+	}
+	volumeNames.Store(&names)
+}
+
+// VolumeNameForPath 返回根路径所属卷的展示名（如 macOS 的 "Macintosh HD"、
+// Windows 的 "本地磁盘 (C:)"）；非卷根路径或缓存未就绪时返回 false。
+// 仅做内存查表，可直接在渲染帧调用。
+func VolumeNameForPath(path string) (string, bool) {
+	names := volumeNames.Load()
+	if names == nil {
+		return "", false
+	}
+	name, ok := (*names)[volumeKey(path)]
+	return name, ok
+}
+
+// volumeKey 归一化卷根路径作为缓存键：
+// Windows 盘符统一为大写并保留分隔符，使用户手输的 "c:\" 与枚举到的 "C:\" 命中同一条缓存；
+// 其他平台 filepath.VolumeName 为空，等价于仅做 CleanPath。
+func volumeKey(path string) string {
+	clean := CleanPath(path)
+	if vol := filepath.VolumeName(clean); vol != "" {
+		return strings.ToUpper(vol) + strings.TrimPrefix(clean, vol)
+	}
+	return clean
 }
 
 // SetFileIconHandler 允许入口层注入宿主框架原生文件图标实现（如 mygo.Shell.FileIcon）。

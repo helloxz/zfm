@@ -703,3 +703,25 @@ func TestPasteConflictSummaryAndAutoSelectToast(t *testing.T) {
 		t.Fatalf("expected skipped toast, got %+v", toasts)
 	}
 }
+
+// TestDisplayNameUsesVolumeNameForRoot 验证根路径的展示名来自卷名，
+// 普通目录仍取末级目录名（修复 Windows 多盘都显示成 "\"、macOS 根显示 "/" 的问题）。
+func TestDisplayNameUsesVolumeNameForRoot(t *testing.T) {
+	root := platform.RootDir()
+	platform.SetVolumesHandler(func() []platform.Volume {
+		return []platform.Volume{{ID: "vol-root", Name: "TestDisk", Path: root}}
+	})
+	defer platform.SetVolumesHandler(nil)
+	platform.Volumes()
+
+	if got := NewPaneState(1, root).DisplayName(); got != "TestDisk" {
+		t.Fatalf("root DisplayName = %q, want TestDisk", got)
+	}
+	// 带尾分隔符的手输路径同样命中卷名
+	if got := NewPaneState(2, root+string(filepath.Separator)).DisplayName(); got != "TestDisk" {
+		t.Fatalf("root with trailing separator DisplayName = %q, want TestDisk", got)
+	}
+	if got := NewPaneState(3, filepath.Join(root, "Users")).DisplayName(); got != "Users" {
+		t.Fatalf("nested DisplayName = %q, want Users", got)
+	}
+}

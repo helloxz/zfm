@@ -130,10 +130,14 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 			}
 
-			// 轻量元信息：文件夹与应用显示类型，普通文件显示预格式化大小
+			// 轻量元信息：文件夹与应用显示类型，普通文件显示预格式化大小；
+			// 系统盘根目录下的关键目录额外用用途文案替代「文件夹」，便于识别。
 			meta := entry.SizeText
 			if entry.IsDir || entry.Kind == fsops.KindApp {
 				meta = entryKindLabel(lang, entry.Kind)
+				if role := rootEntryRoleLabel(lang, pane, entry); role != "" {
+					meta = role
+				}
 			}
 			ui.Text(c, meta).
 				FillWidth().

@@ -2333,3 +2333,38 @@ func TestEntryContextMenuNewItems(t *testing.T) {
 		}
 	})
 }
+
+// TestTabTitleIconAndTooltipForVolumeRoot 验证磁盘卷根的标签展示：
+// 标题用卷名而非 "/" / "\"，图标换成硬盘，悬停提示保留真实路径；普通目录不受影响。
+func TestTabTitleIconAndTooltipForVolumeRoot(t *testing.T) {
+	root := platform.RootDir()
+	platform.SetVolumesHandler(func() []platform.Volume {
+		return []platform.Volume{{ID: "vol-root", Name: "TestDisk", Path: root}}
+	})
+	defer platform.SetVolumesHandler(nil)
+	platform.Volumes()
+
+	pane := core.NewPaneState(1, root)
+	if got := paneDisplayTitle(pane, i18n.LangZH); got != "TestDisk" {
+		t.Fatalf("root tab title = %q, want TestDisk", got)
+	}
+	if !isVolumeRoot(pane) {
+		t.Fatal("expected root pane recognized as a volume root")
+	}
+	if got := paneParentDisplayName(pane); got != "" {
+		t.Fatalf("root pane parent label = %q, want empty", got)
+	}
+
+	tb := &core.Tab{Panes: []*core.PaneState{pane}, ActivePane: 0}
+	if got := tabTooltip(tb); got != root {
+		t.Fatalf("tab tooltip = %q, want %q", got, root)
+	}
+
+	nested := core.NewPaneState(2, filepath.Join(root, "Users"))
+	if got := paneDisplayTitle(nested, i18n.LangZH); got != "Users" {
+		t.Fatalf("nested tab title = %q, want Users", got)
+	}
+	if isVolumeRoot(nested) {
+		t.Fatal("nested pane must not be treated as a volume root")
+	}
+}

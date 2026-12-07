@@ -80,17 +80,19 @@ func (s *AppState) RefreshPathSuggestions() {
 	p.SuggestDir = base
 	lowerPrefix := strings.ToLower(split.prefix)
 
-	// 1) 当前目录：目录加载时已在后台收集并排序好直属子目录，直接内存过滤
+	// 1) 当前目录：目录加载时已在后台收集并排序好直属子目录，直接内存过滤。
+	//    路径编辑属于显式输入，候选不受「隐藏文件」开关限制：系统隐藏目录（如 /usr、~/Library）
+	//    也必须能补全，否则手动路径输入会被悄悄挡住。
 	if dir == p.Path {
 		p.stopSuggestedRead()
-		p.Suggestions = fsops.FilterSubdirs(p.Subdirs, lowerPrefix, s.ShowHidden, maxPathSuggestions)
+		p.Suggestions = fsops.FilterSubdirs(p.Subdirs, lowerPrefix, true, maxPathSuggestions)
 		return
 	}
 
 	// 2) 单槽缓存命中：同一父目录内来回输入或退格时避免重复读盘
 	if s.suggestCacheDir == dir {
 		p.stopSuggestedRead()
-		p.Suggestions = fsops.FilterSubdirs(s.suggestCacheNames, lowerPrefix, s.ShowHidden, maxPathSuggestions)
+		p.Suggestions = fsops.FilterSubdirs(s.suggestCacheNames, lowerPrefix, true, maxPathSuggestions)
 		return
 	}
 
@@ -183,5 +185,5 @@ func (s *AppState) applyPathSuggestResult(p *PaneState, res loadResult) {
 	if base != p.SuggestDir || dir != res.suggestDir {
 		return
 	}
-	p.Suggestions = fsops.FilterSubdirs(res.suggestNames, strings.ToLower(split.prefix), s.ShowHidden, maxPathSuggestions)
+	p.Suggestions = fsops.FilterSubdirs(res.suggestNames, strings.ToLower(split.prefix), true, maxPathSuggestions)
 }

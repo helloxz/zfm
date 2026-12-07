@@ -241,8 +241,21 @@ func (p *PaneState) IsVirtualTrash() bool {
 }
 
 // DisplayName 提取当前目录的末级展示名称，用于 Tab 标题展示。
+// 根路径（macOS "/"、Windows "C:\"）优先展示所在卷的友好名称（如 "Macintosh HD"、
+// "本地磁盘 (C:)"），避免多个盘符都退化成完全相同的 "/" 或 "\"。
 func (p *PaneState) DisplayName() string {
-	base := filepath.Base(p.Path)
+	clean := filepath.Clean(p.Path)
+	// 排除空路径（Clean 后为 "."）与虚拟回收站协议路径，它们不参与卷名解析。
+	if clean != "." && !p.IsVirtualTrash() && filepath.Dir(clean) == clean {
+		if name, ok := platform.VolumeNameForPath(clean); ok {
+			return name
+		}
+		// 卷缓存尚未就绪时，Windows 盘符回退为 "C:"；UNC 根仍交给 filepath.Base 取共享名。
+		if vol := filepath.VolumeName(clean); vol != "" && !strings.HasPrefix(vol, `\\`) {
+			return vol
+		}
+	}
+	base := filepath.Base(clean)
 	if base == "" || base == "." {
 		return p.Path
 	}
@@ -1467,7 +1480,7 @@ func (s *AppState) DrainAsync() bool {
 				split, base, dir := pathSuggestTarget(p)
 				if dir == p.Path {
 					p.SuggestDir = base
-					p.Suggestions = fsops.FilterSubdirs(p.Subdirs, strings.ToLower(split.prefix), s.ShowHidden, maxPathSuggestions)
+					p.Suggestions = fsops.FilterSubdirs(p.Subdirs, strings.ToLower(split.prefix), true, maxPathSuggestions)
 				}
 			}
 			// 目录刷新完成后，自动定位到刚刚新建或重命名的条目并按需开启行内重命名

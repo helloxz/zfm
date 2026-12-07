@@ -197,7 +197,11 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 			})
 		case colIDKind:
 			cellEl = ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
-				txt := ui.Text(c, entryKindLabel(lang, entry.Kind)).
+				kindLabel := entryKindLabel(lang, entry.Kind)
+				if role := rootEntryRoleLabel(lang, pane, entry); role != "" {
+					kindLabel = role
+				}
+				txt := ui.Text(c, kindLabel).
 					FontSize(12).
 					TextColor(pal.TextMuted).
 					SingleLine()

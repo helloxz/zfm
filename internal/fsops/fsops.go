@@ -165,7 +165,12 @@ func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 	var entryInfo os.FileInfo
 
 	// 对符号链接尝试跟随 Stat，以准确识别指向目录的软链；损坏软链则回退到 Lstat 信息。
+	// 隐藏标志必须取「链接自身」的 Lstat 信息：macOS 的 /etc、/var、/tmp 是带 hidden 标志的软链，
+	// 而目标 /private/etc 等反而没有标志，跟随目标会让它们误判为可见。
 	if de.Type()&os.ModeSymlink != 0 {
+		if linkInfo, err := de.Info(); err == nil {
+			entryInfo = linkInfo
+		}
 		if targetInfo, err := os.Stat(fullPath); err == nil {
 			isDir = targetInfo.IsDir()
 			if !isDir {

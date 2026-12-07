@@ -16,6 +16,7 @@ import (
 const (
 	coinitApartmentThreaded = 0x2 // COINIT_APARTMENTTHREADED
 	driveRemote             = 4   // DRIVE_REMOTE
+	driveCDROM              = 5   // DRIVE_CDROM
 )
 
 var (
@@ -26,6 +27,7 @@ var (
 	shell32              = syscall.NewLazyDLL("shell32.dll")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
 	procSHFileOperationW = shell32.NewProc("SHFileOperationW")
+	procSHGetFileInfoW   = shell32.NewProc("SHGetFileInfoW")
 	ole32                = syscall.NewLazyDLL("ole32.dll")
 	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
 	procCoUninitialize   = ole32.NewProc("CoUninitialize")
@@ -50,11 +52,7 @@ func listVolumesPlatform() []Volume {
 		}
 		letter := byte('A' + i)
 		root := fmt.Sprintf(`%c:\`, letter)
-		label := volumeLabel(root)
-		display := fmt.Sprintf("%c:", letter)
-		if label != "" {
-			display = fmt.Sprintf("%s (%c:)", label, letter)
-		}
+		display := volumeDisplayName(root, letter)
 		out = append(out, Volume{
 			ID:   fmt.Sprintf("vol-%c", letter),
 			Name: display,
@@ -62,6 +60,63 @@ func listVolumesPlatform() []Volume {
 		})
 	}
 	return out
+}
+
+// volumeDisplayName 生成盘符的友好展示名（与资源管理器一致，如「本地磁盘 (C:)」「数据 (D:)」）。
+// 优先走 Shell 的 SHGFI_DISPLAYNAME（自带本地化与卷标），失败时回退「卷标 (C:)」，最后回退「C:」。
+// 网络盘与光驱跳过 Shell 调用，避免断线共享或空光驱在启动枚举时长时间阻塞。
+func volumeDisplayName(root string, letter byte) string {
+	dt := driveTypeOf(root)
+	if dt != driveRemote && dt != driveCDROM {
+		if name := volumeShellDisplayName(root); name != "" {
+			return name
+		}
+	}
+	if label := volumeLabel(root); label != "" {
+		return fmt.Sprintf("%s (%c:)", label, letter)
+	}
+	return fmt.Sprintf("%c:", letter)
+}
+
+// driveTypeOf 返回盘符根目录对应的 GetDriveTypeW 类型值。
+func driveTypeOf(root string) uintptr {
+	rootPtr, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return 0
+	}
+	t, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(rootPtr)))
+	return t
+}
+
+// volumeShellDisplayName 调用 Shell 的 SHGetFileInfoW(SHGFI_DISPLAYNAME) 读取盘符展示名；
+// 返回值与资源管理器显示的驱动器名称一致（含系统本地化名称）。
+func volumeShellDisplayName(root string) string {
+	rootPtr, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return ""
+	}
+	const shgfiDisplayName = 0x000000200 // SHGFI_DISPLAYNAME
+	var info shFileInfoW
+	r1, _, _ := procSHGetFileInfoW.Call(
+		uintptr(unsafe.Pointer(rootPtr)),
+		0,
+		uintptr(unsafe.Pointer(&info)),
+		unsafe.Sizeof(info),
+		shgfiDisplayName,
+	)
+	if r1 == 0 {
+		return ""
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(info.szDisplayName[:]))
+}
+
+// shFileInfoW 对应 Win32 SHFILEINFOW，仅使用其中的 szDisplayName 字段。
+type shFileInfoW struct {
+	hIcon         syscall.Handle
+	iIcon         int32
+	dwAttributes  uint32
+	szDisplayName [260]uint16
+	szTypeName    [80]uint16
 }
 
 // ejectVolumePlatform Windows 一期暂未开启侧边栏弹出，保留占位实现以保障跨平台编译。
@@ -94,14 +149,22 @@ func IsHidden(name, fullPath string) bool {
 
 // IsHiddenWithInfo 优先复用 ReadDir/Stat 已缓存的 Win32FileAttributeData.FileAttributes，
 // 避免遍历大目录时对每个文件重复执行 GetFileAttributes syscall 与 UTF-16 转换；无 info 时安全回退。
+// 除「隐藏」外同时识别「系统」属性（FILE_ATTRIBUTE_SYSTEM），与资源管理器默认的
+// 「隐藏受保护的操作系统文件」保持一致；Windows / Program Files 等普通目录不受影响。
 func IsHiddenWithInfo(name, fullPath string, info os.FileInfo) bool {
 	if strings.HasPrefix(name, ".") {
 		return true
 	}
-	const fileAttributeHidden = 0x2
+	const (
+		fileAttributeHidden = 0x2
+		fileAttributeSystem = 0x4
+	)
+	isHiddenAttr := func(attrs uint32) bool {
+		return attrs&(fileAttributeHidden|fileAttributeSystem) != 0
+	}
 	if info != nil {
 		if fad, ok := info.Sys().(*syscall.Win32FileAttributeData); ok && fad != nil {
-			return fad.FileAttributes&fileAttributeHidden != 0
+			return isHiddenAttr(fad.FileAttributes)
 		}
 	}
 	p, err := syscall.UTF16PtrFromString(fullPath)
@@ -112,7 +175,7 @@ func IsHiddenWithInfo(name, fullPath string, info os.FileInfo) bool {
 	if err != nil {
 		return false
 	}
-	return attrs&fileAttributeHidden != 0
+	return isHiddenAttr(attrs)
 }
 
 // IsAppBundle 在 Windows 下恒为 false（macOS .app 专属概念）。
@@ -171,12 +234,7 @@ func isRemotePath(path string) bool {
 	if vol == "" {
 		return false
 	}
-	root, err := syscall.UTF16PtrFromString(vol + `\`)
-	if err != nil {
-		return false
-	}
-	t, _, _ := procGetDriveTypeW.Call(uintptr(unsafe.Pointer(root)))
-	return t == driveRemote
+	return driveTypeOf(vol+`\`) == driveRemote
 }
 
 // OpenDefault 调用 Windows ShellExecuteW 以系统默认程序异步打开文件。

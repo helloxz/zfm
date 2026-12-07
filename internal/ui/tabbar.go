@@ -8,6 +8,7 @@ import (
 	"zfm/assets/icons"
 	"zfm/internal/core"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
 
@@ -140,8 +141,7 @@ func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
 		label := title
 		if counts[title] > 1 {
 			if pane := tb.Active(); pane != nil && !pane.IsTrash() {
-				parent := filepath.Base(filepath.Dir(pane.Path))
-				if parent != "" && parent != "." && parent != string(filepath.Separator) {
+				if parent := paneParentDisplayName(pane); parent != "" {
 					label = title + " — " + parent
 				}
 			}
@@ -150,6 +150,57 @@ func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
 			v.state.SwitchTab(tb.ID)
 		}
 	}
+}
+
+// paneParentDisplayName 返回父目录的展示名，用于标签页同名去重。
+// 根路径本身没有有意义的父目录名，返回空串，避免拼出 "C: — \" 之类的尾巴；
+// 父目录恰好是卷根时同样使用卷名（如 "Macintosh HD"），比 "/" 更有辨识度。
+func paneParentDisplayName(pane *core.PaneState) string {
+	clean := filepath.Clean(pane.Path)
+	if clean == "" || clean == "." || filepath.Dir(clean) == clean {
+		return ""
+	}
+	parent := filepath.Dir(clean)
+	if name, ok := platform.VolumeNameForPath(parent); ok {
+		return name
+	}
+	base := filepath.Base(parent)
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		return ""
+	}
+	return base
+}
+
+// isVolumeRoot 判断面板是否停留在磁盘卷根路径（macOS "/"、Windows "C:\"、挂载卷根），
+// 用于给标签页换用硬盘图标，与侧边栏「位置与设备」保持视觉一致。
+func isVolumeRoot(pane *core.PaneState) bool {
+	if pane == nil || pane.IsTrash() {
+		return false
+	}
+	clean := filepath.Clean(pane.Path)
+	if clean == "" || clean == "." {
+		return false
+	}
+	return filepath.Dir(clean) == clean
+}
+
+// tabTooltip 返回标签页的完整路径提示：根目录显示卷名后，仍可悬停核对真实路径；
+// 双栏标签同时展示两侧路径。废纸篓不暴露内部路径。
+func tabTooltip(tb *core.Tab) string {
+	if tb == nil {
+		return ""
+	}
+	if tb.IsSplit() {
+		if len(tb.Panes) >= 2 {
+			return tb.Panes[0].Path + " | " + tb.Panes[1].Path
+		}
+		return ""
+	}
+	pane := tb.Active()
+	if pane == nil || pane.IsTrash() {
+		return ""
+	}
+	return pane.Path
 }
 
 func paneDisplayTitle(pane *core.PaneState, lang i18n.Lang) string {
@@ -176,8 +227,10 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	lang := v.state.Lang
 	title := tabDisplayTitle(tb, lang)
 	isTrash := false
+	isVolume := false
 	if pane := tb.Active(); pane != nil {
 		isTrash = pane.IsTrash()
+		isVolume = !isTrash && isVolumeRoot(pane)
 	}
 
 	maxW := float32(176)
@@ -199,6 +252,9 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		ContextMenu(func(m *ui.Menu) {
 			v.buildTabContextMenu(m, tb)
 		})
+	if tip := tabTooltip(tb); tip != "" {
+		tab.Tooltip(tip)
+	}
 
 	// 中键按下即关闭该标签页；仅剩一个标签页时 CloseTab 内部会拒绝，保持不变量。
 	bindMiddleClick(tab, func() {
@@ -206,8 +262,12 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	})
 
 	iconName := icons.Folder
-	if isTrash {
+	switch {
+	case isTrash:
 		iconName = icons.Trash
+	case isVolume:
+		// 磁盘卷根使用硬盘图标，与侧边栏「位置与设备」保持一致
+		iconName = icons.HardDrive
 	}
 	iconColor := pal.TextMuted
 	textColor := pal.TextSecondary

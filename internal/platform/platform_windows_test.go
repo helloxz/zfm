@@ -2,7 +2,14 @@
 
 package platform
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+)
 
 func TestUsesNativeExecutableIcon(t *testing.T) {
 	for _, ext := range []string{"exe", "msi"} {
@@ -60,5 +67,73 @@ func TestWrapFileIconSkipsRemotePaths(t *testing.T) {
 	}
 	if called {
 		t.Fatal("expected the shell handler not to run for a remote path")
+	}
+}
+
+// TestVolumeNameForPathNormalizesDriveLetterCase 验证盘符大小写不影响卷名命中，
+// 用户手输 "c:\" 也能得到与枚举一致的友好名称。
+func TestVolumeNameForPathNormalizesDriveLetterCase(t *testing.T) {
+	SetVolumesHandler(func() []Volume {
+		return []Volume{{ID: "vol-C", Name: "本地磁盘 (C:)", Path: `C:\`}}
+	})
+	defer SetVolumesHandler(nil)
+
+	Volumes()
+
+	for _, p := range []string{`C:\`, `c:\`, `c:/`} {
+		if got, ok := VolumeNameForPath(p); !ok || got != "本地磁盘 (C:)" {
+			t.Fatalf("VolumeNameForPath(%q) = %q, ok=%v; want 本地磁盘 (C:)/true", p, got, ok)
+		}
+	}
+}
+
+// TestSHFileInfoWLayout 校验 syscall 结构体关键字段偏移，防止后续改动破坏 ABI。
+func TestSHFileInfoWLayout(t *testing.T) {
+	var info shFileInfoW
+	if got := unsafe.Offsetof(info.szDisplayName); got != 16 {
+		t.Fatalf("szDisplayName offset = %d, want 16", got)
+	}
+}
+
+// attrFileInfo 用于在不触碰真实文件的情况下注入 Win32 文件属性。
+type attrFileInfo struct{ attrs uint32 }
+
+func (f attrFileInfo) Name() string       { return "item" }
+func (f attrFileInfo) Size() int64        { return 0 }
+func (f attrFileInfo) Mode() os.FileMode  { return 0 }
+func (f attrFileInfo) ModTime() time.Time { return time.Time{} }
+func (f attrFileInfo) IsDir() bool        { return true }
+func (f attrFileInfo) Sys() any {
+	return &syscall.Win32FileAttributeData{FileAttributes: f.attrs}
+}
+
+// TestIsHiddenWithInfoReadsSystemAttribute 验证「系统」属性被当作隐藏处理，
+// 与资源管理器默认的「隐藏受保护的操作系统文件」一致；普通目录仍保持可见。
+func TestIsHiddenWithInfoReadsSystemAttribute(t *testing.T) {
+	const (
+		fileAttributeSystem    = 0x4
+		fileAttributeDirectory = 0x10
+	)
+	if !IsHiddenWithInfo("System Volume Information", `C:\System Volume Information`, attrFileInfo{attrs: fileAttributeSystem | fileAttributeDirectory}) {
+		t.Fatal("expected FILE_ATTRIBUTE_SYSTEM item to be hidden")
+	}
+	if IsHiddenWithInfo("Windows", `C:\Windows`, attrFileInfo{attrs: fileAttributeDirectory}) {
+		t.Fatal("expected a plain directory such as C:\\Windows to stay visible")
+	}
+
+	// 无 info 时回退 GetFileAttributes，同样识别系统属性。
+	f := filepath.Join(t.TempDir(), "protected.dat")
+	if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := syscall.UTF16PtrFromString(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.SetFileAttributes(p, fileAttributeSystem); err != nil {
+		t.Skipf("SetFileAttributes unsupported: %v", err)
+	}
+	if !IsHiddenWithInfo(filepath.Base(f), f, nil) {
+		t.Fatal("expected fallback GetFileAttributes to hide a system-attribute file")
 	}
 }

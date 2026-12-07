@@ -44,13 +44,14 @@ func TestPathSuggestionsFromCurrentPaneSnapshot(t *testing.T) {
 	s.WaitAsync()
 	p := s.ActivePane()
 
-	// 进入编辑模式即列出当前目录全部直属子目录（不含文件，隐藏项默认隐藏）
+	// 进入编辑模式即列出当前目录全部直属子目录（不含文件）。
+	// 路径编辑属于显式输入：隐藏目录同样参与补全，保证 /usr、~/Library 等系统目录能被手输进入。
 	s.StartEditPath()
 	if !p.EditingPath || p.PathInput != root {
 		t.Fatalf("expected editing current path, got editing=%v input=%q", p.EditingPath, p.PathInput)
 	}
-	if len(p.Suggestions) != 2 || p.Suggestions[0] != "Alpha" || p.Suggestions[1] != "beta" {
-		t.Fatalf("expected [Alpha beta], got %+v", p.Suggestions)
+	if len(p.Suggestions) != 3 || p.Suggestions[0] != ".secret" || p.Suggestions[1] != "Alpha" || p.Suggestions[2] != "beta" {
+		t.Fatalf("expected [.secret Alpha beta], got %+v", p.Suggestions)
 	}
 
 	// 输入末段前缀时只保留前缀匹配项
@@ -63,12 +64,12 @@ func TestPathSuggestionsFromCurrentPaneSnapshot(t *testing.T) {
 		t.Fatalf("expected SuggestDir %q, got %q", want, p.SuggestDir)
 	}
 
-	// 打开隐藏文件开关后，隐藏目录参与补全
+	// 「隐藏文件」开关只影响主列表可见性，不再影响显式路径补全
 	s.ToggleHidden()
 	p.PathInput = root + string(filepath.Separator)
 	s.RefreshPathSuggestions()
 	if len(p.Suggestions) != 3 || p.Suggestions[0] != ".secret" {
-		t.Fatalf("expected hidden dir included, got %+v", p.Suggestions)
+		t.Fatalf("expected hidden dir still included regardless of toggle, got %+v", p.Suggestions)
 	}
 
 	// 选中候选立即跳转，并释放候选状态
