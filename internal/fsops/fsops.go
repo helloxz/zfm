@@ -164,16 +164,16 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 	}
 }
 
-// FilterAndSort 根据隐藏文件开关、搜索关键字和排序条件生成新的可视快照切片。
-// 始终保持文件夹置顶，并在主排序值相同时按不区分大小写的名称稳定兜底。
-func FilterAndSort(all []Entry, showHidden bool, query string, field SortField, asc bool) []Entry {
-	out, _ := FilterAndSortInto(nil, all, showHidden, query, field, asc)
+// FilterAndSort 根据隐藏文件开关、搜索关键字、排序条件与是否文件夹置顶生成新的可视快照切片。
+// foldersFirst=true 时文件夹始终排在文件之前；false 时文件夹与文件按排序字段混合排列。
+func FilterAndSort(all []Entry, showHidden bool, query string, field SortField, asc, foldersFirst bool) []Entry {
+	out, _ := FilterAndSortInto(nil, all, showHidden, query, field, asc, foldersFirst)
 	return out
 }
 
 // FilterAndSortInto 复用已有切片容量执行过滤与排序，减少高频搜索输入时的堆分配；
 // 同时返回忽略搜索关键字但遵循 showHidden 的总条目数（供状态栏展示“匹配 X / Y”）。
-func FilterAndSortInto(dst, all []Entry, showHidden bool, query string, field SortField, asc bool) ([]Entry, int) {
+func FilterAndSortInto(dst, all []Entry, showHidden bool, query string, field SortField, asc, foldersFirst bool) ([]Entry, int) {
 	if len(all) == 0 {
 		return nil, 0
 	}
@@ -197,8 +197,8 @@ func FilterAndSortInto(dst, all []Entry, showHidden bool, query string, field So
 	}
 
 	slices.SortFunc(out, func(a, b Entry) int {
-		// 文件夹始终排在文件之前
-		if a.IsDir != b.IsDir {
+		// 开启「文件夹置顶」时，文件夹始终排在文件之前；关闭时与文件完全混合排序
+		if foldersFirst && a.IsDir != b.IsDir {
 			if a.IsDir {
 				return -1
 			}

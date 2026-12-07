@@ -20,10 +20,11 @@ func TestPrefsLoadSaveRoundTrip(t *testing.T) {
 	}
 
 	want := Prefs{
-		Theme:      "dark",
-		Lang:       "en",
-		ViewMode:   "grid",
-		ShowHidden: true,
+		Theme:        "dark",
+		Lang:         "en",
+		ViewMode:     "grid",
+		ShowHidden:   true,
+		FoldersFirst: true,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -38,7 +39,7 @@ func TestPrefsLoadSaveRoundTrip(t *testing.T) {
 	st := core.NewAppStateWithPath(t.TempDir())
 	st.WaitAllAsync()
 	Apply(st, loaded)
-	if st.ThemeMode != theme.ModeDark || st.Lang != i18n.LangEN || st.ViewMode != core.ViewGrid || !st.ShowHidden {
+	if st.ThemeMode != theme.ModeDark || st.Lang != i18n.LangEN || st.ViewMode != core.ViewGrid || !st.ShowHidden || !st.FoldersFirst {
 		t.Fatalf("Apply state mismatch: %+v", st)
 	}
 	if snap := Snapshot(st); snap != want {

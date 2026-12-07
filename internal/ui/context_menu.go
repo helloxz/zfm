@@ -323,6 +323,12 @@ func (v *AppView) buildSortMenu(m *ui.Menu, pane *core.PaneState) {
 	if m.Item(i18n.T(lang, i18n.SortDescending)).Checked(!pane.SortAsc).Chosen() {
 		v.state.SetSort(pane.SortBy, false)
 	}
+
+	m.Separator()
+
+	if m.Item(i18n.T(lang, i18n.SortFoldersFirst)).Checked(v.state.FoldersFirst).Chosen() {
+		v.state.ToggleFoldersFirst()
+	}
 }
 
 // renderRenameInput 渲染列表或网格视图中的行内重命名输入框：

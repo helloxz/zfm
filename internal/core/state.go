@@ -60,18 +60,19 @@ type Breadcrumb struct {
 
 // loadResult 封装后台目录扫描或大目录防抖过滤完成后的只读结果，通过线程安全队列交回主 UI 线程应用。
 type loadResult struct {
-	paneID     uint64
-	seq        uint64
-	filterOnly bool // true 表示仅更新过滤/排序快照，不覆盖原始 Entries
-	path       string
-	showHidden bool
-	query      string
-	sortBy     fsops.SortField
-	sortAsc    bool
-	entries    []fsops.Entry
-	visible    []fsops.Entry
-	unfiltered int
-	err        error
+	paneID       uint64
+	seq          uint64
+	filterOnly   bool // true 表示仅更新过滤/排序快照，不覆盖原始 Entries
+	path         string
+	showHidden   bool
+	foldersFirst bool
+	query        string
+	sortBy       fsops.SortField
+	sortAsc      bool
+	entries      []fsops.Entry
+	visible      []fsops.Entry
+	unfiltered   int
+	err          error
 }
 
 // PaneState 独立封装单个文件浏览面板的运行状态。
@@ -224,14 +225,14 @@ func (p *PaneState) Breadcrumbs() []Breadcrumb {
 	return crumbs
 }
 
-// RebuildVisible 在排序、过滤关键字或隐藏文件开关变化时，复用切片容量重建内存可视快照。
-func (p *PaneState) RebuildVisible(showHidden bool) {
+// RebuildVisible 在排序、过滤关键字、隐藏文件或文件夹置顶开关变化时，复用切片容量重建内存可视快照。
+func (p *PaneState) RebuildVisible(showHidden, foldersFirst bool) {
 	if p.filterTimer != nil {
 		p.filterTimer.Stop()
 		p.filterTimer = nil
 	}
 	p.filterSeq++
-	p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(p.Visible, p.Entries, showHidden, p.SearchQuery, p.SortBy, p.SortAsc)
+	p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(p.Visible, p.Entries, showHidden, p.SearchQuery, p.SortBy, p.SortAsc, foldersFirst)
 	p.Version++
 	if p.SelectedRow >= len(p.Visible) {
 		p.SelectedRow = len(p.Visible) - 1
@@ -277,6 +278,7 @@ type AppState struct {
 	// 全局浏览与外观偏好
 	ViewMode     ViewMode
 	ShowHidden   bool
+	FoldersFirst bool // false 表示文件夹与文件按排序字段混合排列（默认）；true 表示文件夹置顶
 	ThemeMode    theme.Mode
 	Lang         i18n.Lang
 	SettingsOpen bool
@@ -498,7 +500,7 @@ func (s *AppState) NewTab(path string) *Tab {
 			p.UnfilteredCount = cur.UnfilteredCount
 			p.Version++
 		} else {
-			p.RebuildVisible(s.ShowHidden)
+			p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
 		}
 	}
 
@@ -729,7 +731,7 @@ func (s *AppState) SetSort(field fsops.SortField, asc bool) {
 	}
 	p.SortBy = field
 	p.SortAsc = asc
-	p.RebuildVisible(s.ShowHidden)
+	p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
 }
 
 // FocusSearchBox 触发当前面板工具栏过滤框的一次性聚焦（Cmd/Ctrl+F）。
@@ -755,7 +757,7 @@ func (s *AppState) SetSearchQuery(query string) {
 	p.SearchQuery = query
 	const debounceThreshold = 2000
 	if len(p.Entries) <= debounceThreshold || query == "" {
-		p.RebuildVisible(s.ShowHidden)
+		p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
 		return
 	}
 	s.scheduleDebouncedFilter(p)
@@ -770,12 +772,13 @@ func (s *AppState) scheduleDebouncedFilter(p *PaneState) {
 	seq := p.filterSeq
 	entries := p.Entries // 扫描完成后的只读切片，后台并发读取安全
 	showHidden := s.ShowHidden
+	foldersFirst := s.FoldersFirst
 	query := p.SearchQuery
 	sortBy := p.SortBy
 	sortAsc := p.SortAsc
 
 	p.filterTimer = time.AfterFunc(80*time.Millisecond, func() {
-		visible, unfiltered := fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc)
+		visible, unfiltered := fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
 		s.asyncMu.Lock()
 		s.pending = append(s.pending, loadResult{
 			paneID:     paneID,
@@ -809,7 +812,18 @@ func (s *AppState) ToggleHidden() {
 	s.ShowHidden = !s.ShowHidden
 	for _, tb := range s.Tabs {
 		for _, p := range tb.Panes {
-			p.RebuildVisible(s.ShowHidden)
+			p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
+		}
+	}
+	s.notifyPrefsChange()
+}
+
+// ToggleFoldersFirst 切换「文件夹置顶」与「文件/文件夹混合排序」，立即重建所有标签页快照并持久化。
+func (s *AppState) ToggleFoldersFirst() {
+	s.FoldersFirst = !s.FoldersFirst
+	for _, tb := range s.Tabs {
+		for _, p := range tb.Panes {
+			p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
 		}
 	}
 	s.notifyPrefsChange()
@@ -867,6 +881,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	seq := p.loadSeq
 	targetPath := p.Path
 	showHidden := s.ShowHidden
+	foldersFirst := s.FoldersFirst
 	query := p.SearchQuery
 	sortBy := p.SortBy
 	sortAsc := p.SortAsc
@@ -882,22 +897,23 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		var visible []fsops.Entry
 		var unfiltered int
 		if err == nil {
-			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc)
+			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
 		}
 
 		s.asyncMu.Lock()
 		s.pending = append(s.pending, loadResult{
-			paneID:     paneID,
-			seq:        seq,
-			path:       targetPath,
-			showHidden: showHidden,
-			query:      query,
-			sortBy:     sortBy,
-			sortAsc:    sortAsc,
-			entries:    entries,
-			visible:    visible,
-			unfiltered: unfiltered,
-			err:        err,
+			paneID:       paneID,
+			seq:          seq,
+			path:         targetPath,
+			showHidden:   showHidden,
+			foldersFirst: foldersFirst,
+			query:        query,
+			sortBy:       sortBy,
+			sortAsc:      sortAsc,
+			entries:      entries,
+			visible:      visible,
+			unfiltered:   unfiltered,
+			err:          err,
 		})
 		wake := s.onWake
 		s.asyncMu.Unlock()
@@ -964,11 +980,11 @@ func (s *AppState) DrainAsync() bool {
 			p.ErrIsPermission = false
 			p.Entries = res.entries
 			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
-			if res.showHidden == s.ShowHidden && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
+			if res.showHidden == s.ShowHidden && res.foldersFirst == s.FoldersFirst && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
 				p.Visible = res.visible
 				p.UnfilteredCount = res.unfiltered
 			} else {
-				p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(nil, res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc)
+				p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(nil, res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, s.FoldersFirst)
 			}
 			// 目录刷新完成后，自动定位到刚刚新建或重命名的条目并按需开启行内重命名
 			s.applyPendingFocus(p)

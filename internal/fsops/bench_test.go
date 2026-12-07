@@ -42,7 +42,7 @@ func BenchmarkFilterAndSort10k(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		reusable, _ = FilterAndSortInto(reusable, all, false, "file_005", SortName, true)
+		reusable, _ = FilterAndSortInto(reusable, all, false, "file_005", SortName, true, false)
 	}
 	if len(reusable) == 0 {
 		b.Fatal("expected matches")

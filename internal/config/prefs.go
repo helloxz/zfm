@@ -24,19 +24,21 @@ type Paths struct {
 
 // Prefs 表示需要跨会话持久化的轻量用户偏好。
 type Prefs struct {
-	Theme      string `json:"theme"`       // "system" | "light" | "dark"
-	Lang       string `json:"lang"`        // "zh" | "en"
-	ViewMode   string `json:"view_mode"`   // "list" | "grid"
-	ShowHidden bool   `json:"show_hidden"` // 是否显示隐藏文件
+	Theme        string `json:"theme"`         // "system" | "light" | "dark"
+	Lang         string `json:"lang"`          // "zh" | "en"
+	ViewMode     string `json:"view_mode"`     // "list" | "grid"
+	ShowHidden   bool   `json:"show_hidden"`   // 是否显示隐藏文件
+	FoldersFirst bool   `json:"folders_first"` // 是否保持文件夹置顶（默认 false：混合排序）
 }
 
 // DefaultPrefs 返回默认偏好配置。
 func DefaultPrefs() Prefs {
 	return Prefs{
-		Theme:      "system",
-		Lang:       "zh",
-		ViewMode:   "list",
-		ShowHidden: false,
+		Theme:        "system",
+		Lang:         "zh",
+		ViewMode:     "list",
+		ShowHidden:   false,
+		FoldersFirst: false,
 	}
 }
 
@@ -221,6 +223,7 @@ func Apply(s *core.AppState, p Prefs) {
 	}
 
 	s.ShowHidden = p.ShowHidden
+	s.FoldersFirst = p.FoldersFirst
 }
 
 // Snapshot 从 core.AppState 提取当前偏好快照用于持久化保存。
@@ -251,5 +254,6 @@ func Snapshot(s *core.AppState) Prefs {
 	}
 
 	p.ShowHidden = s.ShowHidden
+	p.FoldersFirst = s.FoldersFirst
 	return p
 }

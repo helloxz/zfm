@@ -139,6 +139,7 @@ const (
 	MenuCopyPath
 	ToastPathCopied
 	PickAppTitle
+	SortFoldersFirst
 	keyCount
 )
 
@@ -268,6 +269,7 @@ var zhTable = [keyCount]string{
 	MenuCopyPath:         "复制路径",
 	ToastPathCopied:      "已复制路径",
 	PickAppTitle:         "选择应用程序",
+	SortFoldersFirst:     "文件夹置顶",
 }
 
 var enTable = [keyCount]string{
@@ -396,6 +398,7 @@ var enTable = [keyCount]string{
 	MenuCopyPath:         "Copy Path",
 	ToastPathCopied:      "Path copied",
 	PickAppTitle:         "Choose Application",
+	SortFoldersFirst:     "Keep Folders on Top",
 }
 
 func init() {

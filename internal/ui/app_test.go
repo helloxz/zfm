@@ -609,7 +609,7 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 		t.Fatalf("expected status bar sort button updated to 大小 ↑")
 	}
 
-	// 再次打开排序菜单切为降序
+	// 再次打开排序菜单切为降序，并验证「文件夹置顶」与默认混合排序切换
 	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
 		t.Fatalf("reopen status bar sort popover: %v", err)
 	}
@@ -622,6 +622,24 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("大小 ↓") {
 		t.Fatalf("expected status bar sort button updated to 大小 ↓")
+	}
+
+	// 默认混排（FoldersFirst=false）下，按大小降序排在最前的应是大文件 release.zip 而非文件夹
+	if state.FoldersFirst {
+		t.Fatalf("expected FoldersFirst=false (mixed sort) by default")
+	}
+	if state.ActivePane().Visible[0].IsDir {
+		t.Fatalf("expected largest file first in mixed size-desc sort, got %+v", state.ActivePane().Visible[0])
+	}
+	// 从排序菜单勾选「文件夹置顶」后，文件夹应立刻置顶
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
+		t.Fatalf("open sort popover for folders first: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.SortFoldersFirst)); err != nil {
+		t.Fatalf("choose folders first: %v", err)
+	}
+	if !state.FoldersFirst || !state.ActivePane().Visible[0].IsDir {
+		t.Fatalf("expected folders pinned to top after toggling FoldersFirst, visible[0]=%+v", state.ActivePane().Visible[0])
 	}
 
 	// 3. 验证侧边栏可弹出 DMG 卷常显 ⏏ 按钮，点击弹出后直接移除且不误进入卷目录
