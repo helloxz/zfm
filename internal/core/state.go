@@ -52,6 +52,49 @@ func (e SidebarEntry) Label(lang i18n.Lang) string {
 	return i18n.T(lang, e.LabelKey)
 }
 
+// knownFolderFavorite 定义「系统已知文件夹」到侧边栏展示文案与图标的静态映射。
+type knownFolderFavorite struct {
+	id    platform.KnownFolderID
+	label i18n.Key
+	icon  icons.Name
+}
+
+// knownFolderFavorites 的顺序与平台探测顺序一致（桌面、文稿、下载、图片、音乐、影片），
+// 与访达/资源管理器的常用入口顺序保持接近。
+var knownFolderFavorites = [...]knownFolderFavorite{
+	{platform.KnownFolderDesktop, i18n.Desktop, icons.Desktop},
+	{platform.KnownFolderDocuments, i18n.Documents, icons.FileText},
+	{platform.KnownFolderDownloads, i18n.Downloads, icons.Download},
+	{platform.KnownFolderPictures, i18n.Pictures, icons.Image},
+	{platform.KnownFolderMusic, i18n.Music, icons.Music},
+	{platform.KnownFolderMovies, i18n.Movies, icons.Film},
+}
+
+// defaultFavorites 依据平台真实探测到的「已知文件夹」构建个人收藏：
+// 主目录固定置顶，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
+// 平台层返回的路径已兼容 macOS 目录名、Windows 已知文件夹重定向与 OneDrive 场景。
+func defaultFavorites(home string) []SidebarEntry {
+	folders := platform.KnownFolders()
+	entries := make([]SidebarEntry, 0, 1+len(folders))
+	entries = append(entries, SidebarEntry{ID: "home", Path: home, LabelKey: i18n.Home, Icon: icons.Home, Group: GroupFavorites})
+	for _, folder := range folders {
+		for _, mapping := range knownFolderFavorites {
+			if mapping.id != folder.ID {
+				continue
+			}
+			entries = append(entries, SidebarEntry{
+				ID:       string(folder.ID),
+				Path:     folder.Path,
+				LabelKey: mapping.label,
+				Icon:     mapping.icon,
+				Group:    GroupFavorites,
+			})
+			break
+		}
+	}
+	return entries
+}
+
 // Breadcrumb 表示路径栏中的单个可点击节点。
 type Breadcrumb struct {
 	Label string
@@ -351,12 +394,7 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		OpenInTargets: platform.DefaultOpenInTargets(),
 	}
 
-	s.Favorites = []SidebarEntry{
-		{ID: "home", Path: home, LabelKey: i18n.Home, Icon: icons.Home, Group: GroupFavorites},
-		{ID: "desktop", Path: filepath.Join(home, "Desktop"), LabelKey: i18n.Desktop, Icon: icons.Desktop, Group: GroupFavorites},
-		{ID: "documents", Path: filepath.Join(home, "Documents"), LabelKey: i18n.Documents, Icon: icons.File, Group: GroupFavorites},
-		{ID: "downloads", Path: filepath.Join(home, "Downloads"), LabelKey: i18n.Downloads, Icon: icons.Download, Group: GroupFavorites},
-	}
+	s.Favorites = defaultFavorites(home)
 
 	s.RefreshVolumes()
 	s.RefreshOpenInTargetsAsync()

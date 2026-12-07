@@ -21,6 +21,9 @@ const (
 	Desktop
 	Documents
 	Downloads
+	Pictures
+	Music
+	Movies
 	Trash
 	LocalDisk
 	NewTab
@@ -240,6 +243,9 @@ var zhTable = [keyCount]string{
 	Desktop:                     "桌面",
 	Documents:                   "文稿",
 	Downloads:                   "下载",
+	Pictures:                    "图片",
+	Music:                       "音乐",
+	Movies:                      "影片",
 	Trash:                       "废纸篓",
 	LocalDisk:                   "本地磁盘",
 	NewTab:                      "新建标签页",
@@ -458,6 +464,9 @@ var enTable = [keyCount]string{
 	Desktop:                     "Desktop",
 	Documents:                   "Documents",
 	Downloads:                   "Downloads",
+	Pictures:                    "Pictures",
+	Music:                       "Music",
+	Movies:                      "Movies",
 	Trash:                       "Trash",
 	LocalDisk:                   "Local Disk",
 	NewTab:                      "New Tab",
@@ -684,6 +693,8 @@ func applyPlatformStrings(isWindows bool) {
 		zhTable[OpenInFileManager] = "在资源管理器中打开"
 		zhTable[AppFileManager] = "资源管理器"
 		zhTable[EmptyTrashDir] = "回收站为空"
+		// Windows 资源管理器将视频目录称为「视频」，这里按平台术语覆盖，保持与系统一致。
+		zhTable[Movies] = "视频"
 
 		enTable[Trash] = "Recycle Bin"
 		enTable[MenuMoveToTrash] = "Move to Recycle Bin"
@@ -710,6 +721,7 @@ func applyPlatformStrings(isWindows bool) {
 	zhTable[OpenInFileManager] = "在访达中打开"
 	zhTable[AppFileManager] = "访达"
 	zhTable[EmptyTrashDir] = "废纸篓为空"
+	zhTable[Movies] = "影片"
 
 	enTable[Trash] = "Trash"
 	enTable[MenuMoveToTrash] = "Move to Trash"

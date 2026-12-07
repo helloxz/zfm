@@ -295,3 +295,41 @@ func TestSortRememberedAndInheritedByNewTabs(t *testing.T) {
 		t.Fatalf("expected new tab inherited size asc, got by=%v asc=%v", pane.SortBy, pane.SortAsc)
 	}
 }
+
+// TestDefaultFavoritesUsesKnownFolders 验证个人收藏由平台已知文件夹驱动：
+// 主目录置顶、顺序与映射表一致、未返回的目录不出现。
+func TestDefaultFavoritesUsesKnownFolders(t *testing.T) {
+	root := t.TempDir()
+	desktop := filepath.Join(root, "Desktop")
+	pictures := filepath.Join(root, "Pictures")
+	for _, dir := range []string{desktop, pictures} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	platform.SetKnownFoldersHandler(func() []platform.KnownFolder {
+		return []platform.KnownFolder{
+			{ID: platform.KnownFolderDesktop, Path: desktop},
+			{ID: platform.KnownFolderPictures, Path: pictures},
+		}
+	})
+	defer platform.SetKnownFoldersHandler(nil)
+
+	s := NewAppStateWithPath(root)
+	if len(s.Favorites) != 3 {
+		t.Fatalf("expected home + 2 known folders, got %+v", s.Favorites)
+	}
+	if s.Favorites[0].ID != "home" || s.Favorites[0].Path != platform.HomeDir() {
+		t.Fatalf("expected home entry first, got %+v", s.Favorites[0])
+	}
+	if s.Favorites[1].ID != string(platform.KnownFolderDesktop) || s.Favorites[1].Path != desktop {
+		t.Fatalf("unexpected desktop entry: %+v", s.Favorites[1])
+	}
+	if s.Favorites[2].ID != string(platform.KnownFolderPictures) || s.Favorites[2].Path != pictures {
+		t.Fatalf("unexpected pictures entry: %+v", s.Favorites[2])
+	}
+	if s.Favorites[2].Label(i18n.LangZH) != "图片" {
+		t.Fatalf("unexpected pictures label: %q", s.Favorites[2].Label(i18n.LangZH))
+	}
+}
