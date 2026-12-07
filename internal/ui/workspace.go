@@ -11,6 +11,7 @@ import (
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
 
@@ -125,6 +126,10 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 	}
 
 	if pane.ErrMsg != "" {
+		if pane.IsTrash() && pane.ErrIsPermission && platform.SupportsFullDiskAccessSettings() {
+			v.renderTrashPermissionGuide(c, pal)
+			return true
+		}
 		ui.Column(c).
 			Grow(1).
 			MinHeight(0).
@@ -152,6 +157,8 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 		msgKey := i18n.EmptyDir
 		if strings.TrimSpace(pane.SearchQuery) != "" {
 			msgKey = i18n.EmptyFilterDir
+		} else if pane.IsTrash() {
+			msgKey = i18n.EmptyTrashDir
 		}
 		ui.Column(c).
 			Grow(1).
@@ -175,6 +182,76 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 	}
 
 	return false
+}
+
+// renderTrashPermissionGuide 在 macOS 读取 ~/.Trash 因 TCC 权限受限时，展示友好的「完全磁盘访问权限」授权引导与访达兜底入口。
+func (v *AppView) renderTrashPermissionGuide(c *ui.Context, pal *theme.Palette) {
+	lang := v.state.Lang
+	ui.Column(c).
+		Grow(1).
+		MinHeight(0).
+		Padding(28).
+		Gap(14).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Background(pal.CanvasBg).
+		Children(func() {
+			ui.Box(c).
+				Width(44).
+				Height(44).
+				Radius(12).
+				Background(pal.AccentSoft).
+				AlignItems(ui.Center).
+				Justify(ui.Center).
+				Children(func() {
+					ui.Icon(c, icons.Get(icons.Trash)).FontSize(20).TextColor(pal.Accent)
+				})
+
+			ui.Text(c, i18n.T(lang, i18n.TrashPermTitle)).
+				FontSize(15).
+				Bold().
+				TextColor(pal.TextPrimary)
+
+			ui.Column(c).MaxWidth(420).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, i18n.T(lang, i18n.TrashPermDesc)).
+					FontSize(12).
+					TextColor(pal.TextSecondary).
+					TextAlign(ui.Center)
+			})
+
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
+				settingsBtn := ui.ButtonBase(c.Key("open-fda-settings")).
+					Height(30).
+					Padding(0, 14).
+					Radius(7).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Cursor(ui.CursorPointer).
+					Background(pal.Accent).
+					Label(i18n.T(lang, i18n.OpenSystemSettings))
+				if settingsBtn.Hovered() {
+					settingsBtn.Opacity(0.92)
+				}
+				settingsBtn.Children(func() {
+					ui.Text(c, i18n.T(lang, i18n.OpenSystemSettings)).
+						FontSize(12).
+						FontWeight(500).
+						TextColor(pal.AccentText).
+						SingleLine()
+				})
+				if settingsBtn.Clicked() {
+					v.state.OpenFullDiskAccessSettings()
+				}
+
+				if ui.Button(c.Key("open-trash-external"), i18n.T(lang, i18n.OpenInSystemTrash)).Clicked() {
+					v.state.OpenTrashExternal()
+				}
+
+				if ui.Button(c.Key("retry-trash"), i18n.T(lang, i18n.Retry)).Clicked() {
+					v.state.RefreshCurrent()
+				}
+			})
+		})
 }
 
 // renderStatusBar 渲染方案 A 底部的状态栏（与左侧底栏统一 36px 高度对齐分割线）：

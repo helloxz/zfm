@@ -112,6 +112,7 @@ func Rename(oldPath, newName string) (string, error) {
 }
 
 // DeletePermanent 永久递归删除指定路径列表（不可恢复，调用前必须由 UI 层完成二次确认）。
+// 若目标属于 Windows 回收站内的 $R* 条目，同步清理对应的 $I* 元数据文件。
 func DeletePermanent(ctx context.Context, paths []string) error {
 	for _, p := range paths {
 		if err := ctx.Err(); err != nil {
@@ -119,6 +120,9 @@ func DeletePermanent(ctx context.Context, paths []string) error {
 		}
 		if err := os.RemoveAll(p); err != nil {
 			return err
+		}
+		if infoPath := companionRecycleInfoPath(p); infoPath != "" {
+			_ = os.Remove(infoPath)
 		}
 	}
 	return nil

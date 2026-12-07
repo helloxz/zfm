@@ -2,6 +2,7 @@ package zfmui
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,6 +12,7 @@ import (
 	"runtime"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/ui"
 
@@ -913,4 +915,196 @@ func TestTabBarCloseNonLastTabNoPanic(t *testing.T) {
 	if len(state.Tabs) != 1 || state.Tabs[0].ID != id3 {
 		t.Fatalf("expected only last tab %d remaining, got %+v", id3, state.Tabs)
 	}
+}
+
+func TestTrashTabDisplayPermissionGuideAndVirtualRecycleBin(t *testing.T) {
+	root, _ := makeSampleDir(t)
+
+	// 场景 1：打开物理 .Trash 目录时，Tab 标题与面包屑均展示为语义化名称（废纸篓/回收站），而非 ".Trash"
+	t.Run("trash-tab-and-breadcrumb-display", func(t *testing.T) {
+		mockTrash := filepath.Join(t.TempDir(), ".Trash")
+		if err := os.Mkdir(mockTrash, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		platform.SetTrashDirHandler(func() string { return mockTrash })
+		defer platform.SetTrashDirHandler(nil)
+
+		state := core.NewAppStateWithPath(root)
+		state.WaitAllAsync()
+
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+		tt.SetDark(false)
+		tt.Frame()
+
+		trashLabel := i18n.T(i18n.LangZH, i18n.Trash)
+		if err := tt.Click(trashLabel); err != nil {
+			t.Fatalf("click sidebar trash: %v", err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+
+		if !state.ActivePane().IsTrash() {
+			t.Fatalf("expected active pane in trash, got path=%q", state.ActivePane().Path)
+		}
+		if state.SidebarSelected != "trash" {
+			t.Fatalf("expected SidebarSelected=trash, got %q", state.SidebarSelected)
+		}
+		if got := tabDisplayTitle(state.ActiveTab(), i18n.LangZH); got != trashLabel {
+			t.Fatalf("expected tab title %q, got %q", trashLabel, got)
+		}
+		if tt.HasText(".Trash") {
+			t.Fatalf("expected raw '.Trash' hidden from tab and breadcrumbs, got texts: %v", tt.Texts())
+		}
+		if !tt.HasText(i18n.T(i18n.LangZH, i18n.EmptyTrashDir)) {
+			t.Fatalf("expected empty trash placeholder %q, got texts: %v", i18n.T(i18n.LangZH, i18n.EmptyTrashDir), tt.Texts())
+		}
+	})
+
+	// 场景 2：macOS 读取 .Trash 遭遇权限拒绝时展示「完全磁盘访问权限」引导页，支持一键跳转系统设置与访达兜底
+	if platform.SupportsFullDiskAccessSettings() && os.Geteuid() != 0 {
+		t.Run("macos-trash-permission-guide", func(t *testing.T) {
+			deniedTrash := filepath.Join(t.TempDir(), ".Trash")
+			if err := os.Mkdir(deniedTrash, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(deniedTrash, 0o700) })
+
+			platform.SetTrashDirHandler(func() string { return deniedTrash })
+			defer platform.SetTrashDirHandler(nil)
+
+			fdaClicked := false
+			platform.SetOpenFullDiskAccessHandler(func() error {
+				fdaClicked = true
+				return nil
+			})
+			defer platform.SetOpenFullDiskAccessHandler(nil)
+
+			extClicked := false
+			platform.SetOpenTrashExternalHandler(func() error {
+				extClicked = true
+				return nil
+			})
+			defer platform.SetOpenTrashExternalHandler(nil)
+
+			state := core.NewAppStateWithPath(root)
+			state.WaitAllAsync()
+
+			v := NewAppView(state, nil)
+			tt := ui.NewTester(v.View, 1120, 720)
+			tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+			tt.SetDark(false)
+			tt.Frame()
+
+			state.OpenTrash()
+			state.WaitAllAsync()
+			tt.Frame()
+
+			if !state.ActivePane().ErrIsPermission {
+				t.Fatalf("expected ErrIsPermission=true for chmod 000 trash dir, errMsg=%q", state.ActivePane().ErrMsg)
+			}
+			if !tt.HasText(i18n.T(i18n.LangZH, i18n.TrashPermTitle)) {
+				t.Fatalf("expected permission guide title rendered, got texts: %v", tt.Texts())
+			}
+			saveSnapshot(t, tt, "trash_permission_guide.png")
+
+			if err := tt.Click(i18n.T(i18n.LangZH, i18n.OpenSystemSettings)); err != nil {
+				t.Fatalf("click open system settings: %v", err)
+			}
+			if !fdaClicked {
+				t.Fatalf("expected OpenFullDiskAccessSettings handler invoked")
+			}
+
+			if err := tt.Click(i18n.T(i18n.LangZH, i18n.OpenInSystemTrash)); err != nil {
+				t.Fatalf("click open in finder: %v", err)
+			}
+			if !extClicked {
+				t.Fatalf("expected OpenTrashExternal handler invoked")
+			}
+		})
+	}
+
+	// 场景 3：Windows 虚拟回收站（zfm://trash）在应用内 Tab 聚合展示还原后的原始文件名，支持永久删除并清理配对 $I
+	t.Run("windows-virtual-recycle-bin", func(t *testing.T) {
+		binDir := filepath.Join(t.TempDir(), "$Recycle.Bin", "S-1-5-21-1001")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rFile := filepath.Join(binDir, "$R123456.md")
+		iFile := filepath.Join(binDir, "$I123456.md")
+		if err := os.WriteFile(rFile, []byte("# plan"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		u16 := append(utf16.Encode([]rune(`C:\Users\xiaoz\Desktop\项目计划.md`)), 0)
+		meta := make([]byte, 28+len(u16)*2)
+		binary.LittleEndian.PutUint64(meta[0:8], 2)
+		binary.LittleEndian.PutUint64(meta[8:16], 1024)
+		ft := (time.Now().Unix() + 11644473600) * 10_000_000
+		binary.LittleEndian.PutUint64(meta[16:24], uint64(ft))
+		binary.LittleEndian.PutUint32(meta[24:28], uint32(len(u16)))
+		for i, ch := range u16 {
+			binary.LittleEndian.PutUint16(meta[28+i*2:28+i*2+2], ch)
+		}
+		if err := os.WriteFile(iFile, meta, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		platform.SetTrashDirHandler(func() string { return platform.VirtualTrashPath })
+		defer platform.SetTrashDirHandler(nil)
+		fsops.SetRecycleBinDirsHandler(func() []string { return []string{binDir} })
+		defer fsops.SetRecycleBinDirsHandler(nil)
+
+		state := core.NewAppStateWithPath(root)
+		state.WaitAllAsync()
+
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.SetTitleBar(ui.TitleBar{Height: 42, Right: 138})
+		tt.SetDark(false)
+		tt.Frame()
+
+		state.OpenTrash()
+		state.WaitAllAsync()
+		tt.Frame()
+
+		if state.ActivePane().Path != platform.VirtualTrashPath {
+			t.Fatalf("expected path=%q, got %q", platform.VirtualTrashPath, state.ActivePane().Path)
+		}
+		if !tt.HasText("项目计划.md") {
+			t.Fatalf("expected restored original filename 项目计划.md in virtual recycle bin, got: %v", tt.Texts())
+		}
+		if state.GoUpCurrent() {
+			t.Fatalf("expected GoUpCurrent disabled inside virtual recycle bin")
+		}
+
+		// 右键永久删除 -> 确认框应展示还原后的原名“项目计划.md”而非 $R123456.md
+		if err := tt.RightClick("项目计划.md"); err != nil {
+			t.Fatalf("right click recycled item: %v", err)
+		}
+		if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.MenuDeletePerm)); err != nil {
+			t.Fatalf("choose permanent delete: %v", err)
+		}
+		if !state.DeleteConfirmOpen {
+			t.Fatalf("expected delete confirm modal open")
+		}
+		if len(state.DeleteConfirmNames) != 1 || state.DeleteConfirmNames[0] != "项目计划.md" {
+			t.Fatalf("expected DeleteConfirmNames=[项目计划.md], got %+v", state.DeleteConfirmNames)
+		}
+		if err := tt.Click(i18n.T(i18n.LangZH, i18n.DeletePermanently)); err != nil {
+			t.Fatalf("confirm permanent delete: %v", err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+
+		if _, err := os.Stat(rFile); !os.IsNotExist(err) {
+			t.Fatalf("expected $R file deleted")
+		}
+		if _, err := os.Stat(iFile); !os.IsNotExist(err) {
+			t.Fatalf("expected companion $I file deleted")
+		}
+		if len(state.ActivePane().Visible) != 0 {
+			t.Fatalf("expected virtual recycle bin refreshed to empty, got %+v", state.ActivePane().Visible)
+		}
+	})
 }

@@ -35,7 +35,7 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 				if iconButton(c.Key("nav-fwd"), pal, icons.ChevronRight, i18n.T(lang, i18n.Forward), 28, !pane.CanForward()) {
 					v.state.ForwardCurrent()
 				}
-				if iconButton(c.Key("nav-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 28, false) {
+				if iconButton(c.Key("nav-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 28, pane.IsVirtualTrash()) {
 					v.state.GoUpCurrent()
 				}
 				if iconButton(c.Key("nav-refresh"), pal, icons.Refresh, i18n.T(lang, i18n.RefreshDir), 28, false) {
@@ -138,55 +138,74 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *core.PaneState) {
 	lang := v.state.Lang
 	ui.Row(c).Grow(1).MinWidth(0).Height(28).AlignItems(ui.Center).Children(func() {
-		ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Children(func() {
-			crumbs := pane.Breadcrumbs()
-			// 深层路径超过 5 级时用栈数组折叠中间段为 "…"，零堆分配且始终展示末级与近期父目录
-			const maxVisibleCrumbs = 5
-			var collapsedBuf [4]core.Breadcrumb
-			collapsed := false
-			if len(crumbs) > maxVisibleCrumbs {
-				collapsedBuf[0] = crumbs[0]
-				copy(collapsedBuf[1:], crumbs[len(crumbs)-3:])
-				crumbs = collapsedBuf[:]
-				collapsed = true
-			}
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				for i, crumb := range crumbs {
-					// 根路径本身就是 "/" 时，紧随其后的首级目录不再重复绘制 "/" 分隔符
-					if i > 0 && !(i == 1 && crumbs[0].Label == "/") {
-						ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
-					}
-					if collapsed && i == 1 {
-						ui.Text(c, "…").FontSize(12).TextColor(pal.TextMuted).SingleLine()
-						ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
-					}
-					isLast := i == len(crumbs)-1
-					btn := ui.ButtonBase(c.Key(crumb.Path)).
-						Height(26).
-						Padding(0, 6).
-						Radius(5).
-						AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).
-						Label(crumb.Label)
-					if btn.Hovered() {
-						btn.Background(pal.SurfaceHover)
-					}
-					btn.Children(func() {
-						txt := ui.Text(c, crumb.Label).
-							FontSize(12).
-							SingleLine()
-						if isLast {
-							txt.TextColor(pal.TextPrimary).FontWeight(500)
-						} else {
-							txt.TextColor(pal.TextSecondary)
-						}
-					})
-					if btn.Clicked() && !isLast {
-						v.state.NavigateCurrent(crumb.Path)
-					}
+		if pane.IsTrash() {
+			// 废纸篓/回收站直接展示语义化图标与名称，避免暴露 ~/.Trash 或虚拟协议路径
+			ui.Row(c).
+				Height(26).
+				Padding(0, 6).
+				Gap(5).
+				Radius(5).
+				AlignItems(ui.Center).
+				Shrink(0).
+				Children(func() {
+					ui.Icon(c, icons.Get(icons.Trash)).FontSize(12).TextColor(pal.Accent).Shrink(0)
+					ui.Text(c, i18n.T(lang, i18n.Trash)).
+						FontSize(12).
+						FontWeight(500).
+						TextColor(pal.TextPrimary).
+						SingleLine()
+				})
+		} else {
+			ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Children(func() {
+				crumbs := pane.Breadcrumbs()
+				// 深层路径超过 5 级时用栈数组折叠中间段为 "…"，零堆分配且始终展示末级与近期父目录
+				const maxVisibleCrumbs = 5
+				var collapsedBuf [4]core.Breadcrumb
+				collapsed := false
+				if len(crumbs) > maxVisibleCrumbs {
+					collapsedBuf[0] = crumbs[0]
+					copy(collapsedBuf[1:], crumbs[len(crumbs)-3:])
+					crumbs = collapsedBuf[:]
+					collapsed = true
 				}
+				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+					for i, crumb := range crumbs {
+						// 根路径本身就是 "/" 时，紧随其后的首级目录不再重复绘制 "/" 分隔符
+						if i > 0 && !(i == 1 && crumbs[0].Label == "/") {
+							ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+						}
+						if collapsed && i == 1 {
+							ui.Text(c, "…").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+							ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+						}
+						isLast := i == len(crumbs)-1
+						btn := ui.ButtonBase(c.Key(crumb.Path)).
+							Height(26).
+							Padding(0, 6).
+							Radius(5).
+							AlignItems(ui.Center).
+							Cursor(ui.CursorPointer).
+							Label(crumb.Label)
+						if btn.Hovered() {
+							btn.Background(pal.SurfaceHover)
+						}
+						btn.Children(func() {
+							txt := ui.Text(c, crumb.Label).
+								FontSize(12).
+								SingleLine()
+							if isLast {
+								txt.TextColor(pal.TextPrimary).FontWeight(500)
+							} else {
+								txt.TextColor(pal.TextSecondary)
+							}
+						})
+						if btn.Clicked() && !isLast {
+							v.state.NavigateCurrent(crumb.Path)
+						}
+					}
+				})
 			})
-		})
+		}
 
 		// 面包屑末尾空白区域：直接点击即可进入手动路径编辑模式（无需独立编辑图标按钮，也可按 Cmd/Ctrl+L）
 		editArea := ui.ButtonBase(c.Key("edit-path-area")).

@@ -8,15 +8,24 @@ import (
 	"sync"
 )
 
+// VirtualTrashPath 表示跨盘聚合的系统回收站虚拟路径（Windows 下用于应用内浏览 $Recycle.Bin）。
+const VirtualTrashPath = "zfm://trash"
+
 var (
-	trashMu    sync.RWMutex
-	trashFn    func(path string) error
-	ejectMu    sync.RWMutex
-	ejectFn    func(path string) error
-	volumesMu  sync.RWMutex
-	volumesFn  func() []Volume
-	fileIconMu sync.RWMutex
-	fileIconFn func(path string, size int) ([]byte, error)
+	trashMu         sync.RWMutex
+	trashFn         func(path string) error
+	trashDirMu      sync.RWMutex
+	trashDirFn      func() string
+	openTrashExtMu  sync.RWMutex
+	openTrashExtFn  func() error
+	openFDAMu       sync.RWMutex
+	openFDAFn       func() error
+	ejectMu         sync.RWMutex
+	ejectFn         func(path string) error
+	volumesMu       sync.RWMutex
+	volumesFn       func() []Volume
+	fileIconMu      sync.RWMutex
+	fileIconFn      func(path string, size int) ([]byte, error)
 )
 
 // ErrFileIconUnsupported 表示当前运行环境未注入宿主文件图标处理器。
@@ -120,11 +129,97 @@ func HomeDir() string {
 	return filepath.Clean(home)
 }
 
-// ExpandPath 规范化用户输入路径，支持 "~" 与 "~/..." 展开为主目录。
+// SetTrashDirHandler 允许测试注入自定义废纸篓目录路径（如临时目录或 VirtualTrashPath），避免触碰真实 ~/.Trash。
+func SetTrashDirHandler(fn func() string) {
+	trashDirMu.Lock()
+	trashDirFn = fn
+	trashDirMu.Unlock()
+}
+
+// TrashDir 返回当前平台的系统废纸篓/回收站入口路径（macOS 为 ~/.Trash，Windows 为 VirtualTrashPath）。
+func TrashDir() string {
+	trashDirMu.RLock()
+	fn := trashDirFn
+	trashDirMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return trashDirPlatform()
+}
+
+// IsVirtualTrash 判断路径是否为应用内虚拟回收站路径（如 Windows 跨盘聚合回收站）。
+func IsVirtualTrash(path string) bool {
+	return strings.TrimSpace(path) == VirtualTrashPath
+}
+
+// IsTrashPath 判断路径是否对应当前平台的系统废纸篓/回收站。
+func IsTrashPath(path string) bool {
+	if IsVirtualTrash(path) {
+		return true
+	}
+	dir := TrashDir()
+	if dir == "" || IsVirtualTrash(dir) {
+		return false
+	}
+	return CleanPath(path) == CleanPath(dir)
+}
+
+// SetOpenTrashExternalHandler 允许测试注入外部系统废纸篓/回收站打开处理器。
+func SetOpenTrashExternalHandler(fn func() error) {
+	openTrashExtMu.Lock()
+	openTrashExtFn = fn
+	openTrashExtMu.Unlock()
+}
+
+// OpenTrashExternal 调用系统文件管理器（macOS 访达 / Windows 资源管理器）打开废纸篓/回收站。
+func OpenTrashExternal() error {
+	openTrashExtMu.RLock()
+	fn := openTrashExtFn
+	openTrashExtMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return openTrashExternalPlatform()
+}
+
+// SetOpenFullDiskAccessHandler 允许测试注入系统「完全磁盘访问权限」设置跳转处理器。
+func SetOpenFullDiskAccessHandler(fn func() error) {
+	openFDAMu.Lock()
+	openFDAFn = fn
+	openFDAMu.Unlock()
+}
+
+// OpenFullDiskAccessSettings 打开系统「隐私与安全性 → 完全磁盘访问权限」设置页（仅 macOS 生效）。
+func OpenFullDiskAccessSettings() error {
+	openFDAMu.RLock()
+	fn := openFDAFn
+	openFDAMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return openFullDiskAccessPlatform()
+}
+
+// CleanPath 规范化路径，同时保护 VirtualTrashPath 不被 filepath.Clean 破坏协议双斜杠。
+func CleanPath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if s == VirtualTrashPath {
+		return VirtualTrashPath
+	}
+	return filepath.Clean(s)
+}
+
+// ExpandPath 规范化用户输入路径，支持 "~" 与 "~/..." 展开为主目录，并保留 VirtualTrashPath。
 func ExpandPath(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
+	}
+	if s == VirtualTrashPath {
+		return VirtualTrashPath
 	}
 	if s == "~" {
 		return HomeDir()

@@ -1,5 +1,7 @@
 package i18n
 
+import "runtime"
+
 // Lang 表示当前界面语言。
 type Lang uint8
 
@@ -94,6 +96,11 @@ const (
 	SortDescending
 	EjectVolume
 	ToastEjectFailed
+	TrashPermTitle
+	TrashPermDesc
+	OpenSystemSettings
+	OpenInSystemTrash
+	EmptyTrashDir
 	keyCount
 )
 
@@ -159,17 +166,17 @@ var zhTable = [keyCount]string{
 	MenuCopy:            "复制",
 	MenuCut:             "剪切",
 	MenuPaste:           "粘贴",
-	MenuMoveToTrash:     "移入回收站",
+	MenuMoveToTrash:     "移入废纸篓",
 	MenuDeletePerm:      "永久删除…",
 	ConfirmDeleteTitle:  "确认永久删除？",
-	ConfirmDeleteSingle: "将被彻底删除，且无法从回收站恢复。",
-	ConfirmDeleteMulti:  "个项目将被彻底删除，且无法从回收站恢复。",
+	ConfirmDeleteSingle: "将被彻底删除，且无法从废纸篓恢复。",
+	ConfirmDeleteMulti:  "个项目将被彻底删除，且无法从废纸篓恢复。",
 	Cancel:              "取消",
 	DeletePermanently:   "永久删除",
 	ToastCopied:         "已复制",
 	ToastCut:            "已剪切",
 	ToastPasted:         "粘贴完成",
-	ToastMovedTrash:     "已移入回收站",
+	ToastMovedTrash:     "已移入废纸篓",
 	ToastDeleted:        "已永久删除",
 	ToastRenamed:        "重命名成功",
 	ToastInvalidName:    "文件名包含非法字符或为空",
@@ -180,6 +187,11 @@ var zhTable = [keyCount]string{
 	SortDescending:      "降序",
 	EjectVolume:         "弹出",
 	ToastEjectFailed:    "无法弹出磁盘",
+	TrashPermTitle:      "需要「完全磁盘访问权限」",
+	TrashPermDesc:       "macOS 限制第三方应用直接读取废纸篓。请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中启用 ZFM，授权后重启应用生效。",
+	OpenSystemSettings:  "打开系统设置",
+	OpenInSystemTrash:   "在访达中打开",
+	EmptyTrashDir:       "废纸篓为空",
 }
 
 var enTable = [keyCount]string{
@@ -265,6 +277,53 @@ var enTable = [keyCount]string{
 	SortDescending:      "Descending",
 	EjectVolume:         "Eject",
 	ToastEjectFailed:    "Failed to eject volume",
+	TrashPermTitle:      "Full Disk Access Required",
+	TrashPermDesc:       "macOS restricts apps from reading Trash directly. Enable ZFM in System Settings → Privacy & Security → Full Disk Access, then restart the app.",
+	OpenSystemSettings:  "Open System Settings",
+	OpenInSystemTrash:   "Open in Finder",
+	EmptyTrashDir:       "Trash is empty",
+}
+
+func init() {
+	applyPlatformStrings(runtime.GOOS == "windows")
+}
+
+// applyPlatformStrings 按操作系统术语在启动时一次性修正回收站/废纸篓词表，保持渲染帧 O(1) 零分配查表。
+func applyPlatformStrings(isWindows bool) {
+	if isWindows {
+		zhTable[Trash] = "回收站"
+		zhTable[MenuMoveToTrash] = "移入回收站"
+		zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从回收站恢复。"
+		zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从回收站恢复。"
+		zhTable[ToastMovedTrash] = "已移入回收站"
+		zhTable[OpenInSystemTrash] = "在资源管理器中打开"
+		zhTable[EmptyTrashDir] = "回收站为空"
+
+		enTable[Trash] = "Recycle Bin"
+		enTable[MenuMoveToTrash] = "Move to Recycle Bin"
+		enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Recycle Bin."
+		enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Recycle Bin."
+		enTable[ToastMovedTrash] = "Moved to Recycle Bin"
+		enTable[OpenInSystemTrash] = "Open in Explorer"
+		enTable[EmptyTrashDir] = "Recycle Bin is empty"
+		return
+	}
+
+	zhTable[Trash] = "废纸篓"
+	zhTable[MenuMoveToTrash] = "移入废纸篓"
+	zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从废纸篓恢复。"
+	zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从废纸篓恢复。"
+	zhTable[ToastMovedTrash] = "已移入废纸篓"
+	zhTable[OpenInSystemTrash] = "在访达中打开"
+	zhTable[EmptyTrashDir] = "废纸篓为空"
+
+	enTable[Trash] = "Trash"
+	enTable[MenuMoveToTrash] = "Move to Trash"
+	enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Trash."
+	enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Trash."
+	enTable[ToastMovedTrash] = "Moved to Trash"
+	enTable[OpenInSystemTrash] = "Open in Finder"
+	enTable[EmptyTrashDir] = "Trash is empty"
 }
 
 // T 返回指定语言和键对应的静态文案。

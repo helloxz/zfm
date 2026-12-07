@@ -39,9 +39,22 @@ func OpenDefault(path string) error {
 	return exec.Command("xdg-open", path).Start()
 }
 
-// TrashDir 返回 XDG 废纸篓文件目录。
-func TrashDir() string {
+// trashDirPlatform 返回 XDG 废纸篓文件目录。
+func trashDirPlatform() string {
 	return filepath.Join(HomeDir(), ".local", "share", "Trash", "files")
+}
+
+// SupportsFullDiskAccessSettings 非 macOS 平台返回 false。
+func SupportsFullDiskAccessSettings() bool {
+	return false
+}
+
+func openFullDiskAccessPlatform() error {
+	return nil
+}
+
+func openTrashExternalPlatform() error {
+	return OpenDefault(TrashDir())
 }
 
 func moveToTrashFallback(path string) error {

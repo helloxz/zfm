@@ -123,9 +123,23 @@ func OpenDefault(path string) error {
 	return nil
 }
 
-// TrashDir 在 Windows 下返回空（Windows 回收站为虚拟 Shell 文件夹，通过 OpenTrash 打开）。
-func TrashDir() string {
-	return ""
+// trashDirPlatform 在 Windows 下返回虚拟回收站路径，由应用内聚合各盘 $Recycle.Bin\<SID> 展示。
+func trashDirPlatform() string {
+	return VirtualTrashPath
+}
+
+// SupportsFullDiskAccessSettings Windows 无需类似 macOS TCC 的完全磁盘访问权限开关。
+func SupportsFullDiskAccessSettings() bool {
+	return false
+}
+
+func openFullDiskAccessPlatform() error {
+	return nil
+}
+
+// openTrashExternalPlatform 调用 Windows 资源管理器打开系统回收站壳目录。
+func openTrashExternalPlatform() error {
+	return OpenDefault("shell:RecycleBinFolder")
 }
 
 // shFileOpStructW 对应 Win32 SHFILEOPSTRUCTW，用于无 CGO 将文件送入系统回收站。

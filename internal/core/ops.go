@@ -77,7 +77,7 @@ func (s *AppState) enqueueOpResult(res opResult) {
 // CreateNewFolder 在当前目录异步新建文件夹，创建成功后自动选中并进入行内重命名。
 func (s *AppState) CreateNewFolder() {
 	p := s.ActivePane()
-	if p == nil {
+	if p == nil || p.IsVirtualTrash() {
 		return
 	}
 	paneID := p.ID
@@ -108,7 +108,7 @@ func (s *AppState) CreateNewFolder() {
 // CreateNewFile 在当前目录异步新建空白文件，创建成功后自动选中并进入行内重命名。
 func (s *AppState) CreateNewFile() {
 	p := s.ActivePane()
-	if p == nil {
+	if p == nil || p.IsVirtualTrash() {
 		return
 	}
 	paneID := p.ID
@@ -139,7 +139,7 @@ func (s *AppState) CreateNewFile() {
 // StartRename 对指定路径条目开启行内重命名。
 func (s *AppState) StartRename(path, currentName string) {
 	p := s.ActivePane()
-	if p == nil || path == "" {
+	if p == nil || path == "" || p.IsVirtualTrash() {
 		return
 	}
 	p.EditingPath = false
@@ -246,7 +246,7 @@ func (s *AppState) IsCutPath(path string) bool {
 // PasteIntoCurrent 将剪贴板条目异步复制或移动到当前激活面板所在目录。
 func (s *AppState) PasteIntoCurrent() {
 	p := s.ActivePane()
-	if p == nil || !s.Clipboard.HasItems() {
+	if p == nil || !s.Clipboard.HasItems() || p.IsVirtualTrash() {
 		return
 	}
 	paneID := p.ID
@@ -292,9 +292,14 @@ func (s *AppState) PasteIntoCurrent() {
 }
 
 // TrashPaths 默认删除动作：在后台将指定条目移入系统回收站并刷新目录。
+// 若当前面板正位于废纸篓/回收站内，则自动转为弹出永久删除二次确认框。
 func (s *AppState) TrashPaths(paths []string) {
 	p := s.ActivePane()
 	if p == nil || len(paths) == 0 {
+		return
+	}
+	if p.IsTrash() {
+		s.RequestPermanentDelete(paths)
 		return
 	}
 	paneID := p.ID
@@ -333,13 +338,37 @@ func (s *AppState) RequestPermanentDelete(paths []string) {
 		return
 	}
 	s.DeleteConfirmPaths = slices.Clone(paths)
+	s.DeleteConfirmNames = s.resolveDisplayNames(paths)
 	s.DeleteConfirmOpen = true
+}
+
+func (s *AppState) resolveDisplayNames(paths []string) []string {
+	names := make([]string, len(paths))
+	p := s.ActivePane()
+	var nameMap map[string]string
+	if p != nil && len(p.Visible) > 0 {
+		nameMap = make(map[string]string, len(p.Visible))
+		for _, e := range p.Visible {
+			nameMap[e.Path] = e.Name
+		}
+	}
+	for i, target := range paths {
+		if nameMap != nil {
+			if n, ok := nameMap[target]; ok && n != "" {
+				names[i] = n
+				continue
+			}
+		}
+		names[i] = filepath.Base(target)
+	}
+	return names
 }
 
 // CancelPermanentDelete 关闭永久删除确认弹窗并清空待删列表。
 func (s *AppState) CancelPermanentDelete() {
 	s.DeleteConfirmOpen = false
 	s.DeleteConfirmPaths = nil
+	s.DeleteConfirmNames = nil
 }
 
 // ConfirmPermanentDelete 用户确认后在后台执行永久删除并刷新当前目录。
@@ -356,6 +385,7 @@ func (s *AppState) ConfirmPermanentDelete() {
 		dir = p.Path
 	}
 	targets := slices.Clone(s.DeleteConfirmPaths)
+	names := slices.Clone(s.DeleteConfirmNames)
 	lang := s.Lang
 	s.CancelPermanentDelete()
 
@@ -373,7 +403,7 @@ func (s *AppState) ConfirmPermanentDelete() {
 		s.enqueueOpResult(opResult{
 			paneID:      paneID,
 			refreshDirs: []string{dir},
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastDeleted), Desc: formatCountDesc(lang, targets)},
+			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastDeleted), Desc: formatCountNamesDesc(lang, names, targets)},
 		})
 	}()
 }
@@ -427,13 +457,30 @@ func isPathSameOrUnder(target, base string) bool {
 	return strings.HasPrefix(target, base)
 }
 
-// OpenTrash 打开系统废纸篓：macOS 直接导航进入 ~/.Trash，Windows 调用系统回收站壳目录。
+// OpenTrash 在应用内打开系统废纸篓/回收站：
+// macOS 直接导航进入 ~/.Trash；Windows 导航进入虚拟路径 zfm://trash 以聚合浏览各盘 $Recycle.Bin。
 func (s *AppState) OpenTrash() {
 	if dir := platform.TrashDir(); dir != "" {
 		s.NavigateCurrent(dir)
 		return
 	}
-	_ = platform.OpenDefault("shell:RecycleBinFolder")
+	s.OpenTrashExternal()
+}
+
+// OpenTrashExternal 调用系统自带文件管理器（macOS 访达 / Windows 资源管理器）打开废纸篓/回收站。
+func (s *AppState) OpenTrashExternal() {
+	lang := s.Lang
+	if err := platform.OpenTrashExternal(); err != nil {
+		s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+	}
+}
+
+// OpenFullDiskAccessSettings 跳转至 macOS「系统设置 → 隐私与安全性 → 完全磁盘访问权限」。
+func (s *AppState) OpenFullDiskAccessSettings() {
+	lang := s.Lang
+	if err := platform.OpenFullDiskAccessSettings(); err != nil {
+		s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+	}
 }
 
 // WaitAllAsync 等待所有后台扫描与文件操作（含后续触发的目录刷新）完全落地，供单测精准同步。
@@ -472,7 +519,7 @@ func (s *AppState) applyOpResult(op opResult) {
 		if dir == "" {
 			continue
 		}
-		clean := filepath.Clean(dir)
+		clean := platform.CleanPath(dir)
 		for _, tb := range s.Tabs {
 			for _, p := range tb.Panes {
 				if p.Path == clean {
@@ -507,6 +554,16 @@ func (s *AppState) applyPendingFocus(p *PaneState) {
 
 func formatCountDesc(lang i18n.Lang, paths []string) string {
 	if len(paths) == 1 {
+		return filepath.Base(paths[0])
+	}
+	return fmt.Sprintf("%d %s", len(paths), i18n.T(lang, i18n.ItemsUnit))
+}
+
+func formatCountNamesDesc(lang i18n.Lang, names, paths []string) string {
+	if len(paths) == 1 {
+		if len(names) == 1 && names[0] != "" {
+			return names[0]
+		}
 		return filepath.Base(paths[0])
 	}
 	return fmt.Sprintf("%d %s", len(paths), i18n.T(lang, i18n.ItemsUnit))

@@ -59,6 +59,9 @@ func ReadDir(ctx context.Context, dirPath string) ([]Entry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if platform.IsVirtualTrash(dirPath) {
+		return ReadVirtualTrash(ctx)
+	}
 
 	f, err := os.Open(dirPath)
 	if err != nil {

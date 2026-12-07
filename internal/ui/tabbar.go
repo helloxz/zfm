@@ -131,7 +131,7 @@ func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
 		title := tabDisplayTitle(tb, lang)
 		label := title
 		if counts[title] > 1 {
-			if pane := tb.Active(); pane != nil {
+			if pane := tb.Active(); pane != nil && !pane.IsTrash() {
 				parent := filepath.Base(filepath.Dir(pane.Path))
 				if parent != "" && parent != "." && parent != string(filepath.Separator) {
 					label = title + " — " + parent
@@ -146,6 +146,9 @@ func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
 
 func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {
 	if pane := tb.Active(); pane != nil {
+		if pane.IsTrash() {
+			return i18n.T(lang, i18n.Trash)
+		}
 		return pane.DisplayName()
 	}
 	return i18n.T(lang, i18n.Home)
@@ -154,6 +157,10 @@ func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {
 func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) (tabAction, ui.Element) {
 	lang := v.state.Lang
 	title := tabDisplayTitle(tb, lang)
+	isTrash := false
+	if pane := tb.Active(); pane != nil {
+		isTrash = pane.IsTrash()
+	}
 
 	tab := ui.Row(c.Key(tb.ID)).
 		Height(28).
@@ -167,11 +174,19 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		Shrink(0).
 		Label(title)
 
-	folderColor := pal.TextMuted
+	iconName := icons.Folder
+	if isTrash {
+		iconName = icons.Trash
+	}
+	iconColor := pal.TextMuted
 	textColor := pal.TextSecondary
 	if active {
 		tab.Background(pal.CanvasBg).Border(1, pal.Border).KeepFocus()
-		folderColor = pal.FolderColor
+		if isTrash {
+			iconColor = pal.Accent
+		} else {
+			iconColor = pal.FolderColor
+		}
 		textColor = pal.TextPrimary
 	} else if tab.Hovered() {
 		tab.Background(pal.SurfaceHover)
@@ -180,7 +195,7 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 
 	closed := false
 	tab.Children(func() {
-		ui.Icon(c, icons.Get(icons.Folder)).FontSize(13).TextColor(folderColor).Shrink(0)
+		ui.Icon(c, icons.Get(iconName)).FontSize(13).TextColor(iconColor).Shrink(0)
 		lbl := ui.Text(c, title).
 			FontSize(12).
 			TextColor(textColor).

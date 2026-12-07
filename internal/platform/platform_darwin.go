@@ -104,9 +104,24 @@ func OpenDefault(path string) error {
 	return exec.Command("open", path).Start()
 }
 
-// TrashDir 返回 macOS 当前用户废纸篓路径（~/.Trash）。
-func TrashDir() string {
+// trashDirPlatform 返回 macOS 当前用户废纸篓路径（~/.Trash）。
+func trashDirPlatform() string {
 	return filepath.Join(HomeDir(), ".Trash")
+}
+
+// SupportsFullDiskAccessSettings 表示当前平台是否提供「完全磁盘访问权限」系统设置入口。
+func SupportsFullDiskAccessSettings() bool {
+	return true
+}
+
+// openFullDiskAccessPlatform 打开 macOS「系统设置 → 隐私与安全性 → 完全磁盘访问权限」面板。
+func openFullDiskAccessPlatform() error {
+	return exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").Start()
+}
+
+// openTrashExternalPlatform 调用 macOS 访达打开当前用户的废纸篓窗口（无需完全磁盘访问权限）。
+func openTrashExternalPlatform() error {
+	return exec.Command("open", TrashDir()).Start()
 }
 
 // moveToTrashFallback 将文件移入 ~/.Trash（重名自动追加时间戳后缀），用于未注入宿主回调时的兜底与单测。

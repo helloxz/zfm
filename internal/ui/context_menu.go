@@ -71,11 +71,13 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	entry := pane.Visible[row]
 	targets := menuTargetPaths(pane, pv, row)
 	single := len(targets) == 1
+	inTrash := pane.IsTrash()
+	inVirtualTrash := pane.IsVirtualTrash()
 
 	if m.Item(i18n.T(lang, i18n.MenuOpen)).Shortcut(0, ui.KeyEnter).Chosen() {
 		_ = v.state.OpenEntry(entry)
 	}
-	if m.Item(i18n.T(lang, i18n.MenuRename)).Shortcut(0, ui.KeyF2).Disabled(!single).Chosen() {
+	if m.Item(i18n.T(lang, i18n.MenuRename)).Shortcut(0, ui.KeyF2).Disabled(!single || inVirtualTrash).Chosen() {
 		v.state.StartRename(entry.Path, entry.Name)
 	}
 
@@ -84,18 +86,20 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuCopy)).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
 		v.state.CopyPaths(targets)
 	}
-	if m.Item(i18n.T(lang, i18n.MenuCut)).Shortcut(ui.Cmd, ui.KeyX).Chosen() {
+	if m.Item(i18n.T(lang, i18n.MenuCut)).Shortcut(ui.Cmd, ui.KeyX).Disabled(inVirtualTrash).Chosen() {
 		v.state.CutPaths(targets)
 	}
-	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
+	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems() || inVirtualTrash).Chosen() {
 		v.state.PasteIntoCurrent()
 	}
 
 	m.Separator()
 
-	tMod, tKey := trashShortcut()
-	if m.Item(i18n.T(lang, i18n.MenuMoveToTrash)).Shortcut(tMod, tKey).Chosen() {
-		v.state.TrashPaths(targets)
+	if !inTrash {
+		tMod, tKey := trashShortcut()
+		if m.Item(i18n.T(lang, i18n.MenuMoveToTrash)).Shortcut(tMod, tKey).Chosen() {
+			v.state.TrashPaths(targets)
+		}
 	}
 	pMod, pKey := permDeleteShortcut()
 	if m.Item(i18n.T(lang, i18n.MenuDeletePerm)).Danger().Shortcut(pMod, pKey).Chosen() {
@@ -106,27 +110,40 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 // buildBackgroundMenu 构建目录空白区域的右键上下文菜单。
 func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	lang := v.state.Lang
-	if m.Item(i18n.T(lang, i18n.NewFolder)).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
-		v.state.CreateNewFolder()
-	}
-	if m.Item(i18n.T(lang, i18n.NewFile)).Chosen() {
-		v.state.CreateNewFile()
+	pane := v.state.ActivePane()
+	inTrash := pane != nil && pane.IsTrash()
+	inVirtualTrash := pane != nil && pane.IsVirtualTrash()
+
+	if !inVirtualTrash {
+		if m.Item(i18n.T(lang, i18n.NewFolder)).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
+			v.state.CreateNewFolder()
+		}
+		if m.Item(i18n.T(lang, i18n.NewFile)).Chosen() {
+			v.state.CreateNewFile()
+		}
+		m.Separator()
 	}
 
-	m.Separator()
-
-	if pane := v.state.ActivePane(); pane != nil {
+	if pane != nil {
 		m.Submenu(i18n.T(lang, i18n.SortBy), func(sm *ui.Menu) {
 			v.buildSortMenu(sm, pane)
 		})
 		m.Separator()
 	}
 
-	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
-		v.state.PasteIntoCurrent()
+	if !inVirtualTrash {
+		if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems()).Chosen() {
+			v.state.PasteIntoCurrent()
+		}
 	}
 	if m.Item(i18n.T(lang, i18n.RefreshDir)).Shortcut(ui.Cmd, ui.KeyR).Chosen() {
 		v.state.RefreshCurrent()
+	}
+	if inTrash {
+		m.Separator()
+		if m.Item(i18n.T(lang, i18n.OpenInSystemTrash)).Chosen() {
+			v.state.OpenTrashExternal()
+		}
 	}
 }
 

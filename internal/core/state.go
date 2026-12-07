@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -103,6 +104,7 @@ type PaneState struct {
 	Loading         bool
 	LoadingSince    time.Time // 本次加载起始时间，供 UI 层实现短耗时防闪烁宽限期
 	ErrMsg          string
+	ErrIsPermission bool // 目录读取是否因系统权限拒绝（如 macOS TCC 限制读取 ~/.Trash）
 	Entries         []fsops.Entry
 	Visible         []fsops.Entry
 	UnfilteredCount int    // 遵循 ShowHidden 但忽略搜索关键字的条目总数
@@ -122,7 +124,7 @@ type PaneState struct {
 
 // NewPaneState 创建并初始化单个浏览面板状态。
 func NewPaneState(id uint64, initialPath string) *PaneState {
-	clean := filepath.Clean(initialPath)
+	clean := platform.CleanPath(initialPath)
 	return &PaneState{
 		ID:          id,
 		Path:        clean,
@@ -158,6 +160,16 @@ func (p *PaneState) CanBack() bool {
 // CanForward 返回是否可以前进。
 func (p *PaneState) CanForward() bool {
 	return p.HistoryIdx >= 0 && p.HistoryIdx+1 < len(p.History)
+}
+
+// IsTrash 返回当前面板是否正位于系统废纸篓 / 回收站。
+func (p *PaneState) IsTrash() bool {
+	return platform.IsTrashPath(p.Path)
+}
+
+// IsVirtualTrash 返回当前面板是否正位于虚拟回收站（如 Windows 多盘聚合回收站）。
+func (p *PaneState) IsVirtualTrash() bool {
+	return platform.IsVirtualTrash(p.Path)
 }
 
 // DisplayName 提取当前目录的末级展示名称，用于 Tab 标题展示。
@@ -268,6 +280,7 @@ type AppState struct {
 	cutSet             map[string]struct{} // 已剪切路径集合，供渲染帧 O(1) 判断是否置灰显示
 	DeleteConfirmOpen  bool
 	DeleteConfirmPaths []string
+	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
 
 	HomeDir string
 
@@ -584,7 +597,7 @@ func (s *AppState) ForwardCurrent() bool {
 // GoUpCurrent 当前激活面板返回父目录。
 func (s *AppState) GoUpCurrent() bool {
 	p := s.ActivePane()
-	if p == nil {
+	if p == nil || p.IsVirtualTrash() {
 		return false
 	}
 	parent := filepath.Dir(p.Path)
@@ -625,7 +638,11 @@ func (s *AppState) StartEditPath() {
 		return
 	}
 	p.EditingPath = true
-	p.PathInput = p.Path
+	if p.IsVirtualTrash() {
+		p.PathInput = ""
+	} else {
+		p.PathInput = p.Path
+	}
 	p.FocusPathInput = true
 }
 
@@ -795,6 +812,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	p.Loading = true
 	p.LoadingSince = time.Now()
 	p.ErrMsg = ""
+	p.ErrIsPermission = false
 
 	paneID := p.ID
 	seq := p.loadSeq
@@ -885,8 +903,10 @@ func (s *AppState) DrainAsync() bool {
 			p.Visible = nil
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
+			p.ErrIsPermission = os.IsPermission(res.err) || errors.Is(res.err, os.ErrPermission)
 		} else {
 			p.ErrMsg = ""
+			p.ErrIsPermission = false
 			p.Entries = res.entries
 			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
 			if res.showHidden == s.ShowHidden && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
@@ -928,14 +948,18 @@ func (s *AppState) syncSidebarHighlight() {
 		s.SidebarSelected = ""
 		return
 	}
+	if p.IsTrash() {
+		s.SidebarSelected = "trash"
+		return
+	}
 	for _, e := range s.Favorites {
-		if filepath.Clean(e.Path) == p.Path {
+		if platform.CleanPath(e.Path) == p.Path {
 			s.SidebarSelected = e.ID
 			return
 		}
 	}
 	for _, e := range s.Locations {
-		if filepath.Clean(e.Path) == p.Path {
+		if platform.CleanPath(e.Path) == p.Path {
 			s.SidebarSelected = e.ID
 			return
 		}

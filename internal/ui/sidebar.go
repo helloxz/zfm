@@ -54,6 +54,7 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 				BorderColor(pal.Border).
 				Shrink(0).
 				Children(func() {
+					trashActive := v.state.SidebarSelected == "trash"
 					trashBtn := ui.ButtonBase(c.Key("sidebar-trash")).
 						Grow(1).
 						Height(26).
@@ -64,17 +65,27 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 						Justify(ui.Start).
 						Cursor(ui.CursorPointer).
 						Label(i18n.T(lang, i18n.Trash))
-					if trashBtn.Pressed() {
+					trashIconColor := pal.TextMuted
+					trashTextColor := pal.TextSecondary
+					if trashActive {
+						trashBtn.Background(pal.AccentSoft)
+						trashIconColor = pal.Accent
+						trashTextColor = pal.TextPrimary
+					} else if trashBtn.Pressed() {
 						trashBtn.Background(pal.SurfaceActive)
 					} else if trashBtn.Hovered() {
 						trashBtn.Background(pal.SurfaceHover)
+						trashTextColor = pal.TextPrimary
 					}
 					trashBtn.Children(func() {
-						ui.Icon(c, icons.Get(icons.Trash)).FontSize(14).TextColor(pal.TextMuted)
-						ui.Text(c, i18n.T(lang, i18n.Trash)).
+						ui.Icon(c, icons.Get(icons.Trash)).FontSize(14).TextColor(trashIconColor)
+						t := ui.Text(c, i18n.T(lang, i18n.Trash)).
 							FontSize(12).
-							TextColor(pal.TextSecondary).
+							TextColor(trashTextColor).
 							SingleLine()
+						if trashActive {
+							t.FontWeight(500)
+						}
 					})
 					if trashBtn.Clicked() {
 						v.state.OpenTrash()

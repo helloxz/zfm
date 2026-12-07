@@ -15,11 +15,16 @@ import (
 func (v *AppView) renderDeleteConfirmModal(c *ui.Context, pal *theme.Palette) {
 	lang := v.state.Lang
 	targets := v.state.DeleteConfirmPaths
+	names := v.state.DeleteConfirmNames
 
 	ui.Modal(c, &v.state.DeleteConfirmOpen, func() {
 		var desc string
 		if len(targets) == 1 {
-			desc = fmt.Sprintf("“%s” %s", filepath.Base(targets[0]), i18n.T(lang, i18n.ConfirmDeleteSingle))
+			displayName := filepath.Base(targets[0])
+			if len(names) == 1 && names[0] != "" {
+				displayName = names[0]
+			}
+			desc = fmt.Sprintf("“%s” %s", displayName, i18n.T(lang, i18n.ConfirmDeleteSingle))
 		} else {
 			desc = fmt.Sprintf("%d %s", len(targets), i18n.T(lang, i18n.ConfirmDeleteMulti))
 		}
