@@ -212,6 +212,7 @@ type AppView struct {
 	state            *core.AppState
 	paneViews        map[uint64]*paneViewState
 	appIcons         *appIconCache
+	thumbs           *imageThumbCache
 	slotTable        ui.ListState
 	slotGrid         ui.GridState
 	slotGridScroll   ui.ScrollState
@@ -231,6 +232,7 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 		state:         state,
 		paneViews:     make(map[uint64]*paneViewState),
 		appIcons:      newAppIconCache(state.Wake),
+		thumbs:        newImageThumbCache(state.Wake),
 		OnThemeChange: onThemeChange,
 	}
 }

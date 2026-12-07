@@ -10,8 +10,11 @@ import (
 )
 
 const (
-	gridMinCardWidth float32 = 128
-	gridCardHeight   float32 = 116
+	gridMinCardWidth  float32 = 136
+	gridCardHeight    float32 = 138
+	gridPreviewHeight float32 = 64
+	gridThumbMaxWidth float32 = 88
+	gridIconBoxSize   float32 = 56
 )
 
 // renderFileGrid 基于 MyGo 原生虚拟化 ui.GridView 渲染方案 A 的网格视图：
@@ -50,31 +53,16 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 
 		card.Children(func() {
-			// macOS .app 命中原生应用图标后直接展示高清图标本体（无灰底衬框），否则展示 44x44 语义图标容器
-			var appBmp *ui.Bitmap
-			if entry.Kind == fsops.KindApp {
-				appBmp = v.appIcons.Get(entry.Path, entry.ModTime)
-			}
-			if appBmp != nil {
-				ui.Image(c, appBmp).
-					Size(44, 44).
-					Fit(ui.Contain).
-					Shrink(0)
-			} else {
-				ui.Box(c).
-					Width(44).
-					Height(44).
-					Radius(10).
-					Background(pal.SurfaceBg).
-					AlignItems(ui.Center).
-					Justify(ui.Center).
-					Shrink(0).
-					Children(func() {
-						ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
-							FontSize(24).
-							TextColor(entryColor(pal, entry.Kind))
-					})
-			}
+			// 统一 64px 高预览槽：保证图片缩略图、.app 应用图标与普通文件图标下方的文件名基线齐平
+			ui.Box(c).
+				FillWidth().
+				Height(gridPreviewHeight).
+				AlignItems(ui.Center).
+				Justify(ui.Center).
+				Shrink(0).
+				Children(func() {
+					v.renderGridCardPreview(c, pal, entry)
+				})
 
 			// 文件名或行内重命名输入框（FillWidth + MinWidth(0) + Clip 防止超长无空格英文/数字溢出卡片）
 			if pane.RenamingPath == entry.Path {
@@ -114,4 +102,64 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 	if pane.RenamingPath == "" && grid.Submitted() && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries) {
 		_ = v.state.OpenEntry(entries[pane.SelectedRow])
 	}
+}
+
+// renderGridCardPreview 渲染网格卡片顶部的统一预览区：
+// 图片命中缩略图时按真实宽高比贴边渲染圆角画框；macOS .app 渲染 56×56 原生图标；其余渲染 56×56 语义图标底板。
+func (v *AppView) renderGridCardPreview(c *ui.Context, pal *theme.Palette, entry fsops.Entry) {
+	if entry.Kind == fsops.KindImage {
+		if thumb := v.thumbs.Get(entry); thumb != nil {
+			w, h := fitWithin(thumb, gridThumbMaxWidth, gridPreviewHeight)
+			ui.Box(c).
+				Width(w).
+				Height(h).
+				Radius(6).
+				Border(1, pal.Border).
+				Background(pal.SurfaceBg).
+				Clip().
+				AlignItems(ui.Center).
+				Justify(ui.Center).
+				Shrink(0).
+				Children(func() {
+					ui.Image(c, thumb).Size(w, h).Fit(ui.Cover)
+				})
+			return
+		}
+	}
+
+	if entry.Kind == fsops.KindApp {
+		if appBmp := v.appIcons.Get(entry.Path, entry.ModTime); appBmp != nil {
+			ui.Image(c, appBmp).
+				Size(gridIconBoxSize, gridIconBoxSize).
+				Fit(ui.Contain).
+				Shrink(0)
+			return
+		}
+	}
+
+	ui.Box(c).
+		Width(gridIconBoxSize).
+		Height(gridIconBoxSize).
+		Radius(12).
+		Background(pal.SurfaceBg).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Shrink(0).
+		Children(func() {
+			ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
+				FontSize(28).
+				TextColor(entryColor(pal, entry.Kind))
+		})
+}
+
+// fitWithin 计算图片等比缩放到 maxW×maxH 内的精确 DIP 尺寸（最小保底 20px，避免极端细长图看不见）。
+func fitWithin(bmp *ui.Bitmap, maxW, maxH float32) (float32, float32) {
+	bw, bh := bmp.Size()
+	if bw <= 0 || bh <= 0 {
+		return gridIconBoxSize, gridIconBoxSize
+	}
+	scale := min(maxW/float32(bw), maxH/float32(bh))
+	w := max(float32(bw)*scale, 20)
+	h := max(float32(bh)*scale, 20)
+	return min(w, maxW), min(h, maxH)
 }

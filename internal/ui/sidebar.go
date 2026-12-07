@@ -13,7 +13,7 @@ const (
 	sidebarWidth  float32 = 216
 	headerHeight  float32 = 42
 	toolbarHeight float32 = 44
-	// 左侧底栏（废纸篓 + 设置）与右侧状态栏共用统一高度，确保底部 1px 分割线严丝合缝对齐。
+	// 左侧底栏（废纸篓 + 设置）与右侧状态栏共用统一高度，确保底部操作项与状态栏文字保持同一水平基线。
 	statusHeight float32 = 36
 )
 
@@ -44,14 +44,12 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 				})
 			})
 
-			// 底部辅助栏：与右侧状态栏保持相同 36px 高度以对齐分割线，左废纸篓、右设置入口
+			// 底部辅助栏：与右侧状态栏保持相同 36px 高度以对齐基线，不绘制顶部分割线以保持左侧通栏一体感
 			ui.Row(c).
 				Height(statusHeight).
 				Padding(0, 8).
 				Gap(4).
 				AlignItems(ui.Center).
-				BorderWidth(1, 0, 0, 0).
-				BorderColor(pal.Border).
 				Shrink(0).
 				Children(func() {
 					trashActive := v.state.SidebarSelected == "trash"

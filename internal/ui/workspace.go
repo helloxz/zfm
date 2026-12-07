@@ -37,6 +37,10 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 	if pane == nil {
 		return
 	}
+	// 切目录时通知缩略图缓存推进代际，立即跳过队列中旧目录的待解码任务
+	if v.state.ViewMode == core.ViewGrid {
+		v.thumbs.SetScope(pane.Path)
+	}
 
 	ui.Column(c).
 		Grow(1).
