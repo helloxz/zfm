@@ -1,6 +1,7 @@
 package zfmui
 
 import (
+	"bufio"
 	"image"
 	"io"
 	"os"
@@ -221,8 +222,8 @@ func decodeThumbnailFile(path, ext string, expectedSize int64) *ui.Bitmap {
 		return nil
 	}
 
-	// 只读图片头部元数据，零像素内存分配拦截高像素炸弹
-	cfg, format, err := image.DecodeConfig(f)
+	// 只读图片头部元数据，零像素内存分配拦截高像素炸弹（小缓冲减少头解析 syscall）
+	cfg, format, err := image.DecodeConfig(bufio.NewReaderSize(f, 4096))
 	if err != nil {
 		return nil
 	}

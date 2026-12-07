@@ -156,3 +156,66 @@ func TestAppStateTextEditorForceReadOnlyAndSaveClose(t *testing.T) {
 		t.Fatalf("expected updated content, got %q", string(got))
 	}
 }
+
+func TestAppStateTextEditorLargeFileDropsRawAndReopensFromDisk(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "large.log")
+
+	// 构造超过 maxCachedEditorRawBytes（512 KiB）的 GB18030 文件，验证：
+	// 1. 打开后 s.Editor.Raw 为 nil（避免双份大缓冲常驻内存）；
+	// 2. “以其他编码重新打开”按需从磁盘读取并成功解码；
+	// 3. 保存后 s.Editor.Raw 依然保持 nil。
+	line, err := fsops.EncodeText("日志行内容 hello world 1234567890\n", fsops.EncodingGB18030)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeat := (maxCachedEditorRawBytes / len(line)) + 16
+	largeBytes := bytes.Repeat(line, repeat)
+	if len(largeBytes) <= maxCachedEditorRawBytes {
+		t.Fatalf("test fixture too small: %d", len(largeBytes))
+	}
+	if err := os.WriteFile(path, largeBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(dir)
+	s.WaitAllAsync()
+
+	s.OpenTextEditor(fsops.Entry{
+		Name: "large.log",
+		Path: path,
+		Ext:  "log",
+		Size: int64(len(largeBytes)),
+	}, false)
+	s.WaitAllAsync()
+
+	if !s.Editor.Open || s.Editor.Loading {
+		t.Fatalf("expected large file open and loaded, open=%v loading=%v", s.Editor.Open, s.Editor.Loading)
+	}
+	if s.Editor.Raw != nil {
+		t.Fatalf("expected Raw dropped for >512KiB file, got len=%d", len(s.Editor.Raw))
+	}
+	ver1, txt1 := s.ConsumeEditorLoadedText()
+	if ver1 == 0 || !bytes.Contains([]byte(txt1), []byte("日志行内容")) {
+		t.Fatalf("unexpected decoded large text: ver=%d len=%d", ver1, len(txt1))
+	}
+
+	// 按需从磁盘重新以 Windows-1252 解码
+	s.ReopenEditorWithEncoding(fsops.EncodingWindows1252)
+	s.WaitAllAsync()
+	if s.Editor.Raw != nil {
+		t.Fatalf("expected Raw still nil after reopening large file from disk")
+	}
+	ver2, txt2 := s.ConsumeEditorLoadedText()
+	if ver2 <= ver1 || len(txt2) == 0 {
+		t.Fatalf("expected disk reopen to succeed, ver2=%d ver1=%d len=%d", ver2, ver1, len(txt2))
+	}
+
+	// 保存大文件后同样不常驻 Raw
+	s.SetEditorSaveEncoding(fsops.EncodingUTF8)
+	s.SaveTextEditor(txt1, false)
+	s.WaitAllAsync()
+	if s.Editor.Raw != nil {
+		t.Fatalf("expected Raw still nil after saving large file, got len=%d", len(s.Editor.Raw))
+	}
+}

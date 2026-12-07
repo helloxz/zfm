@@ -1,6 +1,7 @@
 package fsops
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -159,11 +160,11 @@ func LoadPreviewImage(ctx context.Context, path string) (*ImageFileData, error) 
 		meta.MIMEType = http.DetectContentType(sniff[:n])
 	}
 
-	// 仅解码文件头获取原始分辨率、格式与色彩模型（零像素内存分配）
+	// 仅解码文件头获取原始分辨率、格式与色彩模型（零像素内存分配，使用小缓冲减少头解析 syscall）
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return &ImageFileData{Meta: meta}, err
 	}
-	cfg, format, cfgErr := image.DecodeConfig(f)
+	cfg, format, cfgErr := image.DecodeConfig(bufio.NewReaderSize(f, 4096))
 	if cfgErr == nil {
 		meta.Format = displayImageFormat(format)
 		meta.ColorModel = describeColorModel(cfg.ColorModel)
@@ -291,19 +292,42 @@ func toNRGBA(src image.Image, b image.Rectangle, sw, sh int) *image.NRGBA {
 	dst := image.NewNRGBA(image.Rect(0, 0, sw, sh))
 	switch img := src.(type) {
 	case *image.YCbCr:
-		for y := range sh {
-			sy := b.Min.Y + y
-			dRow := y * dst.Stride
-			for x := range sw {
-				sx := b.Min.X + x
-				yi := img.YOffset(sx, sy)
-				ci := img.COffset(sx, sy)
-				r, g, bl := color.YCbCrToRGB(img.Y[yi], img.Cb[ci], img.Cr[ci])
-				off := dRow + x*4
-				dst.Pix[off] = r
-				dst.Pix[off+1] = g
-				dst.Pix[off+2] = bl
-				dst.Pix[off+3] = 255
+		if sxShift, syShift, ok := ycbcrSubsampleShifts(img.SubsampleRatio); ok &&
+			b.Min.X >= 0 && b.Min.Y >= 0 && img.Rect.Min.X >= 0 && img.Rect.Min.Y >= 0 {
+			minCX := img.Rect.Min.X >> sxShift
+			minCY := img.Rect.Min.Y >> syShift
+			for y := range sh {
+				sy := b.Min.Y + y
+				yRow := (sy - img.Rect.Min.Y) * img.YStride
+				cRow := ((sy >> syShift) - minCY) * img.CStride
+				dRow := y * dst.Stride
+				for x := range sw {
+					sx := b.Min.X + x
+					yi := yRow + (sx - img.Rect.Min.X)
+					ci := cRow + ((sx >> sxShift) - minCX)
+					r, g, bl := color.YCbCrToRGB(img.Y[yi], img.Cb[ci], img.Cr[ci])
+					off := dRow + x*4
+					dst.Pix[off] = r
+					dst.Pix[off+1] = g
+					dst.Pix[off+2] = bl
+					dst.Pix[off+3] = 255
+				}
+			}
+		} else {
+			for y := range sh {
+				sy := b.Min.Y + y
+				dRow := y * dst.Stride
+				for x := range sw {
+					sx := b.Min.X + x
+					yi := img.YOffset(sx, sy)
+					ci := img.COffset(sx, sy)
+					r, g, bl := color.YCbCrToRGB(img.Y[yi], img.Cb[ci], img.Cr[ci])
+					off := dRow + x*4
+					dst.Pix[off] = r
+					dst.Pix[off+1] = g
+					dst.Pix[off+2] = bl
+					dst.Pix[off+3] = 255
+				}
 			}
 		}
 	case *image.NRGBA:
@@ -364,35 +388,80 @@ func toNRGBA(src image.Image, b image.Rectangle, sw, sh int) *image.NRGBA {
 	return dst
 }
 
+// ycbcrSubsampleShifts 返回常见 YCbCr 子采样格式的色度右移位数，便于热循环消除 COffset 分支。
+func ycbcrSubsampleShifts(ratio image.YCbCrSubsampleRatio) (sxShift, syShift uint, ok bool) {
+	switch ratio {
+	case image.YCbCrSubsampleRatio444:
+		return 0, 0, true
+	case image.YCbCrSubsampleRatio422:
+		return 1, 0, true
+	case image.YCbCrSubsampleRatio420:
+		return 1, 1, true
+	case image.YCbCrSubsampleRatio440:
+		return 0, 1, true
+	case image.YCbCrSubsampleRatio411:
+		return 2, 0, true
+	case image.YCbCrSubsampleRatio410:
+		return 2, 1, true
+	default:
+		return 0, 0, false
+	}
+}
+
+// scaleAreaYCbCr 在 YCbCr 空间先求区域均值，再对每个目标像素执行一次 YCbCrToRGB：
+// 相比逐源像素转换（1200 万像素缩略图需转换 1200 万次），将色彩转换次数降至仅目标像素数级别，显著加速相册缩略图与大图预览。
 func scaleAreaYCbCr(dst *image.NRGBA, src *image.YCbCr, b image.Rectangle, sw, sh, dw, dh int) {
+	sxShift, syShift, fast := ycbcrSubsampleShifts(src.SubsampleRatio)
+	fast = fast && b.Min.X >= 0 && b.Min.Y >= 0 && src.Rect.Min.X >= 0 && src.Rect.Min.Y >= 0
+	minX, minY := src.Rect.Min.X, src.Rect.Min.Y
+	minCX, minCY := minX>>sxShift, minY>>syShift
+	yStride, cStride := src.YStride, src.CStride
+	srcY, srcCb, srcCr := src.Y, src.Cb, src.Cr
+
 	for dy := range dh {
 		y0 := b.Min.Y + dy*sh/dh
 		y1 := b.Min.Y + (dy+1)*sh/dh
 		if y1 <= y0 {
 			y1 = y0 + 1
 		}
+		dRow := dy * dst.Stride
 		for dx := range dw {
 			x0 := b.Min.X + dx*sw/dw
 			x1 := b.Min.X + (dx+1)*sw/dw
 			if x1 <= x0 {
 				x1 = x0 + 1
 			}
-			var sr, sg, sb, count uint32
-			for sy := y0; sy < y1; sy++ {
-				for sx := x0; sx < x1; sx++ {
-					yi := src.YOffset(sx, sy)
-					ci := src.COffset(sx, sy)
-					r, g, bl := color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
-					sr += uint32(r)
-					sg += uint32(g)
-					sb += uint32(bl)
-					count++
+			var sumY, sumCb, sumCr, count uint64
+			if fast {
+				for sy := y0; sy < y1; sy++ {
+					yRow := (sy - minY) * yStride
+					cRow := ((sy >> syShift) - minCY) * cStride
+					for sx := x0; sx < x1; sx++ {
+						yi := yRow + (sx - minX)
+						ci := cRow + ((sx >> sxShift) - minCX)
+						sumY += uint64(srcY[yi])
+						sumCb += uint64(srcCb[ci])
+						sumCr += uint64(srcCr[ci])
+					}
+					count += uint64(x1 - x0)
+				}
+			} else {
+				for sy := y0; sy < y1; sy++ {
+					for sx := x0; sx < x1; sx++ {
+						yi := src.YOffset(sx, sy)
+						ci := src.COffset(sx, sy)
+						sumY += uint64(srcY[yi])
+						sumCb += uint64(srcCb[ci])
+						sumCr += uint64(srcCr[ci])
+						count++
+					}
 				}
 			}
-			off := dst.PixOffset(dx, dy)
-			dst.Pix[off] = uint8(sr / count)
-			dst.Pix[off+1] = uint8(sg / count)
-			dst.Pix[off+2] = uint8(sb / count)
+			r, g, bl := color.YCbCrToRGB(uint8(sumY/count), uint8(sumCb/count), uint8(sumCr/count))
+			off := dRow + dx*4
+			dst.Pix[off] = r
+			dst.Pix[off+1] = g
+			dst.Pix[off+2] = bl
 			dst.Pix[off+3] = 255
 		}
 	}
@@ -579,13 +648,18 @@ func ReadImageExif(r io.ReadSeeker, format string) ImageExif {
 }
 
 // DecodeImage 解码已通过体积与像素上限守卫的图片流。
-// 优先走标准库 image.Decode；若为 WebP 且标准解码失败（如含 ANMF 帧的动态 WebP 或非严格 VP8X 头），
+// 优先走标准库 image.Decode（外包 32KB 缓冲减少 PNG/BMP/WebP 头块与小读取 syscall）；
+// 若为 WebP 且标准解码失败（如含 ANMF 帧的动态 WebP 或非严格 VP8X 头），
 // 自动抽取首帧有效载荷重新封装后解码，确保主图与缩略图均能稳定预览各类常见 WebP。
 func DecodeImage(r io.ReadSeeker, format string) (image.Image, error) {
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	src, _, err := image.Decode(r)
+	var decReader io.Reader = r
+	if _, isBytes := r.(*bytes.Reader); !isBytes {
+		decReader = bufio.NewReaderSize(r, 32*1024)
+	}
+	src, _, err := image.Decode(decReader)
 	if err == nil {
 		return src, nil
 	}
@@ -613,7 +687,7 @@ func decodeWebPFallback(r io.ReadSeeker) (image.Image, error) {
 	if _, err := r.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	formType, rr, err := riff.NewReader(io.LimitReader(r, MaxPreviewImageBytes))
+	formType, rr, err := riff.NewReader(bufio.NewReaderSize(io.LimitReader(r, MaxPreviewImageBytes), 32*1024))
 	if err != nil || formType != fccWEBP {
 		return nil, errors.New("not a valid webp riff container")
 	}
@@ -825,46 +899,81 @@ func readWebPExifFromReader(r io.Reader) ImageExif {
 }
 
 func readJPEGExifFromReader(r io.Reader) ImageExif {
-	// 仅读取前 128 KB 扫描 APP1 段，避免将整张大图读入内存
+	// 按 JPEG marker 段流式扫描，仅在命中 APP1 EXIF 时分配精确段大小，遇到 SOS/EOI 立即停止，
+	// 避免无 EXIF 或 EXIF 靠前的缩略图任务每次预读并扩容 128 KB 临时缓冲。
 	const maxHeaderBytes = 128 << 10
-	buf, err := io.ReadAll(io.LimitReader(r, maxHeaderBytes))
-	if err != nil || len(buf) < 4 || buf[0] != 0xFF || buf[1] != 0xD8 {
+	br := bufio.NewReaderSize(io.LimitReader(r, maxHeaderBytes), 4096)
+
+	var soi [2]byte
+	if _, err := io.ReadFull(br, soi[:]); err != nil || soi[0] != 0xFF || soi[1] != 0xD8 {
 		return ImageExif{}
 	}
 
-	pos := 2
-	for pos+4 <= len(buf) {
-		for pos < len(buf) && buf[pos] == 0xFF {
-			pos++
-		}
-		if pos >= len(buf) {
+	var lenBuf [2]byte
+	var exifHdr [6]byte
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
 			return ImageExif{}
 		}
-		marker := buf[pos]
-		pos++
+		if b != 0xFF {
+			// 非同步字节，继续向后寻找 marker 前导 0xFF
+			continue
+		}
+		// 跳过连续的 0xFF 填充字节
+		var marker byte
+		for {
+			marker, err = br.ReadByte()
+			if err != nil {
+				return ImageExif{}
+			}
+			if marker != 0xFF {
+				break
+			}
+		}
 
 		// SOS（0xDA）或 EOI（0xD9）之后为压缩图像数据，停止扫描
 		if marker == 0xDA || marker == 0xD9 {
 			return ImageExif{}
 		}
+		// RST0..RST7（0xD0..0xD7）与 TEM（0x01）无长度字段
 		if (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01 {
 			continue
 		}
-		if pos+2 > len(buf) {
+		if _, err := io.ReadFull(br, lenBuf[:]); err != nil {
 			return ImageExif{}
 		}
-		segLen := int(binary.BigEndian.Uint16(buf[pos : pos+2]))
-		if segLen < 2 || pos+segLen > len(buf) {
+		segLen := int(binary.BigEndian.Uint16(lenBuf[:]))
+		if segLen < 2 {
 			return ImageExif{}
 		}
-		payload := buf[pos+2 : pos+segLen]
-		pos += segLen
+		payloadLen := segLen - 2
 
-		if marker == 0xE1 && len(payload) >= 14 && bytes.HasPrefix(payload, []byte("Exif\x00\x00")) {
-			return parseTIFFExif(payload[6:])
+		if marker == 0xE1 && payloadLen >= 14 {
+			if _, err := io.ReadFull(br, exifHdr[:]); err != nil {
+				return ImageExif{}
+			}
+			remain := payloadLen - 6
+			if bytes.Equal(exifHdr[:], []byte("Exif\x00\x00")) {
+				tiff := make([]byte, remain)
+				if _, err := io.ReadFull(br, tiff); err != nil {
+					return ImageExif{}
+				}
+				return parseTIFFExif(tiff)
+			}
+			// 非 EXIF 的 APP1（如 XMP）直接跳过，避免分配大块切片
+			if _, err := br.Discard(remain); err != nil {
+				return ImageExif{}
+			}
+			continue
+		}
+
+		if payloadLen > 0 {
+			if _, err := br.Discard(payloadLen); err != nil {
+				return ImageExif{}
+			}
 		}
 	}
-	return ImageExif{}
 }
 
 func readPNGExifFromReader(r io.Reader) ImageExif {

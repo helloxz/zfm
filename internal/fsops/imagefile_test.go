@@ -398,3 +398,57 @@ func TestLoadPreviewImageWebPAnimatedAndLenientVP8X(t *testing.T) {
 		t.Fatalf("expected 1x1 decoded lenient webp, got %v", data.Image)
 	}
 }
+
+func TestScaleDownAreaYCbCrRatiosAndStreamingExif(t *testing.T) {
+	// 1. 验证常见 YCbCr 子采样格式降采样后尺寸与左右半区色彩准确
+	ratios := []image.YCbCrSubsampleRatio{
+		image.YCbCrSubsampleRatio420,
+		image.YCbCrSubsampleRatio422,
+		image.YCbCrSubsampleRatio444,
+	}
+	for _, ratio := range ratios {
+		src := image.NewYCbCr(image.Rect(0, 0, 320, 160), ratio)
+		redY, redCb, redCr := color.RGBToYCbCr(220, 50, 40)
+		blueY, blueCb, blueCr := color.RGBToYCbCr(40, 110, 220)
+		for y := range 160 {
+			for x := range 320 {
+				yi := src.YOffset(x, y)
+				ci := src.COffset(x, y)
+				if x < 160 {
+					src.Y[yi], src.Cb[ci], src.Cr[ci] = redY, redCb, redCr
+				} else {
+					src.Y[yi], src.Cb[ci], src.Cr[ci] = blueY, blueCb, blueCr
+				}
+			}
+		}
+		scaled := ScaleDownArea(src, 80)
+		if b := scaled.Bounds(); b.Dx() != 80 || b.Dy() != 40 {
+			t.Fatalf("ratio=%v expected 80x40, got %v", ratio, b)
+		}
+		left := scaled.NRGBAAt(10, 20)
+		right := scaled.NRGBAAt(70, 20)
+		if left.R < 180 || left.B > 80 {
+			t.Fatalf("ratio=%v expected red left pixel, got %+v", ratio, left)
+		}
+		if right.B < 180 || right.R > 80 {
+			t.Fatalf("ratio=%v expected blue right pixel, got %+v", ratio, right)
+		}
+	}
+
+	// 2. 在 EXIF APP1 之前插入一段 XMP APP1（非 Exif 头），验证流式解析正确跳过并定位真正的 EXIF 段
+	rich := makeRichExifJPEG(t, 120, 80)
+	xmpPayload := append([]byte("http://ns.adobe.com/xap/1.0/\x00"), bytes.Repeat([]byte("x"), 2048)...)
+	var xmpSeg bytes.Buffer
+	xmpSeg.Write([]byte{0xFF, 0xE1})
+	_ = binary.Write(&xmpSeg, binary.BigEndian, uint16(len(xmpPayload)+2))
+	xmpSeg.Write(xmpPayload)
+
+	mixed := make([]byte, 0, len(rich)+xmpSeg.Len())
+	mixed = append(mixed, rich[:2]...)
+	mixed = append(mixed, xmpSeg.Bytes()...)
+	mixed = append(mixed, rich[2:]...)
+
+	if got := ReadJPEGExifOrientation(bytes.NewReader(mixed)); got != 6 {
+		t.Fatalf("expected orientation 6 after skipping XMP APP1, got %d", got)
+	}
+}

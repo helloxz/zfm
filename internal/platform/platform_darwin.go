@@ -94,6 +94,11 @@ func IsHidden(name, _ string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
+// IsHiddenWithInfo 复用已获取的 FileInfo 判定隐藏状态；macOS 仅按 "." 前缀判定，零额外 syscall。
+func IsHiddenWithInfo(name, _ string, _ os.FileInfo) bool {
+	return strings.HasPrefix(name, ".")
+}
+
 // IsAppBundle 判断目录项是否为 macOS .app 应用程序包。
 func IsAppBundle(name string, isDir bool) bool {
 	return isDir && len(name) > 4 && strings.EqualFold(name[len(name)-4:], ".app")

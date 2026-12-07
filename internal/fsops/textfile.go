@@ -379,26 +379,31 @@ func textCodec(enc TextEncoding) encoding.Encoding {
 	}
 }
 
-// ReadTextFile 在后台线程读取并解码单个文本文件：
-// 严格执行 10 MiB 双重体积上限、上下文取消检测、二进制嗅探、编码自动探测与写权限探测。
-func ReadTextFile(ctx context.Context, path string) (*TextFileData, error) {
+// ReadRawTextBytes 在后台按 10 MiB 硬上限与 ctx 取消检测分块读取文件原始字节（不做编码解码），
+// 供内置编辑器对未常驻内存的大文件执行“以其他编码重新打开”时按需重读磁盘。
+func ReadRawTextBytes(ctx context.Context, path string) ([]byte, error) {
+	raw, _, err := readRawTextBytesWithInfo(ctx, path)
+	return raw, err
+}
+
+func readRawTextBytesWithInfo(ctx context.Context, path string) ([]byte, os.FileInfo, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if info.IsDir() {
-		return nil, ErrIsDirectory
+		return nil, nil, ErrIsDirectory
 	}
 	if info.Size() > MaxEditableFileSize {
-		return nil, ErrFileTooLarge
+		return nil, nil, ErrFileTooLarge
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 
@@ -412,24 +417,32 @@ func ReadTextFile(ctx context.Context, path string) (*TextFileData, error) {
 	chunk := make([]byte, 64*1024)
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		n, readErr := lr.Read(chunk)
 		if n > 0 {
 			buf.Write(chunk[:n])
 			if int64(buf.Len()) > MaxEditableFileSize {
-				return nil, ErrFileTooLarge
+				return nil, nil, ErrFileTooLarge
 			}
 		}
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) {
 				break
 			}
-			return nil, readErr
+			return nil, nil, readErr
 		}
 	}
+	return buf.Bytes(), info, nil
+}
 
-	raw := buf.Bytes()
+// ReadTextFile 在后台线程读取并解码单个文本文件：
+// 严格执行 10 MiB 双重体积上限、上下文取消检测、二进制嗅探、编码自动探测与写权限探测。
+func ReadTextFile(ctx context.Context, path string) (*TextFileData, error) {
+	raw, info, err := readRawTextBytesWithInfo(ctx, path)
+	if err != nil {
+		return nil, err
+	}
 	if IsLikelyBinary(raw) {
 		return nil, ErrBinaryFile
 	}

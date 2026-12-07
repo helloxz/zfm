@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -526,13 +527,19 @@ func (s *AppState) applyOpResult(op opResult) {
 		s.applyVolumes(*op.volumes)
 	}
 	if op.openInTargets != nil {
+		changed := !slices.Equal(s.OpenInTargets, *op.openInTargets) || !maps.Equal(s.OpenInIconPaths, op.openInIconPaths)
 		s.OpenInTargets = *op.openInTargets
 		s.OpenInIconPaths = op.openInIconPaths
-		s.MenuAppsVersion++
+		if changed || (s.MenuAppsVersion == 0 && len(op.openInIconPaths) > 0) {
+			s.MenuAppsVersion++
+		}
 	}
 	if op.installedApps != nil {
+		changed := !slices.Equal(s.InstalledApps, *op.installedApps)
 		s.InstalledApps = *op.installedApps
-		s.MenuAppsVersion++
+		if changed || (s.MenuAppsVersion == 0 && len(s.InstalledApps) > 0) {
+			s.MenuAppsVersion++
+		}
 	}
 	if op.properties != nil {
 		s.applyPropertiesResult(*op.properties)

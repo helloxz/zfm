@@ -4,6 +4,7 @@ package platform
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -88,8 +89,20 @@ func volumeLabel(root string) string {
 
 // IsHidden 在 Windows 下同时识别 FILE_ATTRIBUTE_HIDDEN 与以 "." 开头的隐藏文件。
 func IsHidden(name, fullPath string) bool {
+	return IsHiddenWithInfo(name, fullPath, nil)
+}
+
+// IsHiddenWithInfo 优先复用 ReadDir/Stat 已缓存的 Win32FileAttributeData.FileAttributes，
+// 避免遍历大目录时对每个文件重复执行 GetFileAttributes syscall 与 UTF-16 转换；无 info 时安全回退。
+func IsHiddenWithInfo(name, fullPath string, info os.FileInfo) bool {
 	if strings.HasPrefix(name, ".") {
 		return true
+	}
+	const fileAttributeHidden = 0x2
+	if info != nil {
+		if fad, ok := info.Sys().(*syscall.Win32FileAttributeData); ok && fad != nil {
+			return fad.FileAttributes&fileAttributeHidden != 0
+		}
 	}
 	p, err := syscall.UTF16PtrFromString(fullPath)
 	if err != nil {
@@ -99,7 +112,6 @@ func IsHidden(name, fullPath string) bool {
 	if err != nil {
 		return false
 	}
-	const fileAttributeHidden = 0x2
 	return attrs&fileAttributeHidden != 0
 }
 

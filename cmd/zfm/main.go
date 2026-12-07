@@ -26,11 +26,8 @@ func main() {
 	settings := config.LoadFrom(settingsPath)
 
 	state := core.NewAppState()
+	// 应用持久化偏好；首屏目录此时正在后台扫描，DrainAsync 会在结果落地时自动按最新设置过滤与排序，无需取消重扫磁盘。
 	config.Apply(state, settings)
-	// 若持久化设置包含非默认过滤/排序选项，确保首屏目录按最新设置重建视图
-	if state.ShowHidden || state.FoldersFirst {
-		state.RefreshCurrent()
-	}
 
 	appView := zfmui.NewAppView(state, syncNativeTheme)
 	// 启动时缓存版本号，供设置/关于弹窗在渲染帧零 I/O 读取（打包版取 bundle 版本，开发版为空时显示 dev）

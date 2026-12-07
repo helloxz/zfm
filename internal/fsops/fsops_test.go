@@ -91,14 +91,35 @@ func TestReadDirCanceledContext(t *testing.T) {
 }
 
 func TestFormatSize(t *testing.T) {
-	if got := FormatSize(512); got != "512 B" {
-		t.Fatalf("got %q", got)
+	cases := []struct {
+		in   int64
+		want string
+	}{
+		{-1, "--"},
+		{0, "0 B"},
+		{512, "512 B"},
+		{1536, "1.5 KB"},
+		{2 * 1024 * 1024, "2.0 MB"},
+		{3 * 1024 * 1024 * 1024, "3.00 GB"},
+		{2 * 1024 * 1024 * 1024 * 1024, "2.00 TB"},
 	}
-	if got := FormatSize(1536); got != "1.5 KB" {
-		t.Fatalf("got %q", got)
+	for _, tc := range cases {
+		if got := FormatSize(tc.in); got != tc.want {
+			t.Fatalf("FormatSize(%d) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
-	if got := FormatSize(2 * 1024 * 1024); got != "2.0 MB" {
-		t.Fatalf("got %q", got)
+
+	ts := time.Date(2026, 12, 7, 9, 5, 42, 0, time.UTC)
+	if got := formatModTime(ts); got != "2026-12-07 09:05" {
+		t.Fatalf("formatModTime = %q, want 2026-12-07 09:05", got)
+	}
+
+	if got := dirJoinPrefix(".") + "a.txt"; got != filepath.Join(".", "a.txt") {
+		t.Fatalf("dirJoinPrefix(\".\") mismatch: got %q", got)
+	}
+	root := string(filepath.Separator)
+	if got := dirJoinPrefix(root) + "tmp"; got != filepath.Join(root, "tmp") {
+		t.Fatalf("dirJoinPrefix(root) mismatch: got %q", got)
 	}
 }
 

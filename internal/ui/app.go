@@ -1,12 +1,18 @@
 package zfmui
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/theme"
 )
+
+// windowAppProbeCooldown 限制窗口切回前台时重扫本机已安装应用与外部编辑器的最小间隔，
+// 避免频繁 Alt/Cmd+Tab 切换窗口反复触发全量应用目录扫描（磁盘卷挂载仍每次即时刷新）。
+const windowAppProbeCooldown = 3 * time.Minute
 
 // dirScrollPos 记录单个目录离开时的视口滚动位置与选中锚点，用于返回/前进/回到上级时恢复位置。
 type dirScrollPos struct {
@@ -234,6 +240,7 @@ type AppView struct {
 	lastActiveTabID  int
 	windowActiveSet  bool
 	lastWindowActive bool
+	lastAppProbeAt   time.Time
 	editorView       editorViewState
 	imageViewerView  imageViewerViewState
 	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。
@@ -256,12 +263,13 @@ func (v *AppView) versionText() string {
 // NewAppView 创建主界面渲染控制器。
 func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppView {
 	return &AppView{
-		state:         state,
-		paneViews:     make(map[uint64]*paneViewState),
-		nativeIcons:   newNativeIconCache(state.Wake),
-		menuIcons:     newMenuIconCache(state.Wake),
-		thumbs:        newImageThumbCache(state.Wake),
-		OnThemeChange: onThemeChange,
+		state:          state,
+		paneViews:      make(map[uint64]*paneViewState),
+		nativeIcons:    newNativeIconCache(state.Wake),
+		menuIcons:      newMenuIconCache(state.Wake),
+		thumbs:         newImageThumbCache(state.Wake),
+		lastAppProbeAt: time.Now(),
+		OnThemeChange:  onThemeChange,
 	}
 }
 
@@ -301,7 +309,8 @@ func (v *AppView) HandleCloseCommand() {
 // View 是 MyGo 每帧调用的声明式渲染入口。
 // 注意：渲染帧内仅读取内存状态与静态缓存，严禁执行阻塞磁盘 I/O 或高频大对象分配。
 func (v *AppView) View(c *ui.Context) {
-	// 窗口从后台重新激活时，异步刷新系统挂载卷列表（及时感知外部新挂载的 DMG 或插拔的移动盘）
+	// 窗口从后台重新激活时，即时异步刷新系统挂载卷列表（感知新挂载的 DMG / 移动盘）；
+	// 已安装应用与外部打开目标变化极少，按冷却间隔节流，避免每次切回窗口重复全量扫描应用目录。
 	active := c.WindowActive()
 	if !v.windowActiveSet {
 		v.windowActiveSet = true
@@ -309,8 +318,11 @@ func (v *AppView) View(c *ui.Context) {
 	} else if !v.lastWindowActive && active {
 		v.lastWindowActive = true
 		v.state.RefreshVolumesAsync()
-		v.state.RefreshOpenInTargetsAsync()
-		v.state.RefreshInstalledAppsAsync()
+		if v.lastAppProbeAt.IsZero() || time.Since(v.lastAppProbeAt) >= windowAppProbeCooldown {
+			v.lastAppProbeAt = time.Now()
+			v.state.RefreshOpenInTargetsAsync()
+			v.state.RefreshInstalledAppsAsync()
+		}
 	} else {
 		v.lastWindowActive = active
 	}

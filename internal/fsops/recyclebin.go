@@ -224,7 +224,7 @@ func buildRecycleEntry(dir string, de os.DirEntry) Entry {
 		}
 		mt := info.ModTime()
 		modUnix = mt.Unix()
-		modText = mt.Format("2006-01-02 15:04")
+		modText = formatModTime(mt)
 	}
 
 	if hasMeta {
@@ -233,7 +233,7 @@ func buildRecycleEntry(dir string, de os.DirEntry) Entry {
 		}
 		if !meta.DeletedAt.IsZero() {
 			modUnix = meta.DeletedAt.Unix()
-			modText = meta.DeletedAt.Local().Format("2006-01-02 15:04")
+			modText = formatModTime(meta.DeletedAt.Local())
 		}
 	}
 	if modText == "" {

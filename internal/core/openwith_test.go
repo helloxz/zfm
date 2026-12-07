@@ -97,4 +97,12 @@ func TestRecommendOpenWithAppsAndCopyPathText(t *testing.T) {
 	if toasts := s.DrainToasts(); len(toasts) != 1 || !toasts[0].IsError {
 		t.Fatalf("expected 1 error toast on clipboard failure, got %+v", toasts)
 	}
+
+	// 5. 重复异步刷新本机应用但结果未变化时，不递增 MenuAppsVersion（避免无效图标预热与重绘）
+	verBefore := s.MenuAppsVersion
+	s.RefreshInstalledAppsAsync()
+	s.WaitAllAsync()
+	if s.MenuAppsVersion != verBefore {
+		t.Fatalf("expected MenuAppsVersion unchanged on identical installed apps, got %d -> %d", verBefore, s.MenuAppsVersion)
+	}
 }

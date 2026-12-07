@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"zfm/internal/platform"
 )
@@ -108,6 +109,9 @@ func ReadDir(ctx context.Context, dirPath string) ([]Entry, error) {
 	}
 	defer f.Close()
 
+	// 预计算已规范化的目录前缀，替代循环内逐条 filepath.Join（避免每条条目重复 filepath.Clean 扫描与分配）。
+	dirPrefix := dirJoinPrefix(dirPath)
+
 	const batchSize = 512
 	var entries []Entry
 
@@ -122,7 +126,7 @@ func ReadDir(ctx context.Context, dirPath string) ([]Entry, error) {
 				entries = make([]Entry, 0, len(dirEntries))
 			}
 			for _, de := range dirEntries {
-				entries = append(entries, buildEntry(dirPath, de))
+				entries = append(entries, buildEntry(dirPrefix, de))
 			}
 		}
 
@@ -137,14 +141,28 @@ func ReadDir(ctx context.Context, dirPath string) ([]Entry, error) {
 	return entries, nil
 }
 
-func buildEntry(dirPath string, de os.DirEntry) Entry {
+// dirJoinPrefix 计算与 filepath.Join(dirPath, name) 等价的拼接前缀。
+func dirJoinPrefix(dirPath string) string {
+	clean := filepath.Clean(dirPath)
+	if clean == "." {
+		return ""
+	}
+	sep := string(filepath.Separator)
+	if strings.HasSuffix(clean, sep) {
+		return clean
+	}
+	return clean + sep
+}
+
+func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 	name := de.Name()
-	fullPath := filepath.Join(dirPath, name)
+	fullPath := dirPrefix + name
 	isDir := de.IsDir()
 
 	var size int64
 	var modUnix int64
 	var modText string
+	var entryInfo os.FileInfo
 
 	// 对符号链接尝试跟随 Stat，以准确识别指向目录的软链；损坏软链则回退到 Lstat 信息。
 	if de.Type()&os.ModeSymlink != 0 {
@@ -155,18 +173,19 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 			}
 			mt := targetInfo.ModTime()
 			modUnix = mt.Unix()
-			modText = mt.Format("2006-01-02 15:04")
+			modText = formatModTime(mt)
 		}
 	}
 
 	if modText == "" {
 		if info, err := de.Info(); err == nil {
+			entryInfo = info
 			if !isDir {
 				size = info.Size()
 			}
 			mt := info.ModTime()
 			modUnix = mt.Unix()
-			modText = mt.Format("2006-01-02 15:04")
+			modText = formatModTime(mt)
 		} else {
 			modText = "--"
 		}
@@ -203,8 +222,35 @@ func buildEntry(dirPath string, de os.DirEntry) Entry {
 		SizeText:    sizeText,
 		ModTimeText: modText,
 		IsDir:       isDir,
-		Hidden:      platform.IsHidden(name, fullPath),
+		Hidden:      platform.IsHiddenWithInfo(name, fullPath, entryInfo),
 	}
+}
+
+// formatModTime 将时间格式化为 "2006-01-02 15:04"，使用固定栈数组直接写入避免 time.Format 的 layout 解析开销。
+func formatModTime(t time.Time) string {
+	y, m, d := t.Date()
+	if y < 0 || y > 9999 {
+		return t.Format("2006-01-02 15:04")
+	}
+	h, min, _ := t.Clock()
+	var buf [16]byte
+	buf[0] = byte('0' + y/1000)
+	buf[1] = byte('0' + (y/100)%10)
+	buf[2] = byte('0' + (y/10)%10)
+	buf[3] = byte('0' + y%10)
+	buf[4] = '-'
+	buf[5] = byte('0' + int(m)/10)
+	buf[6] = byte('0' + int(m)%10)
+	buf[7] = '-'
+	buf[8] = byte('0' + d/10)
+	buf[9] = byte('0' + d%10)
+	buf[10] = ' '
+	buf[11] = byte('0' + h/10)
+	buf[12] = byte('0' + h%10)
+	buf[13] = ':'
+	buf[14] = byte('0' + min/10)
+	buf[15] = byte('0' + min%10)
+	return string(buf[:])
 }
 
 // FilterAndSort 根据隐藏文件开关、搜索关键字、排序条件与是否文件夹置顶生成新的可视快照切片。
@@ -274,7 +320,7 @@ func FilterAndSortInto(dst, all []Entry, showHidden bool, query string, field So
 	return out, unfilteredCount
 }
 
-// FormatSize 将字节数格式化为简洁易读的文件大小文本。
+// FormatSize 将字节数格式化为简洁易读的文件大小文本（基于栈上固定缓冲零反射格式化）。
 func FormatSize(b int64) string {
 	if b < 0 {
 		return "--"
@@ -285,17 +331,28 @@ func FormatSize(b int64) string {
 		gb = 1024 * mb
 		tb = 1024 * gb
 	)
+	var buf [32]byte
 	switch {
 	case b < kb:
-		return fmt.Sprintf("%d B", b)
+		out := strconv.AppendInt(buf[:0], b, 10)
+		out = append(out, " B"...)
+		return string(out)
 	case b < mb:
-		return fmt.Sprintf("%.1f KB", float64(b)/kb)
+		out := strconv.AppendFloat(buf[:0], float64(b)/kb, 'f', 1, 64)
+		out = append(out, " KB"...)
+		return string(out)
 	case b < gb:
-		return fmt.Sprintf("%.1f MB", float64(b)/mb)
+		out := strconv.AppendFloat(buf[:0], float64(b)/mb, 'f', 1, 64)
+		out = append(out, " MB"...)
+		return string(out)
 	case b < tb:
-		return fmt.Sprintf("%.2f GB", float64(b)/gb)
+		out := strconv.AppendFloat(buf[:0], float64(b)/gb, 'f', 2, 64)
+		out = append(out, " GB"...)
+		return string(out)
 	default:
-		return fmt.Sprintf("%.2f TB", float64(b)/tb)
+		out := strconv.AppendFloat(buf[:0], float64(b)/tb, 'f', 2, 64)
+		out = append(out, " TB"...)
+		return string(out)
 	}
 }
 

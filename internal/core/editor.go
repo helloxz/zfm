@@ -10,6 +10,11 @@ import (
 	"zfm/internal/platform"
 )
 
+// maxCachedEditorRawBytes 限制内置编辑器在内存中常驻原始字节流（Raw）的体积上限（512 KiB）。
+// 小文件缓存原始字节以零 I/O 切换编码；超过阈值的大文件立即释放 Raw 以减半常驻内存，
+// 仅在用户主动触发“以其他编码重新打开”时才在后台按需重读磁盘。
+const maxCachedEditorRawBytes = 512 * 1024
+
 // EditorSession 保存内置弹窗文本编辑器的纯业务会话状态（不持有任何 UI 控件或渲染句柄）。
 // 关闭弹窗时立即释放 Raw 与 LoadedText，确保大文件内存可被快速回收。
 type EditorSession struct {
@@ -27,7 +32,8 @@ type EditorSession struct {
 	Encoding     fsops.TextEncoding
 	DiskSize     int64
 
-	// Raw 缓存打开或最近一次保存后的原始字节流，仅用于“以其他编码重新打开”；关闭弹窗即置空。
+	// Raw 仅缓存 <= 512 KiB 小文件的原始字节流，用于“以其他编码重新打开”；
+	// 超过阈值的大文件不常驻内存，切换编码时按需重读磁盘；关闭弹窗即置空。
 	Raw []byte
 
 	// ContentVersion 在首次加载完成或“以编码重新打开”完成后递增，通知 UI 层同步重建 editor.Buffer。
@@ -108,8 +114,13 @@ func (s *AppState) OpenTextEditor(entry fsops.Entry, forceReadOnly bool) {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
-		if data != nil && forceReadOnly {
-			data.ReadOnly = true
+		if data != nil {
+			if forceReadOnly {
+				data.ReadOnly = true
+			}
+			if len(data.Raw) > maxCachedEditorRawBytes {
+				data.Raw = nil
+			}
 		}
 		s.enqueueEditorResult(editorAsyncResult{
 			seq:  seq,
@@ -119,7 +130,8 @@ func (s *AppState) OpenTextEditor(entry fsops.Entry, forceReadOnly bool) {
 	}()
 }
 
-// ReopenEditorWithEncoding 使用缓存的原始字节流按新编码在后台重新解码当前文件（用于修正乱码）。
+// ReopenEditorWithEncoding 按新编码在后台重新解码当前文件（用于修正乱码）：
+// 小文件直接复用内存缓存的 Raw 字节；未常驻 Raw 的大文件按需从磁盘重新读取并解码。
 func (s *AppState) ReopenEditorWithEncoding(enc fsops.TextEncoding) {
 	if !s.Editor.Open || s.Editor.Loading || s.Editor.Saving {
 		return
@@ -129,6 +141,7 @@ func (s *AppState) ReopenEditorWithEncoding(enc fsops.TextEncoding) {
 	seq := s.Editor.loadSeq
 	s.Editor.Loading = true
 	raw := s.Editor.Raw
+	targetPath := s.Editor.Path
 
 	ctx, cancel := context.WithCancel(context.Background())
 	s.Editor.cancelOp = cancel
@@ -139,7 +152,24 @@ func (s *AppState) ReopenEditorWithEncoding(enc fsops.TextEncoding) {
 		if ctx.Err() != nil {
 			return
 		}
-		text, err := fsops.DecodeText(raw, enc)
+		buf := raw
+		if buf == nil && targetPath != "" {
+			var err error
+			buf, err = fsops.ReadRawTextBytes(ctx, targetPath)
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			if err != nil {
+				s.enqueueEditorResult(editorAsyncResult{
+					seq:       seq,
+					isReopen:  true,
+					reopenEnc: enc,
+					err:       err,
+				})
+				return
+			}
+		}
+		text, err := fsops.DecodeText(buf, enc)
 		if ctx.Err() != nil {
 			return
 		}
@@ -186,6 +216,9 @@ func (s *AppState) SaveTextEditor(content string, closeAfter bool) {
 		encoded, size, _, err := fsops.WriteTextFile(ctx, targetPath, content, targetEnc)
 		if errors.Is(err, context.Canceled) {
 			return
+		}
+		if len(encoded) > maxCachedEditorRawBytes {
+			encoded = nil
 		}
 		s.enqueueEditorResult(editorAsyncResult{
 			seq:       seq,

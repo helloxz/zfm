@@ -29,6 +29,11 @@ func IsHidden(name, _ string) bool {
 	return strings.HasPrefix(name, ".")
 }
 
+// IsHiddenWithInfo 复用 FileInfo 判定隐藏状态；类 Unix 仅按 "." 前缀判定。
+func IsHiddenWithInfo(name, _ string, _ os.FileInfo) bool {
+	return strings.HasPrefix(name, ".")
+}
+
 // IsAppBundle 在非 macOS 平台下恒为 false。
 func IsAppBundle(_ string, _ bool) bool {
 	return false
