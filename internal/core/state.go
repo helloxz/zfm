@@ -389,6 +389,9 @@ type AppState struct {
 	SortBy  fsops.SortField
 	SortAsc bool
 
+	// 内置文本编辑器的默认自动换行偏好（跨文件、跨会话持久化到 settings.json）
+	EditorWordWrap bool
+
 	ThemeMode    theme.Mode
 	Lang         i18n.Lang
 	SettingsOpen bool
@@ -415,6 +418,10 @@ type AppState struct {
 	ImageViewer ImageViewerSession
 
 	HomeDir string
+
+	// CacheDir 是可随时清空重建的缓存根目录（Markdown 预览的网络图片等），
+	// 由入口层按 config.ResolvePaths 注入；为空时相关功能不落盘（便于无头测试隔离）。
+	CacheDir string
 
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
 	asyncMu              sync.Mutex
@@ -1257,6 +1264,15 @@ func (s *AppState) SetViewMode(mode ViewMode) {
 		return
 	}
 	s.ViewMode = mode
+	s.notifyPrefsChange()
+}
+
+// SetEditorWordWrap 更新内置编辑器的默认自动换行偏好并触发异步落盘。
+func (s *AppState) SetEditorWordWrap(on bool) {
+	if s.EditorWordWrap == on {
+		return
+	}
+	s.EditorWordWrap = on
 	s.notifyPrefsChange()
 }
 

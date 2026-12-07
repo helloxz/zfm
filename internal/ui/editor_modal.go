@@ -31,6 +31,9 @@ type editorViewState struct {
 	focusPending    bool
 	manualLanguage  bool // 用户手动选择语法后，重解码不再覆盖所选语法
 
+	// Markdown 预览会话（见 editor_preview.go）；弹窗关闭与切换文件时必须 reset。
+	md markdownPreviewState
+
 	// 状态栏文本缓存：仅在版本号、光标偏移或语言变化时更新，避免渲染帧每帧格式化字符串。
 	cachedBufVer     uint64
 	cachedCursorOff  int
@@ -44,6 +47,7 @@ type editorViewState struct {
 }
 
 func (e *editorViewState) reset() {
+	e.md.reset()
 	e.state = nil
 	e.buf = nil
 	e.contentVersion = 0
@@ -128,6 +132,8 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 
 	// 1. 消费后台文件读取或“以编码重新打开”完成后的文本内容
 	if !sess.Loading && sess.ContentVersion != 0 && sess.ContentVersion != ed.contentVersion {
+		// 缓冲区即将重建，旧预览快照与图片缓存全部失效。
+		ed.md.reset()
 		ver, text := v.state.ConsumeEditorLoadedText()
 		var prevLang *editor.Language
 		if ed.manualLanguage && ed.buf != nil {
@@ -213,7 +219,7 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 				AlignItems(ui.Stretch).
 				Children(func() {
 					v.renderEditorHeader(c, pal, sess, ed, dirty)
-					v.renderEditorBody(c, pal, sess, ed)
+					v.renderEditorBody(c, pal, sess, ed, modalW)
 					v.renderEditorStatusBar(c, pal, sess, ed, dirty)
 				})
 		})
@@ -226,7 +232,13 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 				v.requestCloseEditor()
 			}
 			if back.OverlayShortcut(0, ui.KeyEscape) {
-				v.requestCloseEditor()
+				// 预览优先：Esc 先退出预览，再按一次才关闭弹窗（与 VS Code 一致）。
+				if ed.md.open {
+					ed.md.reset()
+					ed.focusPending = true
+				} else {
+					v.requestCloseEditor()
+				}
 			}
 		}
 
@@ -320,10 +332,31 @@ func (v *AppView) renderEditorHeader(c *ui.Context, pal *theme.Palette, sess *co
 				}
 			})
 
-			// 右侧：查找 + 保存 + 关闭，统一为 28×28 图标按钮，风格与尺寸完全一致
+			// 右侧：预览（仅 Markdown）+ 查找 + 保存 + 关闭，统一为 28×28 图标按钮
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-				findDisabled := sess.Loading || ed.state == nil
+				busy := sess.Loading || ed.state == nil
+				if isMarkdownEditor(sess, ed) {
+					label := i18n.T(lang, i18n.EditorPreview)
+					if ed.md.open {
+						label = i18n.T(lang, i18n.EditorPreviewExit)
+					}
+					if editorPreviewButton(c, pal, label, ed.md.open, busy) {
+						if ed.md.open {
+							ed.md.reset()
+							ed.focusPending = true
+						} else {
+							ed.md.enter(sess, ed.buf, v.state.CacheDir)
+						}
+					}
+				}
+
+				findDisabled := busy
 				if iconButton(c.Key("editor-find-btn"), pal, icons.Search, i18n.T(lang, i18n.EditorFind), 28, findDisabled) {
+					// 预览中点击查找：先回到编辑态再打开查找栏，避免焦点落在不可编辑的预览区。
+					if ed.md.open {
+						ed.md.reset()
+						ed.focusPending = true
+					}
 					ed.state.Run(editor.Find)
 				}
 
@@ -379,7 +412,7 @@ func editorSaveButton(c *ui.Context, pal *theme.Palette, label string, disabled 
 }
 
 // renderEditorBody 渲染加载态或 MyGo 原生代码编辑器主视图。
-func (v *AppView) renderEditorBody(c *ui.Context, pal *theme.Palette, sess *core.EditorSession, ed *editorViewState) {
+func (v *AppView) renderEditorBody(c *ui.Context, pal *theme.Palette, sess *core.EditorSession, ed *editorViewState, panelWidth float32) {
 	lang := v.state.Lang
 	if sess.Loading || ed.state == nil {
 		ui.Column(c).
@@ -394,6 +427,11 @@ func (v *AppView) renderEditorBody(c *ui.Context, pal *theme.Palette, sess *core
 					FontSize(13).
 					TextColor(pal.TextSecondary)
 			})
+		return
+	}
+
+	if ed.md.open {
+		v.renderMarkdownPreview(c, pal, ed, panelWidth)
 		return
 	}
 
@@ -436,6 +474,10 @@ func (v *AppView) renderEditorStatusBar(c *ui.Context, pal *theme.Palette, sess 
 	}
 
 	cursorText := ed.cursorStatusText(lang)
+	if ed.md.open {
+		// 预览时编辑光标没有意义，状态栏改为显示预览模式。
+		cursorText = i18n.T(lang, i18n.EditorPreview)
+	}
 	sizeText := ed.sizeStatusText(sess, dirty)
 
 	ui.Row(c).
@@ -515,6 +557,8 @@ func (v *AppView) renderEditorStatusBar(c *ui.Context, pal *theme.Palette, sess 
 				})
 				if wrapBtn.Clicked() {
 					ed.softWrap = !ed.softWrap
+					// 自动换行是全局偏好：同步到 AppState 并异步写入 settings.json。
+					v.state.SetEditorWordWrap(ed.softWrap)
 				}
 			})
 

@@ -26,6 +26,10 @@ func main() {
 	settings := config.LoadFrom(settingsPath)
 
 	state := core.NewAppState()
+	// 注入缓存根目录（Markdown 预览的网络图片等）；解析失败时保持为空，相关功能退化为不落盘。
+	if paths, err := config.ResolvePaths(); err == nil {
+		state.CacheDir = paths.CacheDir
+	}
 	// 应用持久化偏好；首屏目录此时正在后台扫描，DrainAsync 会在结果落地时自动按最新设置过滤与排序，无需取消重扫磁盘。
 	config.Apply(state, settings)
 

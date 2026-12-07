@@ -243,14 +243,14 @@ type paneSlot struct {
 // AppView 负责将纯业务状态（core.AppState）按方案 A 渲染为 MyGo 原生界面。
 // 不直接持有底层窗口句柄，便于单元测试（ui.NewTester）与跨平台复用。
 type AppView struct {
-	state            *core.AppState
-	paneViews        map[uint64]*paneViewState
-	nativeIcons      *nativeIconCache
-	menuIcons        *menuIconCache
-	thumbs           *imageThumbCache
-	lastMenuAppsVer  uint64
-	slots            [2]paneSlot
-	sidebarCollapsed bool
+	state                   *core.AppState
+	paneViews               map[uint64]*paneViewState
+	nativeIcons             *nativeIconCache
+	menuIcons               *menuIconCache
+	thumbs                  *imageThumbCache
+	lastMenuAppsVer         uint64
+	slots                   [2]paneSlot
+	sidebarCollapsed        bool
 	focusWorkspace          bool               // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
 	activeDropHint          dropHint           // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
 	activeNativeDrag        *fileDragPayload   // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
@@ -259,14 +259,14 @@ type AppView struct {
 	nativeDragDroppedInApp  bool               // 标记当前原生拖拽是否已在本应用内落盘，用于区分外部移动刷新
 	lastNativeDropSuggested transfer.Operation // 最近一帧原生拖拽悬停的修饰键建议（Option/Ctrl 复制、Cmd/Shift 移动）
 	disableNativeDrag       bool               // 仅用于无头测试器模拟窗口内 Press/Move/Release 拖拽，生产环境始终为 false
-	tabScroll        ui.ScrollState
-	lastActiveTabID  int
-	pendingTabMenu   tabMenuAction // 标签右键菜单的延迟操作，避免在 Tab 遍历渲染期间原地缩容
-	windowActiveSet  bool
-	lastWindowActive bool
-	lastAppProbeAt   time.Time
-	editorView       editorViewState
-	imageViewerView  imageViewerViewState
+	tabScroll               ui.ScrollState
+	lastActiveTabID         int
+	pendingTabMenu          tabMenuAction // 标签右键菜单的延迟操作，避免在 Tab 遍历渲染期间原地缩容
+	windowActiveSet         bool
+	lastWindowActive        bool
+	lastAppProbeAt          time.Time
+	editorView              editorViewState
+	imageViewerView         imageViewerViewState
 	// takeOverConfirm 记录「接管访达打开」的首次确认是否展开（UI 瞬态，不落盘）。
 	takeOverConfirm bool
 	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。
@@ -288,7 +288,7 @@ func (v *AppView) versionText() string {
 
 // NewAppView 创建主界面渲染控制器。
 func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppView {
-	return &AppView{
+	v := &AppView{
 		state:          state,
 		paneViews:      make(map[uint64]*paneViewState),
 		nativeIcons:    newNativeIconCache(state.Wake),
@@ -297,6 +297,11 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 		lastAppProbeAt: time.Now(),
 		OnThemeChange:  onThemeChange,
 	}
+	// 内置编辑器的自动换行是全局偏好：启动时从 settings.json 注入，切换后由 AppState 异步落盘。
+	if state != nil {
+		v.editorView.softWrap = state.EditorWordWrap
+	}
+	return v
 }
 
 // HandleCloseCommand 响应原生菜单栏「关闭标签页 (Cmd+W)」：

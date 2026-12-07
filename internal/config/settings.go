@@ -32,6 +32,8 @@ type Settings struct {
 	FoldersFirst bool   `json:"folders_first"` // 是否保持文件夹置顶（默认 false：混合排序）
 	SortBy       string `json:"sort_by"`       // "name" | "modified" | "kind" | "size"
 	SortAsc      bool   `json:"sort_asc"`      // true 升序；false 降序
+	// EditorWordWrap 是内置文本编辑器的默认自动换行偏好（跨文件、跨会话生效）。
+	EditorWordWrap bool `json:"editor_word_wrap"`
 }
 
 // DefaultSettings 返回默认设置。
@@ -234,6 +236,7 @@ func Apply(s *core.AppState, p Settings) {
 
 	s.ShowHidden = p.ShowHidden
 	s.FoldersFirst = p.FoldersFirst
+	s.EditorWordWrap = p.EditorWordWrap
 
 	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
 	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
@@ -277,6 +280,7 @@ func Snapshot(s *core.AppState) Settings {
 
 	p.ShowHidden = s.ShowHidden
 	p.FoldersFirst = s.FoldersFirst
+	p.EditorWordWrap = s.EditorWordWrap
 	p.SortBy = s.SortBy.String()
 	p.SortAsc = s.SortAsc
 	return p

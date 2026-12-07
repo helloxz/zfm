@@ -2,10 +2,12 @@ package zfmui
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 
 	"zfm/internal/core"
 	"zfm/internal/fsops"
@@ -121,5 +123,38 @@ func BenchmarkAppViewFrame10k(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		tt.Frame()
+	}
+}
+
+// BenchmarkMarkdownPreviewFrame 衡量预览上限（3000 行）下的单帧构建成本。
+// mygo v0.11.1 的 markdown.View 是 immediate-mode，每帧都会重建整篇文档的
+// block，因此这个数字决定了 mdPreviewDocMaxLines 的上限是否合理。
+func BenchmarkMarkdownPreviewFrame(b *testing.B) {
+	for _, lines := range []int{300, 500, 800, 1000} {
+		b.Run(fmt.Sprintf("lines-%d", lines), func(b *testing.B) {
+			var sb strings.Builder
+			for i := 0; i < lines; i++ {
+				switch i % 12 {
+				case 0:
+					fmt.Fprintf(&sb, "## Section %d\n\n", i)
+				case 11:
+					fmt.Fprintf(&sb, "```go\nfunc f%d() {}\n```\n\n", i)
+				default:
+					fmt.Fprintf(&sb, "- item %d with a little text and a [link](https://example.com/%d)\n", i, i)
+				}
+			}
+			src := sb.String()
+			opts := &markdown.Options{}
+			tt := ui.NewTester(func(c *ui.Context) {
+				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+					markdown.View(c, src, opts)
+				})
+			}, 1120, 720)
+			tt.Frame()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				tt.Frame()
+			}
+		})
 	}
 }

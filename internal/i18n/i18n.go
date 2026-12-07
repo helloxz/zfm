@@ -276,6 +276,11 @@ const (
 	RootLibrary
 	RootSystem
 	RootUsers
+	// Markdown 预览：编辑器顶栏的预览开关与超限提示。
+	EditorPreview
+	EditorPreviewExit
+	EditorPreviewTooLarge
+	EditorPreviewTooLargeDesc
 	keyCount
 )
 
@@ -541,6 +546,10 @@ var zhTable = [keyCount]string{
 	RootLibrary:                 "资源库",
 	RootSystem:                  "系统",
 	RootUsers:                   "用户",
+	EditorPreview:               "预览 Markdown",
+	EditorPreviewExit:           "退出预览",
+	EditorPreviewTooLarge:       "文件过大，暂不支持预览",
+	EditorPreviewTooLargeDesc:   "Markdown 预览上限为 1 MB、1000 行，避免大文件拖慢界面。",
 }
 
 var enTable = [keyCount]string{
@@ -805,6 +814,10 @@ var enTable = [keyCount]string{
 	RootLibrary:                 "Library folder",
 	RootSystem:                  "System folder",
 	RootUsers:                   "Users folder",
+	EditorPreview:               "Preview Markdown",
+	EditorPreviewExit:           "Exit preview",
+	EditorPreviewTooLarge:       "File too large to preview",
+	EditorPreviewTooLargeDesc:   "Markdown preview is limited to 1 MB and 1000 lines to keep the window responsive.",
 }
 
 func init() {

@@ -21,13 +21,14 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 
 	want := Settings{
-		Theme:        "dark",
-		Lang:         "en",
-		ViewMode:     "grid",
-		ShowHidden:   true,
-		FoldersFirst: true,
-		SortBy:       "size",
-		SortAsc:      true,
+		Theme:          "dark",
+		Lang:           "en",
+		ViewMode:       "grid",
+		ShowHidden:     true,
+		FoldersFirst:   true,
+		SortBy:         "size",
+		SortAsc:        true,
+		EditorWordWrap: true,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -47,6 +48,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if st.SortBy != fsops.SortSize || !st.SortAsc {
 		t.Fatalf("Apply sort mismatch: by=%v asc=%v", st.SortBy, st.SortAsc)
+	}
+	if !st.EditorWordWrap {
+		t.Fatal("Apply should restore the editor word wrap preference")
 	}
 	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
 		t.Fatalf("Apply sort not propagated to pane: %+v", pane)
@@ -78,6 +82,9 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	}
 	if got.Theme != "dark" || got.Lang != "en" {
 		t.Fatalf("legacy fields should be preserved, got %+v", got)
+	}
+	if got.EditorWordWrap {
+		t.Fatal("missing editor_word_wrap should fall back to false")
 	}
 
 	// 未知排序标识回退名称排序，不 panic
