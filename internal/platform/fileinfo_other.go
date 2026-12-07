@@ -16,3 +16,8 @@ func createdTime(os.FileInfo) (time.Time, bool) {
 func SupportsPermissions() bool {
 	return true
 }
+
+// SupportsCreatedTime 在其他 Unix 平台上没有可移植的创建时间 API。
+func SupportsCreatedTime() bool {
+	return false
+}

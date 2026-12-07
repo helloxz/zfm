@@ -22,3 +22,8 @@ func createdTime(info os.FileInfo) (time.Time, bool) {
 func SupportsPermissions() bool {
 	return false
 }
+
+// SupportsCreatedTime 表示当前平台是否能读取文件创建时间。
+func SupportsCreatedTime() bool {
+	return true
+}

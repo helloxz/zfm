@@ -47,6 +47,13 @@ func TestPropertiesFileMetadata(t *testing.T) {
 	if !s.Properties.Loading {
 		t.Fatalf("expected loading state before background result")
 	}
+	// 首帧即应铺好异步字段的占位符，避免结果返回时弹窗增行跳动
+	if platform.SupportsCreatedTime() && s.Properties.CreatedText == "" {
+		t.Fatalf("expected created-time placeholder before background result")
+	}
+	if platform.SupportsPermissions() && s.Properties.PermText == "" {
+		t.Fatalf("expected permission placeholder before background result")
+	}
 
 	s.WaitAsync()
 

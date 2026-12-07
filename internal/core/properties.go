@@ -41,6 +41,11 @@ type PropertiesSession struct {
 	cancel context.CancelFunc
 }
 
+// propLoadingPlaceholder 是属性弹窗首帧的稳定占位符：
+// 先把“创建时间 / 权限”等异步行按最终布局铺好，结果返回时只替换文字，
+// 避免行数变化导致弹窗高度增长并重新居中，产生视觉上的跳闪。
+const propLoadingPlaceholder = "…"
+
 // propertiesResult 是后台元数据收集完成的一次快照。
 // 通过 seq 与当前会话校验，快速切换目标或关闭弹窗后过期结果会被直接丢弃。
 type propertiesResult struct {
@@ -81,6 +86,13 @@ func (s *AppState) OpenProperties(entry fsops.Entry) {
 	sess.LocationText = filepath.Dir(entry.Path)
 	sess.ModifiedText = entry.ModTimeText
 	sess.Loading = true
+	// 提前占位所有将由后台补齐的标量行，保证首帧与结果返回后的行数完全一致
+	if platform.SupportsCreatedTime() {
+		sess.CreatedText = propLoadingPlaceholder
+	}
+	if platform.SupportsPermissions() {
+		sess.PermText = propLoadingPlaceholder
+	}
 	// 普通文件大小已在目录快照中，先展示避免第一帧出现“计算中…”闪烁；
 	// .app 包在快照里被当作文件且 SizeText 为 "--"，仍需后台按目录统计。
 	if !entry.IsDir && entry.Kind != fsops.KindApp && entry.SizeText != "" && entry.SizeText != "--" {
@@ -184,6 +196,9 @@ func (s *AppState) applyPropertiesResult(res propertiesResult) {
 	sess.Loading = false
 	if res.err != nil {
 		sess.ErrMsg = res.err.Error()
+		// 读取失败时收起占位符，避免错误状态下仍显示“计算中”
+		sess.CreatedText = ""
+		sess.PermText = ""
 		return
 	}
 
@@ -202,12 +217,16 @@ func (s *AppState) applyPropertiesResult(res propertiesResult) {
 	}
 	if res.hasCreated {
 		sess.CreatedText = formatPropTime(res.created)
+	} else {
+		sess.CreatedText = ""
 	}
 	if !res.modTime.IsZero() {
 		sess.ModifiedText = formatPropTime(res.modTime)
 	}
 	if platform.SupportsPermissions() {
 		sess.PermText = res.mode.String()
+	} else {
+		sess.PermText = ""
 	}
 	sess.LinkTarget = res.linkTarget
 	sess.Truncated = res.truncated
