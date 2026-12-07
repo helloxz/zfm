@@ -1,7 +1,7 @@
 # ZFM 开发协作指南（AGENTS.md）
 
 ## 1. 项目定位与技术栈
-- **目标**：纯原生渲染的现代桌面文件管理器（零 WebView、无 CGO）。
+- **目标**：纯原生渲染的轻量级现代桌面文件管理器（零 WebView、无 CGO）。
 - **框架**：Go + [MyGo](https://mygo.run)（`github.com/egoist/mygo v0.11.0`，纯原生 GPU 渲染 `package ui`：macOS Metal / Windows D3D11）。
 - **平台优先级**：一期优先 macOS，同时保障 Windows 可编译可用；Linux 延后。
 - **详细迭代计划**：见 [docs/phase1-plan.md](docs/phase1-plan.md)。
@@ -48,3 +48,12 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 4. **及时释放内存**：关闭 Tab 立即置空切片尾部指针并释放其文件条目快照，控制历史栈上限。
 5. **可维护性**：核心架构边界、并发取消与平台适配处必须写清晰中文注释；公共组件与工具函数合理抽离复用。
 6. **变更必检**：每次改完 UI 或核心逻辑，至少执行 `go tool mygo vet .` 与 `go test ./...`。
+
+
+## 开发辅助
+
+* 涉及 mygo 框架调用，如果不清楚的时候可以先去：https://mygo.run/llms.txt 进行查询，避免盲目猜测。
+
+## 约束
+
+* 在开发和提出功能需求的，你需要评估是否符合轻量级文件管理器的定位，如果需求不合理或者功能过重，需要单独说明指出。

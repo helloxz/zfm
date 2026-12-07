@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/theme"
 )
 
@@ -222,6 +223,7 @@ type AppView struct {
 	lastActiveTabID  int
 	windowActiveSet  bool
 	lastWindowActive bool
+	editorView       editorViewState
 	// OnThemeChange 在用户手动切换暗/亮色时触发，供入口层同步系统窗口标题栏按钮外观。
 	OnThemeChange func(mode theme.Mode)
 }
@@ -313,9 +315,10 @@ func (v *AppView) View(c *ui.Context) {
 				})
 		})
 
-	// 模态弹窗覆盖层：设置弹窗 + 永久删除二次确认弹窗
+	// 模态弹窗覆盖层：设置弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗
 	v.renderSettingsModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
+	v.renderTextEditorModal(c, pal)
 }
 
 func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
@@ -414,6 +417,10 @@ func (v *AppView) hasPane(id uint64) bool {
 }
 
 func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv *paneViewState) {
+	// 内置文本编辑器打开时独占键盘输入，避免全局文件管理器快捷键误触发
+	if v.state.Editor.Open {
+		return
+	}
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		v.state.ToggleSettings()
 	}
@@ -458,6 +465,12 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if c.Shortcut(0, ui.KeyF2) && pane != nil && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
 		e := pane.Visible[pane.SelectedRow]
 		v.state.StartRename(e.Path, e.Name)
+	}
+	if (c.Shortcut(ui.Cmd, ui.KeyE) || c.Shortcut(0, ui.KeyF4)) && pane != nil && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+		e := pane.Visible[pane.SelectedRow]
+		if fsops.CanEditEntry(e) {
+			v.state.OpenTextEditor(e, pane.IsTrash() || pane.IsVirtualTrash())
+		}
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyC) {
 		v.state.CopyPaths(selectedPaths(pane, pv))

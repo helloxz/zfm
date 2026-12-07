@@ -77,6 +77,11 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuOpen)).Shortcut(0, ui.KeyEnter).Chosen() {
 		_ = v.state.OpenEntry(entry)
 	}
+	if single && fsops.CanEditEntry(entry) {
+		if m.Item(i18n.T(lang, i18n.MenuEdit)).Shortcut(ui.Cmd, ui.KeyE).Chosen() {
+			v.state.OpenTextEditor(entry, inTrash || inVirtualTrash)
+		}
+	}
 	if m.Item(i18n.T(lang, i18n.MenuRename)).Shortcut(0, ui.KeyF2).Disabled(!single || inVirtualTrash).Chosen() {
 		v.state.StartRename(entry.Path, entry.Name)
 	}

@@ -101,6 +101,30 @@ const (
 	OpenSystemSettings
 	OpenInSystemTrash
 	EmptyTrashDir
+	MenuEdit
+	EditorSave
+	EditorSaving
+	EditorSaved
+	EditorSaveFailed
+	EditorReadOnly
+	EditorLoading
+	EditorPlainText
+	EditorWrap
+	EditorFind
+	EditorTooLarge
+	EditorBinaryFile
+	EditorOpenFailed
+	EditorReopenEncoding
+	EditorSaveEncoding
+	EditorReopenDirtyTip
+	EditorLineEnding
+	EditorSyntax
+	EditorUnsavedTitle
+	EditorUnsavedDesc
+	EditorDontSave
+	EditorLineLabel
+	EditorColLabel
+	EditorMixed
 	keyCount
 )
 
@@ -190,8 +214,32 @@ var zhTable = [keyCount]string{
 	TrashPermTitle:      "需要「完全磁盘访问权限」",
 	TrashPermDesc:       "macOS 限制第三方应用直接读取废纸篓。请在「系统设置 → 隐私与安全性 → 完全磁盘访问权限」中启用 ZFM，授权后重启应用生效。",
 	OpenSystemSettings:  "打开系统设置",
-	OpenInSystemTrash:   "在访达中打开",
-	EmptyTrashDir:       "废纸篓为空",
+	OpenInSystemTrash:    "在访达中打开",
+	EmptyTrashDir:        "废纸篓为空",
+	MenuEdit:             "编辑",
+	EditorSave:           "保存",
+	EditorSaving:         "保存中...",
+	EditorSaved:          "已保存",
+	EditorSaveFailed:     "保存失败",
+	EditorReadOnly:       "只读",
+	EditorLoading:        "正在读取文件...",
+	EditorPlainText:      "纯文本",
+	EditorWrap:           "自动换行",
+	EditorFind:           "查找与替换",
+	EditorTooLarge:       "文件超过 10 MB，暂不支持内置编辑",
+	EditorBinaryFile:     "该文件为二进制文件，不支持文本编辑",
+	EditorOpenFailed:     "无法打开文件",
+	EditorReopenEncoding: "以编码重新打开",
+	EditorSaveEncoding:   "以编码保存",
+	EditorReopenDirtyTip: "请先保存或放弃当前修改再切换解码方式",
+	EditorLineEnding:     "行尾序列",
+	EditorSyntax:         "语法高亮",
+	EditorUnsavedTitle:   "保存对此文件的更改？",
+	EditorUnsavedDesc:    "如果不保存，当前未保存的修改将会丢失。",
+	EditorDontSave:       "不保存",
+	EditorLineLabel:      "行",
+	EditorColLabel:       "列",
+	EditorMixed:          "混合",
 }
 
 var enTable = [keyCount]string{
@@ -280,8 +328,32 @@ var enTable = [keyCount]string{
 	TrashPermTitle:      "Full Disk Access Required",
 	TrashPermDesc:       "macOS restricts apps from reading Trash directly. Enable ZFM in System Settings → Privacy & Security → Full Disk Access, then restart the app.",
 	OpenSystemSettings:  "Open System Settings",
-	OpenInSystemTrash:   "Open in Finder",
-	EmptyTrashDir:       "Trash is empty",
+	OpenInSystemTrash:    "Open in Finder",
+	EmptyTrashDir:        "Trash is empty",
+	MenuEdit:             "Edit",
+	EditorSave:           "Save",
+	EditorSaving:         "Saving...",
+	EditorSaved:          "Saved",
+	EditorSaveFailed:     "Save failed",
+	EditorReadOnly:       "Read-only",
+	EditorLoading:        "Loading file...",
+	EditorPlainText:      "Plain Text",
+	EditorWrap:           "Word Wrap",
+	EditorFind:           "Find & Replace",
+	EditorTooLarge:       "File exceeds 10 MB limit for built-in editor",
+	EditorBinaryFile:     "Binary files are not supported in text editor",
+	EditorOpenFailed:     "Cannot open file",
+	EditorReopenEncoding: "Reopen with Encoding",
+	EditorSaveEncoding:   "Save with Encoding",
+	EditorReopenDirtyTip: "Save or discard changes before reopening with another encoding",
+	EditorLineEnding:     "Line Ending",
+	EditorSyntax:         "Syntax Highlighting",
+	EditorUnsavedTitle:   "Save changes to this file?",
+	EditorUnsavedDesc:    "Your changes will be lost if you don't save them.",
+	EditorDontSave:       "Don't Save",
+	EditorLineLabel:      "Ln",
+	EditorColLabel:       "Col",
+	EditorMixed:          "Mixed",
 }
 
 func init() {

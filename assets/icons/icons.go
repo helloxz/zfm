@@ -46,6 +46,8 @@ const (
 	Refresh
 	Eject
 	ArrowUpDown
+	Save
+	WrapText
 	iconCount
 )
 
@@ -80,6 +82,8 @@ var fileNames = [iconCount]string{
 	Refresh:      "refresh.svg",
 	Eject:        "eject.svg",
 	ArrowUpDown:  "arrow-up-down.svg",
+	Save:         "save.svg",
+	WrapText:     "wrap-text.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：
