@@ -125,6 +125,15 @@ const (
 	EditorLineLabel
 	EditorColLabel
 	EditorMixed
+	OpenIn
+	OpenInFileManager
+	OpenInTerminal
+	OpenInVSCode
+	OpenInZed
+	AppFileManager
+	AppTerminal
+	AppVSCode
+	AppZed
 	keyCount
 )
 
@@ -240,6 +249,15 @@ var zhTable = [keyCount]string{
 	EditorLineLabel:      "行",
 	EditorColLabel:       "列",
 	EditorMixed:          "混合",
+	OpenIn:               "在…中打开",
+	OpenInFileManager:    "在访达中打开",
+	OpenInTerminal:       "在终端中打开",
+	OpenInVSCode:         "在 VS Code 中打开",
+	OpenInZed:            "在 Zed 中打开",
+	AppFileManager:       "访达",
+	AppTerminal:          "终端",
+	AppVSCode:            "VS Code",
+	AppZed:               "Zed",
 }
 
 var enTable = [keyCount]string{
@@ -354,6 +372,15 @@ var enTable = [keyCount]string{
 	EditorLineLabel:      "Ln",
 	EditorColLabel:       "Col",
 	EditorMixed:          "Mixed",
+	OpenIn:               "Open In…",
+	OpenInFileManager:    "Open in Finder",
+	OpenInTerminal:       "Open in Terminal",
+	OpenInVSCode:         "Open in VS Code",
+	OpenInZed:            "Open in Zed",
+	AppFileManager:       "Finder",
+	AppTerminal:          "Terminal",
+	AppVSCode:            "VS Code",
+	AppZed:               "Zed",
 }
 
 func init() {
@@ -369,6 +396,8 @@ func applyPlatformStrings(isWindows bool) {
 		zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从回收站恢复。"
 		zhTable[ToastMovedTrash] = "已移入回收站"
 		zhTable[OpenInSystemTrash] = "在资源管理器中打开"
+		zhTable[OpenInFileManager] = "在资源管理器中打开"
+		zhTable[AppFileManager] = "资源管理器"
 		zhTable[EmptyTrashDir] = "回收站为空"
 
 		enTable[Trash] = "Recycle Bin"
@@ -377,6 +406,8 @@ func applyPlatformStrings(isWindows bool) {
 		enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Recycle Bin."
 		enTable[ToastMovedTrash] = "Moved to Recycle Bin"
 		enTable[OpenInSystemTrash] = "Open in Explorer"
+		enTable[OpenInFileManager] = "Open in Explorer"
+		enTable[AppFileManager] = "Explorer"
 		enTable[EmptyTrashDir] = "Recycle Bin is empty"
 		return
 	}
@@ -387,6 +418,8 @@ func applyPlatformStrings(isWindows bool) {
 	zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从废纸篓恢复。"
 	zhTable[ToastMovedTrash] = "已移入废纸篓"
 	zhTable[OpenInSystemTrash] = "在访达中打开"
+	zhTable[OpenInFileManager] = "在访达中打开"
+	zhTable[AppFileManager] = "访达"
 	zhTable[EmptyTrashDir] = "废纸篓为空"
 
 	enTable[Trash] = "Trash"
@@ -395,6 +428,8 @@ func applyPlatformStrings(isWindows bool) {
 	enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Trash."
 	enTable[ToastMovedTrash] = "Moved to Trash"
 	enTable[OpenInSystemTrash] = "Open in Finder"
+	enTable[OpenInFileManager] = "Open in Finder"
+	enTable[AppFileManager] = "Finder"
 	enTable[EmptyTrashDir] = "Trash is empty"
 }
 

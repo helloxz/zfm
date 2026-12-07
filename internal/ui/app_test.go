@@ -1108,3 +1108,130 @@ func TestTrashTabDisplayPermissionGuideAndVirtualRecycleBin(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenInToolbarAndContextSubmenu(t *testing.T) {
+	root, sub := makeSampleDir(t)
+
+	available := []platform.OpenInTarget{
+		platform.OpenTargetFileManager,
+		platform.OpenTargetTerminal,
+		platform.OpenTargetVSCode,
+		platform.OpenTargetZed,
+	}
+	platform.SetOpenInTargetsHandler(func() []platform.OpenInTarget {
+		return available
+	})
+	defer platform.SetOpenInTargetsHandler(nil)
+
+	type openCall struct {
+		target platform.OpenInTarget
+		dir    string
+	}
+	var calls []openCall
+	platform.SetOpenDirInHandler(func(target platform.OpenInTarget, dirPath string) error {
+		calls = append(calls, openCall{target: target, dir: dirPath})
+		return nil
+	})
+	defer platform.SetOpenDirInHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 1. 点击工具栏右侧「在…中打开」按钮，分别触发访达/资源管理器、终端、VS Code、Zed
+	openInLabel := i18n.T(i18n.LangZH, i18n.OpenIn)
+	checks := []struct {
+		key    i18n.Key
+		target platform.OpenInTarget
+	}{
+		{i18n.OpenInFileManager, platform.OpenTargetFileManager},
+		{i18n.OpenInTerminal, platform.OpenTargetTerminal},
+		{i18n.OpenInVSCode, platform.OpenTargetVSCode},
+		{i18n.OpenInZed, platform.OpenTargetZed},
+	}
+	for i, chk := range checks {
+		if err := tt.Click(openInLabel); err != nil {
+			t.Fatalf("click toolbar open-in button: %v", err)
+		}
+		if i == 0 {
+			saveSnapshot(t, tt, "open_in_toolbar_popover.png")
+		}
+		if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, chk.key)); err != nil {
+			t.Fatalf("choose %q from toolbar popover: %v", i18n.T(i18n.LangZH, chk.key), err)
+		}
+		state.WaitAllAsync()
+		tt.Frame()
+		last := calls[len(calls)-1]
+		if last.target != chk.target || last.dir != root {
+			t.Fatalf("unexpected open call: got %+v, want target=%v dir=%q", last, chk.target, root)
+		}
+	}
+
+	// 2. 右键子文件夹 "internal" -> 「在…中打开」子菜单 -> 选择 VS Code 应以子文件夹路径启动
+	if err := tt.RightClick("internal"); err != nil {
+		t.Fatalf("right click internal folder: %v", err)
+	}
+	if err := tt.ChooseMenuItem(openInLabel, i18n.T(i18n.LangZH, i18n.AppVSCode)); err != nil {
+		t.Fatalf("choose VS Code from folder submenu: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	last := calls[len(calls)-1]
+	if last.target != platform.OpenTargetVSCode || last.dir != sub {
+		t.Fatalf("expected VS Code opened with sub folder %q, got %+v", sub, last)
+	}
+
+	// 3. 若本机未安装 Zed，则菜单中不展示 Zed 项
+	available = []platform.OpenInTarget{
+		platform.OpenTargetFileManager,
+		platform.OpenTargetTerminal,
+		platform.OpenTargetVSCode,
+	}
+	state.RefreshOpenInTargetsAsync()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if err := tt.Click(openInLabel); err != nil {
+		t.Fatalf("reopen toolbar open-in popover: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.OpenInZed)); err == nil {
+		t.Fatalf("expected Zed hidden when not detected on host")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 4. 在虚拟回收站（zfm://trash）内仅展示系统文件管理器入口并调用外部回收站打开
+	extCalled := false
+	platform.SetOpenTrashExternalHandler(func() error {
+		extCalled = true
+		return nil
+	})
+	defer platform.SetOpenTrashExternalHandler(nil)
+
+	platform.SetTrashDirHandler(func() string { return platform.VirtualTrashPath })
+	defer platform.SetTrashDirHandler(nil)
+	fsops.SetRecycleBinDirsHandler(func() []string { return nil })
+	defer fsops.SetRecycleBinDirsHandler(nil)
+
+	state.OpenTrash()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if err := tt.Click(openInLabel); err != nil {
+		t.Fatalf("click toolbar open-in in virtual trash: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.OpenInTerminal)); err == nil {
+		t.Fatalf("expected Terminal hidden inside virtual trash")
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.OpenInFileManager)); err != nil {
+		t.Fatalf("choose FileManager inside virtual trash: %v", err)
+	}
+	if !extCalled {
+		t.Fatalf("expected OpenTrashExternal invoked inside virtual trash")
+	}
+}

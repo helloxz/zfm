@@ -48,6 +48,7 @@ const (
 	ArrowUpDown
 	Save
 	WrapText
+	ExternalLink
 	iconCount
 )
 
@@ -84,6 +85,7 @@ var fileNames = [iconCount]string{
 	ArrowUpDown:  "arrow-up-down.svg",
 	Save:         "save.svg",
 	WrapText:     "wrap-text.svg",
+	ExternalLink: "external-link.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

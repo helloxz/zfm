@@ -131,6 +131,36 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 							v.state.SetViewMode(core.ViewGrid)
 						}
 					})
+
+				// 「在…中打开」快捷弹出按钮：调用访达/资源管理器、默认终端或本机已安装的 VS Code / Zed 打开当前目录
+				openInBtn := ui.ButtonBase(c.Key("toolbar-open-in")).
+					Height(28).
+					Padding(0, 7).
+					Gap(3).
+					Radius(7).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0).
+					Cursor(ui.CursorPointer).
+					Background(pal.SurfaceBg).
+					Border(1, pal.Border).
+					Label(i18n.T(lang, i18n.OpenIn)).
+					Tooltip(i18n.T(lang, i18n.OpenIn))
+				if openInBtn.Pressed() {
+					openInBtn.Background(pal.SurfaceActive)
+				} else if openInBtn.Hovered() {
+					openInBtn.Background(pal.SurfaceHover)
+				}
+				openInBtn.Children(func() {
+					ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextSecondary).Shrink(0)
+					ui.Icon(c, icons.Get(icons.ChevronDown)).FontSize(10).TextColor(pal.TextMuted).Shrink(0)
+				})
+				openInBtn.PopoverMenuButton(func(m *ui.Menu) {
+					v.buildOpenInMenu(m, pane.Path, true)
+				}, ui.PopoverMenuButtonOptions{
+					At:   ui.AnchorBottomEnd,
+					Self: ui.AnchorTopEnd,
+				})
 			})
 		})
 }

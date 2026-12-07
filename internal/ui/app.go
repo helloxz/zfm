@@ -250,6 +250,7 @@ func (v *AppView) View(c *ui.Context) {
 	} else if !v.lastWindowActive && active {
 		v.lastWindowActive = true
 		v.state.RefreshVolumesAsync()
+		v.state.RefreshOpenInTargetsAsync()
 	} else {
 		v.lastWindowActive = active
 	}

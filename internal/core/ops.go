@@ -32,13 +32,14 @@ type ToastNotice struct {
 }
 
 type opResult struct {
-	paneID      uint64
-	refreshDirs []string
-	selectPath  string
-	renamePath  string
-	clearClip   bool
-	volumes     *[]platform.Volume
-	toast       *ToastNotice
+	paneID        uint64
+	refreshDirs   []string
+	selectPath    string
+	renamePath    string
+	clearClip     bool
+	volumes       *[]platform.Volume
+	openInTargets *[]platform.OpenInTarget
+	toast         *ToastNotice
 }
 
 // DrainToasts 取出当前所有待展示的通知消息（主线程调用）。
@@ -483,6 +484,26 @@ func (s *AppState) OpenFullDiskAccessSettings() {
 	}
 }
 
+// OpenIn 使用指定的外部应用（访达/资源管理器、终端、VS Code、Zed）在后台异步打开目标目录。
+// dirPath 为空时默认作用于当前激活面板所在目录。
+func (s *AppState) OpenIn(target platform.OpenInTarget, dirPath string) {
+	if dirPath == "" {
+		p := s.ActivePane()
+		if p == nil || p.Path == "" {
+			return
+		}
+		dirPath = p.Path
+	}
+	lang := s.Lang
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		if err := platform.OpenDirIn(target, dirPath); err != nil {
+			s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+		}
+	}()
+}
+
 // WaitAllAsync 等待所有后台扫描与文件操作（含后续触发的目录刷新）完全落地，供单测精准同步。
 func (s *AppState) WaitAllAsync() {
 	for {
@@ -500,6 +521,9 @@ func (s *AppState) applyOpResult(op opResult) {
 	}
 	if op.volumes != nil {
 		s.applyVolumes(*op.volumes)
+	}
+	if op.openInTargets != nil {
+		s.OpenInTargets = *op.openInTargets
 	}
 	if op.toast != nil {
 		s.asyncMu.Lock()

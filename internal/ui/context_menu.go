@@ -8,6 +8,7 @@ import (
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
 
@@ -77,6 +78,11 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuOpen)).Shortcut(0, ui.KeyEnter).Chosen() {
 		_ = v.state.OpenEntry(entry)
 	}
+	if single && entry.IsDir && !inVirtualTrash {
+		m.Submenu(i18n.T(lang, i18n.OpenIn), func(sm *ui.Menu) {
+			v.buildOpenInMenu(sm, entry.Path, false)
+		})
+	}
 	if single && fsops.CanEditEntry(entry) {
 		if m.Item(i18n.T(lang, i18n.MenuEdit)).Shortcut(ui.Cmd, ui.KeyE).Chosen() {
 			v.state.OpenTextEditor(entry, inTrash || inVirtualTrash)
@@ -116,7 +122,6 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	lang := v.state.Lang
 	pane := v.state.ActivePane()
-	inTrash := pane != nil && pane.IsTrash()
 	inVirtualTrash := pane != nil && pane.IsVirtualTrash()
 
 	if !inVirtualTrash {
@@ -144,11 +149,81 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	if m.Item(i18n.T(lang, i18n.RefreshDir)).Shortcut(ui.Cmd, ui.KeyR).Chosen() {
 		v.state.RefreshCurrent()
 	}
-	if inTrash {
+	if pane != nil {
 		m.Separator()
-		if m.Item(i18n.T(lang, i18n.OpenInSystemTrash)).Chosen() {
+		if inVirtualTrash {
+			if m.Item(i18n.T(lang, i18n.OpenInSystemTrash)).Chosen() {
+				v.state.OpenTrashExternal()
+			}
+		} else {
+			m.Submenu(i18n.T(lang, i18n.OpenIn), func(sm *ui.Menu) {
+				v.buildOpenInMenu(sm, pane.Path, false)
+			})
+		}
+	}
+}
+
+// buildOpenInMenu 构建「在…中打开」菜单项，供工具栏弹出按钮、目录空白区右键与文件夹右键子菜单复用。
+// fullLabel=true 用于工具栏弹出菜单（展示“在访达中打开”等完整文案）；false 用于“在…中打开”子菜单（展示“访达/终端/VS Code/Zed”短文案）。
+func (v *AppView) buildOpenInMenu(m *ui.Menu, dirPath string, fullLabel bool) {
+	lang := v.state.Lang
+	if platform.IsVirtualTrash(dirPath) {
+		key := i18n.AppFileManager
+		if fullLabel {
+			key = i18n.OpenInFileManager
+		}
+		if m.Item(i18n.T(lang, key)).Chosen() {
 			v.state.OpenTrashExternal()
 		}
+		return
+	}
+
+	targets := v.state.OpenInTargets
+	if len(targets) == 0 {
+		targets = platform.DefaultOpenInTargets()
+	}
+
+	hasSystem := false
+	editorSepAdded := false
+	for _, t := range targets {
+		isEditor := t == platform.OpenTargetVSCode || t == platform.OpenTargetZed
+		if isEditor && hasSystem && !editorSepAdded {
+			m.Separator()
+			editorSepAdded = true
+		}
+		if !isEditor {
+			hasSystem = true
+		}
+		if m.Item(openInTargetLabel(lang, t, fullLabel)).Chosen() {
+			v.state.OpenIn(t, dirPath)
+		}
+	}
+}
+
+func openInTargetLabel(lang i18n.Lang, target platform.OpenInTarget, fullLabel bool) string {
+	switch target {
+	case platform.OpenTargetFileManager:
+		if fullLabel {
+			return i18n.T(lang, i18n.OpenInFileManager)
+		}
+		return i18n.T(lang, i18n.AppFileManager)
+	case platform.OpenTargetTerminal:
+		if fullLabel {
+			return i18n.T(lang, i18n.OpenInTerminal)
+		}
+		return i18n.T(lang, i18n.AppTerminal)
+	case platform.OpenTargetVSCode:
+		if fullLabel {
+			return i18n.T(lang, i18n.OpenInVSCode)
+		}
+		return i18n.T(lang, i18n.AppVSCode)
+	case platform.OpenTargetZed:
+		if fullLabel {
+			return i18n.T(lang, i18n.OpenInZed)
+		}
+		return i18n.T(lang, i18n.AppZed)
+	default:
+		return ""
 	}
 }
 

@@ -21,6 +21,12 @@ func TestPlatformTrashTerminology(t *testing.T) {
 	if got := T(LangZH, OpenInSystemTrash); got != "在资源管理器中打开" {
 		t.Fatalf("windows zh OpenInSystemTrash = %q, want 在资源管理器中打开", got)
 	}
+	if got := T(LangZH, OpenInFileManager); got != "在资源管理器中打开" {
+		t.Fatalf("windows zh OpenInFileManager = %q, want 在资源管理器中打开", got)
+	}
+	if got := T(LangZH, AppFileManager); got != "资源管理器" {
+		t.Fatalf("windows zh AppFileManager = %q, want 资源管理器", got)
+	}
 	if got := T(LangZH, EmptyTrashDir); got != "回收站为空" {
 		t.Fatalf("windows zh EmptyTrashDir = %q, want 回收站为空", got)
 	}
@@ -37,6 +43,12 @@ func TestPlatformTrashTerminology(t *testing.T) {
 	}
 	if got := T(LangZH, OpenInSystemTrash); got != "在访达中打开" {
 		t.Fatalf("darwin zh OpenInSystemTrash = %q, want 在访达中打开", got)
+	}
+	if got := T(LangZH, OpenInFileManager); got != "在访达中打开" {
+		t.Fatalf("darwin zh OpenInFileManager = %q, want 在访达中打开", got)
+	}
+	if got := T(LangZH, AppFileManager); got != "访达" {
+		t.Fatalf("darwin zh AppFileManager = %q, want 访达", got)
 	}
 	if got := T(LangZH, EmptyTrashDir); got != "废纸篓为空" {
 		t.Fatalf("darwin zh EmptyTrashDir = %q, want 废纸篓为空", got)

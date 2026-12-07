@@ -268,6 +268,9 @@ type AppState struct {
 	Locations       []SidebarEntry
 	SidebarSelected string
 
+	// 本机可用的外部打开目标缓存（异步探测并更新，渲染帧零 I/O 直接消费）
+	OpenInTargets []platform.OpenInTarget
+
 	// 全局浏览与外观偏好
 	ViewMode     ViewMode
 	ShowHidden   bool
@@ -294,6 +297,7 @@ type AppState struct {
 	pendingEditor  []editorAsyncResult
 	toasts         []ToastNotice
 	volumesLoading bool
+	openInLoading  bool
 	onWake         func()
 	onPrefsChange  func()
 	loadGroup      sync.WaitGroup
@@ -312,12 +316,13 @@ func NewAppStateWithPath(initialPath string) *AppState {
 	}
 
 	s := &AppState{
-		nextTabID:  1,
-		nextPaneID: 1,
-		ViewMode:   ViewList,
-		ThemeMode:  theme.ModeSystem,
-		Lang:       i18n.LangZH,
-		HomeDir:    home,
+		nextTabID:     1,
+		nextPaneID:    1,
+		ViewMode:      ViewList,
+		ThemeMode:     theme.ModeSystem,
+		Lang:          i18n.LangZH,
+		HomeDir:       home,
+		OpenInTargets: platform.DefaultOpenInTargets(),
 	}
 
 	s.Favorites = []SidebarEntry{
@@ -328,6 +333,7 @@ func NewAppStateWithPath(initialPath string) *AppState {
 	}
 
 	s.RefreshVolumes()
+	s.RefreshOpenInTargetsAsync()
 	s.NewTab(initialPath)
 	return s
 }
@@ -382,6 +388,31 @@ func (s *AppState) RefreshVolumesAsync() {
 		s.asyncMu.Lock()
 		s.volumesLoading = false
 		s.pendingOps = append(s.pendingOps, opResult{volumes: &vols})
+		wake := s.onWake
+		s.asyncMu.Unlock()
+		if wake != nil {
+			wake()
+		}
+	}()
+}
+
+// RefreshOpenInTargetsAsync 在后台 goroutine 异步探测本机已安装的外部打开目标（VS Code / Zed 等，带并发去重）。
+func (s *AppState) RefreshOpenInTargetsAsync() {
+	s.asyncMu.Lock()
+	if s.openInLoading {
+		s.asyncMu.Unlock()
+		return
+	}
+	s.openInLoading = true
+	s.asyncMu.Unlock()
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		targets := platform.DetectOpenInTargets()
+		s.asyncMu.Lock()
+		s.openInLoading = false
+		s.pendingOps = append(s.pendingOps, opResult{openInTargets: &targets})
 		wake := s.onWake
 		s.asyncMu.Unlock()
 		if wake != nil {

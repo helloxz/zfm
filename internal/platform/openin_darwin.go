@@ -1,0 +1,84 @@
+//go:build darwin
+
+package platform
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+)
+
+func detectOpenInTargetsPlatform() []OpenInTarget {
+	targets := DefaultOpenInTargets()
+	if resolveDarwinApp([]string{
+		"/Applications/Visual Studio Code.app",
+		filepath.Join(HomeDir(), "Applications", "Visual Studio Code.app"),
+		"/Applications/Visual Studio Code - Insiders.app",
+		filepath.Join(HomeDir(), "Applications", "Visual Studio Code - Insiders.app"),
+	}, "code") != "" {
+		targets = append(targets, OpenTargetVSCode)
+	}
+	if resolveDarwinApp([]string{
+		"/Applications/Zed.app",
+		filepath.Join(HomeDir(), "Applications", "Zed.app"),
+		"/Applications/Zed Preview.app",
+		filepath.Join(HomeDir(), "Applications", "Zed Preview.app"),
+	}, "zed") != "" {
+		targets = append(targets, OpenTargetZed)
+	}
+	return targets
+}
+
+func openDirInPlatform(target OpenInTarget, dirPath string) error {
+	switch target {
+	case OpenTargetFileManager:
+		return exec.Command("open", dirPath).Start()
+	case OpenTargetTerminal:
+		return exec.Command("open", "-a", "Terminal", dirPath).Start()
+	case OpenTargetVSCode:
+		return launchDarwinAppOrCLI([]string{
+			"/Applications/Visual Studio Code.app",
+			filepath.Join(HomeDir(), "Applications", "Visual Studio Code.app"),
+			"/Applications/Visual Studio Code - Insiders.app",
+			filepath.Join(HomeDir(), "Applications", "Visual Studio Code - Insiders.app"),
+		}, "code", "Visual Studio Code", dirPath)
+	case OpenTargetZed:
+		return launchDarwinAppOrCLI([]string{
+			"/Applications/Zed.app",
+			filepath.Join(HomeDir(), "Applications", "Zed.app"),
+			"/Applications/Zed Preview.app",
+			filepath.Join(HomeDir(), "Applications", "Zed Preview.app"),
+		}, "zed", "Zed", dirPath)
+	default:
+		return fmt.Errorf("unsupported open-in target: %d", target)
+	}
+}
+
+func resolveDarwinApp(bundlePaths []string, cliName string) string {
+	for _, p := range bundlePaths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return p
+		}
+	}
+	if cliName != "" {
+		if bin, err := exec.LookPath(cliName); err == nil {
+			return bin
+		}
+	}
+	return ""
+}
+
+func launchDarwinAppOrCLI(bundlePaths []string, cliName, fallbackAppName, dirPath string) error {
+	for _, p := range bundlePaths {
+		if info, err := os.Stat(p); err == nil && info.IsDir() {
+			return exec.Command("open", "-a", p, dirPath).Start()
+		}
+	}
+	if cliName != "" {
+		if bin, err := exec.LookPath(cliName); err == nil {
+			return exec.Command(bin, dirPath).Start()
+		}
+	}
+	return exec.Command("open", "-a", fallbackAppName, dirPath).Start()
+}
