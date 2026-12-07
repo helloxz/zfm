@@ -20,7 +20,9 @@ import (
 	"strings"
 
 	_ "golang.org/x/image/bmp"
-	_ "golang.org/x/image/webp"
+	"golang.org/x/image/riff"
+	"golang.org/x/image/vp8"
+	"golang.org/x/image/webp"
 )
 
 const (
@@ -213,7 +215,7 @@ func LoadPreviewImage(ctx context.Context, path string) (*ImageFileData, error) 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return &ImageFileData{Meta: meta}, err
 	}
-	src, _, err := image.Decode(f)
+	src, err := DecodeImage(f, format)
 	if err != nil {
 		return &ImageFileData{Meta: meta}, err
 	}
@@ -554,7 +556,7 @@ func ReadJPEGExifOrientation(r io.Reader) int {
 	return 1
 }
 
-// ReadImageExif 轻量提取 JPEG APP1 或 PNG eXIf 中的标准 EXIF 信息（仅读取有限头部字节，任何异常安全返回零值）。
+// ReadImageExif 轻量提取 JPEG APP1、PNG eXIf 或 WebP EXIF 中的标准 EXIF 信息（仅读取有限头部字节，任何异常安全返回零值）。
 func ReadImageExif(r io.ReadSeeker, format string) ImageExif {
 	if r == nil {
 		return ImageExif{}
@@ -567,8 +569,256 @@ func ReadImageExif(r io.ReadSeeker, format string) ImageExif {
 		return readJPEGExifFromReader(r)
 	case "png":
 		return readPNGExifFromReader(r)
+	case "webp":
+		return readWebPExifFromReader(r)
 	default:
 		return ImageExif{}
+	}
+}
+
+// DecodeImage 解码已通过体积与像素上限守卫的图片流。
+// 优先走标准库 image.Decode；若为 WebP 且标准解码失败（如含 ANMF 帧的动态 WebP 或非严格 VP8X 头），
+// 自动抽取首帧有效载荷重新封装后解码，确保主图与缩略图均能稳定预览各类常见 WebP。
+func DecodeImage(r io.ReadSeeker, format string) (image.Image, error) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	src, _, err := image.Decode(r)
+	if err == nil {
+		return src, nil
+	}
+	if strings.EqualFold(format, "webp") {
+		if fb, fbErr := decodeWebPFallback(r); fbErr == nil && fb != nil {
+			return fb, nil
+		}
+	}
+	return nil, err
+}
+
+var (
+	fccWEBP = riff.FourCC{'W', 'E', 'B', 'P'}
+	fccVP8X = riff.FourCC{'V', 'P', '8', 'X'}
+	fccANMF = riff.FourCC{'A', 'N', 'M', 'F'}
+	fccALPH = riff.FourCC{'A', 'L', 'P', 'H'}
+	fccVP8  = riff.FourCC{'V', 'P', '8', ' '}
+	fccVP8L = riff.FourCC{'V', 'P', '8', 'L'}
+	fccEXIF = riff.FourCC{'E', 'X', 'I', 'F'}
+)
+
+// decodeWebPFallback 兼容 golang.org/x/image/webp 暂未支持的动态 WebP（VP8X+ANIM+ANMF）
+// 及带冗余 alphaBit 标记的非严格静态 WebP，提取首帧子块重组为标准静态 WebP 交由 webp.Decode 解码。
+func decodeWebPFallback(r io.ReadSeeker) (image.Image, error) {
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	formType, rr, err := riff.NewReader(io.LimitReader(r, MaxPreviewImageBytes))
+	if err != nil || formType != fccWEBP {
+		return nil, errors.New("not a valid webp riff container")
+	}
+
+	var (
+		canvasW, canvasH int
+		topAlpha         []byte
+		topPayloadID     riff.FourCC
+		topPayload       []byte
+	)
+
+	for {
+		chunkID, chunkLen, chunkData, err := rr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+
+		switch chunkID {
+		case fccVP8X:
+			if chunkLen == 10 {
+				var hdr [10]byte
+				if _, err := io.ReadFull(chunkData, hdr[:]); err == nil {
+					canvasW = int(uint32(hdr[4])|uint32(hdr[5])<<8|uint32(hdr[6])<<16) + 1
+					canvasH = int(uint32(hdr[7])|uint32(hdr[8])<<8|uint32(hdr[9])<<16) + 1
+				}
+			}
+
+		case fccANMF:
+			// 首帧 ANMF：前 16 字节为帧坐标/尺寸/时长/标志，后续为标准 ALPH + VP8/VP8L 子块
+			if chunkLen < 24 || int64(chunkLen) > MaxPreviewImageBytes {
+				continue
+			}
+			var fhdr [16]byte
+			if _, err := io.ReadFull(chunkData, fhdr[:]); err != nil {
+				return nil, err
+			}
+			frameX := int(uint32(fhdr[0])|uint32(fhdr[1])<<8|uint32(fhdr[2])<<16) * 2
+			frameY := int(uint32(fhdr[3])|uint32(fhdr[4])<<8|uint32(fhdr[5])<<16) * 2
+			frameW := int(uint32(fhdr[6])|uint32(fhdr[7])<<8|uint32(fhdr[8])<<16) + 1
+			frameH := int(uint32(fhdr[9])|uint32(fhdr[10])<<8|uint32(fhdr[11])<<16) + 1
+			if frameW <= 0 || frameH <= 0 ||
+				frameW > MaxPreviewImageDimension || frameH > MaxPreviewImageDimension ||
+				int64(frameW)*int64(frameH) > MaxPreviewImagePixels {
+				return nil, ErrImageTooManyPixels
+			}
+
+			subData, err := io.ReadAll(io.LimitReader(chunkData, int64(chunkLen-16)))
+			if err != nil {
+				return nil, err
+			}
+			alpha, bid, payload := extractWebPFrameSubchunks(subData)
+			if payload == nil {
+				continue
+			}
+			frameImg, err := decodeWrappedWebPFrame(frameW, frameH, alpha, bid, payload)
+			if err != nil {
+				return nil, err
+			}
+			return placeFrameOnCanvas(frameImg, canvasW, canvasH, frameX, frameY), nil
+
+		case fccALPH:
+			if int64(chunkLen) <= MaxPreviewImageBytes {
+				if data, err := io.ReadAll(chunkData); err == nil {
+					topAlpha = data
+				}
+			}
+
+		case fccVP8, fccVP8L:
+			if int64(chunkLen) <= MaxPreviewImageBytes {
+				if data, err := io.ReadAll(chunkData); err == nil {
+					topPayloadID = chunkID
+					topPayload = data
+				}
+			}
+		}
+	}
+
+	if topPayload != nil {
+		fw, fh := canvasW, canvasH
+		if topPayloadID == fccVP8 {
+			d := vp8.NewDecoder()
+			d.Init(bytes.NewReader(topPayload), len(topPayload))
+			if fhInfo, err := d.DecodeFrameHeader(); err == nil && fhInfo.Width > 0 && fhInfo.Height > 0 {
+				fw, fh = fhInfo.Width, fhInfo.Height
+			}
+		}
+		return decodeWrappedWebPFrame(fw, fh, topAlpha, topPayloadID, topPayload)
+	}
+	return nil, errors.New("webp: no decodable frame found")
+}
+
+// extractWebPFrameSubchunks 解析 ANMF 内部串联的 RIFF 子块，提取可选 ALPH 与 VP8/VP8L 负载。
+func extractWebPFrameSubchunks(data []byte) (alpha []byte, payloadID riff.FourCC, payload []byte) {
+	pos := 0
+	for pos+8 <= len(data) {
+		id := riff.FourCC{data[pos], data[pos+1], data[pos+2], data[pos+3]}
+		n := int(binary.LittleEndian.Uint32(data[pos+4 : pos+8]))
+		pos += 8
+		if n < 0 || pos+n > len(data) {
+			break
+		}
+		body := data[pos : pos+n]
+		pos += n
+		if n&1 == 1 && pos < len(data) {
+			pos++
+		}
+		switch id {
+		case fccALPH:
+			alpha = body
+		case fccVP8, fccVP8L:
+			payloadID = id
+			payload = body
+			return alpha, payloadID, payload
+		}
+	}
+	return alpha, payloadID, payload
+}
+
+// decodeWrappedWebPFrame 将提取出的 ALPH + VP8/VP8L 负载拼装为最小合规静态 WebP 交由 webp.Decode 解码。
+func decodeWrappedWebPFrame(w, h int, alpha []byte, payloadID riff.FourCC, payload []byte) (image.Image, error) {
+	var body bytes.Buffer
+	writeChunk := func(id riff.FourCC, data []byte) {
+		body.Write(id[:])
+		_ = binary.Write(&body, binary.LittleEndian, uint32(len(data)))
+		body.Write(data)
+		if len(data)&1 == 1 {
+			body.WriteByte(0)
+		}
+	}
+
+	if len(alpha) > 0 && payloadID == fccVP8 && w > 0 && h > 0 {
+		var vp8x [10]byte
+		vp8x[0] = 1 << 4 // alphaBit
+		wm1 := uint32(w - 1)
+		hm1 := uint32(h - 1)
+		vp8x[4], vp8x[5], vp8x[6] = byte(wm1), byte(wm1>>8), byte(wm1>>16)
+		vp8x[7], vp8x[8], vp8x[9] = byte(hm1), byte(hm1>>8), byte(hm1>>16)
+		writeChunk(fccVP8X, vp8x[:])
+		writeChunk(fccALPH, alpha)
+	}
+	writeChunk(payloadID, payload)
+
+	var riffBuf bytes.Buffer
+	riffBuf.Grow(12 + body.Len())
+	riffBuf.WriteString("RIFF")
+	_ = binary.Write(&riffBuf, binary.LittleEndian, uint32(4+body.Len()))
+	riffBuf.WriteString("WEBP")
+	riffBuf.Write(body.Bytes())
+
+	return webp.Decode(bytes.NewReader(riffBuf.Bytes()))
+}
+
+// placeFrameOnCanvas 当 ANMF 首帧尺寸小于或偏移于 VP8X 画布时，将首帧合成到完整画布尺寸上。
+func placeFrameOnCanvas(frame image.Image, canvasW, canvasH, offsetX, offsetY int) image.Image {
+	fb := frame.Bounds()
+	fw, fh := fb.Dx(), fb.Dy()
+	if canvasW <= 0 || canvasH <= 0 || (offsetX == 0 && offsetY == 0 && fw == canvasW && fh == canvasH) {
+		return frame
+	}
+	if canvasW > MaxPreviewImageDimension || canvasH > MaxPreviewImageDimension || int64(canvasW)*int64(canvasH) > MaxPreviewImagePixels {
+		return frame
+	}
+	src := toNRGBA(frame, fb, fw, fh)
+	dst := image.NewNRGBA(image.Rect(0, 0, canvasW, canvasH))
+	for y := range fh {
+		dy := offsetY + y
+		if dy < 0 || dy >= canvasH {
+			continue
+		}
+		for x := range fw {
+			dx := offsetX + x
+			if dx < 0 || dx >= canvasW {
+				continue
+			}
+			sOff := src.PixOffset(x, y)
+			dOff := dst.PixOffset(dx, dy)
+			copy(dst.Pix[dOff:dOff+4], src.Pix[sOff:sOff+4])
+		}
+	}
+	return dst
+}
+
+func readWebPExifFromReader(r io.Reader) ImageExif {
+	const maxScanBytes = 256 << 10
+	formType, rr, err := riff.NewReader(io.LimitReader(r, maxScanBytes))
+	if err != nil || formType != fccWEBP {
+		return ImageExif{}
+	}
+	for {
+		chunkID, chunkLen, chunkData, err := rr.Next()
+		if err != nil {
+			return ImageExif{}
+		}
+		if chunkID == fccEXIF && chunkLen >= 8 && chunkLen <= maxScanBytes {
+			raw, err := io.ReadAll(chunkData)
+			if err != nil {
+				return ImageExif{}
+			}
+			// 部分编码器会在 WebP EXIF 块头部附带 "Exif\x00\x00" 前缀
+			if bytes.HasPrefix(raw, []byte("Exif\x00\x00")) {
+				raw = raw[6:]
+			}
+			return parseTIFFExif(raw)
+		}
 	}
 }
 

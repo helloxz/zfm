@@ -222,7 +222,7 @@ func decodeThumbnailFile(path, ext string, expectedSize int64) *ui.Bitmap {
 	}
 
 	// 只读图片头部元数据，零像素内存分配拦截高像素炸弹
-	cfg, _, err := image.DecodeConfig(f)
+	cfg, format, err := image.DecodeConfig(f)
 	if err != nil {
 		return nil
 	}
@@ -239,10 +239,7 @@ func decodeThumbnailFile(path, ext string, expectedSize int64) *ui.Bitmap {
 		}
 	}
 
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return nil
-	}
-	src, _, err := image.Decode(f)
+	src, err := fsops.DecodeImage(f, format)
 	if err != nil {
 		return nil
 	}

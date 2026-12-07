@@ -3,6 +3,7 @@ package fsops
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
@@ -287,5 +288,113 @@ func TestLoadPreviewImageGuards(t *testing.T) {
 	}
 	if _, err := LoadPreviewImage(context.Background(), svgPath); !errors.Is(err, ErrImageUnsupported) {
 		t.Fatalf("expected ErrImageUnsupported for svg, got %v", err)
+	}
+}
+
+func makeRIFFWebP(chunks ...struct {
+	id   [4]byte
+	data []byte
+}) []byte {
+	var body bytes.Buffer
+	for _, ch := range chunks {
+		body.Write(ch.id[:])
+		_ = binary.Write(&body, binary.LittleEndian, uint32(len(ch.data)))
+		body.Write(ch.data)
+		if len(ch.data)&1 == 1 {
+			body.WriteByte(0)
+		}
+	}
+	var out bytes.Buffer
+	out.WriteString("RIFF")
+	_ = binary.Write(&out, binary.LittleEndian, uint32(4+body.Len()))
+	out.WriteString("WEBP")
+	out.Write(body.Bytes())
+	return out.Bytes()
+}
+
+func TestLoadPreviewImageWebPAnimatedAndLenientVP8X(t *testing.T) {
+	// 从合法的 1x1 静态 WebP 提取标准 VP8 帧载荷
+	staticWebP, err := base64.StdEncoding.DecodeString("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RIFF(4) + size(4) + WEBP(4) + "VP8 "(4) + len(4) = 20 字节偏移之后为 VP8 载荷
+	vp8Payload := staticWebP[20:]
+
+	dir := t.TempDir()
+
+	// 1. 动态 WebP（VP8X + ANIM + ANMF）-> 标准 golang.org/x/image/webp 不支持，需走首帧兜底成功解码
+	var vp8xAnim [10]byte
+	vp8xAnim[0] = 1 << 1 // animationBit
+	// canvas 4x4 (widthMinusOne=3, heightMinusOne=3)
+	vp8xAnim[4] = 3
+	vp8xAnim[7] = 3
+
+	var anim [6]byte // bg color + loop count
+	var anmf bytes.Buffer
+	// 16 字节 ANMF 帧头：x=0, y=0, frameW=1 (0), frameH=1 (0), duration=100ms, flags=0
+	var fhdr [16]byte
+	fhdr[12] = 100
+	anmf.Write(fhdr[:])
+	anmf.WriteString("VP8 ")
+	_ = binary.Write(&anmf, binary.LittleEndian, uint32(len(vp8Payload)))
+	anmf.Write(vp8Payload)
+	if len(vp8Payload)&1 == 1 {
+		anmf.WriteByte(0)
+	}
+
+	animWebP := makeRIFFWebP(
+		struct {
+			id   [4]byte
+			data []byte
+		}{[4]byte{'V', 'P', '8', 'X'}, vp8xAnim[:]},
+		struct {
+			id   [4]byte
+			data []byte
+		}{[4]byte{'A', 'N', 'I', 'M'}, anim[:]},
+		struct {
+			id   [4]byte
+			data []byte
+		}{[4]byte{'A', 'N', 'M', 'F'}, anmf.Bytes()},
+	)
+
+	animPath := filepath.Join(dir, "sticker.webp")
+	if err := os.WriteFile(animPath, animWebP, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := LoadPreviewImage(context.Background(), animPath)
+	if err != nil {
+		t.Fatalf("expected animated ANMF webp decoded via fallback, got error: %v", err)
+	}
+	if data.Image == nil || data.Image.Bounds().Dx() != 4 || data.Image.Bounds().Dy() != 4 {
+		t.Fatalf("expected 4x4 composited canvas for animated webp, got %v", data.Image)
+	}
+	if data.Meta.MIMEType != "image/webp" || data.Meta.Format != "WebP" {
+		t.Fatalf("unexpected webp meta: %+v", data.Meta)
+	}
+
+	// 2. 非严格 VP8X（错误置位 alphaBit 但没有 ALPH 块）-> 兜底剥离冗余标志后成功解码
+	var vp8xBogus [10]byte
+	vp8xBogus[0] = 1 << 4 // alphaBit set without ALPH chunk
+	lenientWebP := makeRIFFWebP(
+		struct {
+			id   [4]byte
+			data []byte
+		}{[4]byte{'V', 'P', '8', 'X'}, vp8xBogus[:]},
+		struct {
+			id   [4]byte
+			data []byte
+		}{[4]byte{'V', 'P', '8', ' '}, vp8Payload},
+	)
+	lenientPath := filepath.Join(dir, "lenient.webp")
+	if err := os.WriteFile(lenientPath, lenientWebP, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err = LoadPreviewImage(context.Background(), lenientPath)
+	if err != nil {
+		t.Fatalf("expected lenient VP8X webp decoded via fallback, got error: %v", err)
+	}
+	if data.Image == nil || data.Image.Bounds().Dx() != 1 || data.Image.Bounds().Dy() != 1 {
+		t.Fatalf("expected 1x1 decoded lenient webp, got %v", data.Image)
 	}
 }

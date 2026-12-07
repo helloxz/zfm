@@ -18,7 +18,10 @@ const (
 	viewerHeaderHeight  float32 = 44
 	viewerSidebarWidth  float32 = 128
 	viewerInfoWidth     float32 = 268
-	viewerStagePadding  float32 = 24
+	viewerStagePadding  float32 = 28
+	viewerStageNavSize  float32 = 36
+	viewerHeaderBtnSize float32 = 28
+	viewerHeaderIconPx  float32 = 15
 	viewerThumbBoxW     float32 = 96
 	viewerThumbBoxH     float32 = 60
 	viewerThumbRowH     float32 = 92
@@ -130,8 +133,9 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 	if sess.ShowInfo {
 		infoW = viewerInfoWidth
 	}
+	stageHeight := max(modalH-viewerHeaderHeight, viewerMinStageSide)
 	stageMaxW := clampFloat32(modalW-sidebarW-infoW-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
-	stageMaxH := clampFloat32(modalH-viewerHeaderHeight-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
+	stageMaxH := clampFloat32(stageHeight-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
 
 	ui.Overlay(c, func() {
 		back := ui.Box(c.Key("image-viewer-backdrop")).
@@ -183,7 +187,7 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 							if showSidebar {
 								v.renderImageViewerSidebar(c, pal, sess, iv)
 							}
-							v.renderImageViewerStage(c, pal, sess, iv, stageMaxW, stageMaxH)
+							v.renderImageViewerStage(c, pal, sess, iv, stageHeight, stageMaxW, stageMaxH)
 							if sess.ShowInfo {
 								v.renderImageViewerInfoPanel(c, pal, sess, iv)
 							}
@@ -193,7 +197,7 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 	})
 }
 
-// renderImageViewerHeader 渲染顶部工具栏：缩略图切换、文件名/计数、上下张、打开方式、Info、关闭。
+// renderImageViewerHeader 渲染顶部工具栏：极简扁平图标统一对齐（缩略图切换、文件名/计数、上下张、打开方式、Info、关闭）。
 func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState, showSidebar bool) {
 	lang := v.state.Lang
 	title := sess.Meta.Name
@@ -203,7 +207,7 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 
 	ui.Row(c).
 		Height(viewerHeaderHeight).
-		Padding(0, 12, 0, 12).
+		Padding(0, 12, 0, 10).
 		Gap(10).
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
@@ -212,15 +216,13 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 		BorderColor(pal.Border).
 		Shrink(0).
 		Children(func() {
-			// 左侧：缩略图栏开关 + 图片图标 + 文件名 + 序号/原始尺寸轻量胶囊
+			// 左侧：扁平缩略图栏开关（无默认/悬停背景框）+ 纯净文件名 + 序号与分辨率
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Clip().Children(func() {
 				if len(sess.Items) > 1 {
-					if viewerToggleIconButton(c.Key("img-toggle-sidebar"), pal, icons.LayoutSidebar, i18n.T(lang, i18n.ImgViewerToggleThumbs), showSidebar) {
+					if viewerHeaderIconButton(c.Key("img-toggle-sidebar"), pal, icons.LayoutSidebar, i18n.T(lang, i18n.ImgViewerToggleThumbs), false, showSidebar, false) {
 						v.state.ToggleImageViewerSidebar()
 					}
 				}
-
-				ui.Icon(c, icons.Get(icons.Image)).FontSize(14).TextColor(pal.Accent).Shrink(0)
 
 				ui.Text(c, title).
 					FontSize(13).
@@ -231,18 +233,11 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 					MinWidth(0)
 
 				if len(sess.Items) > 1 {
-					ui.Box(c).
-						Padding(2, 7).
-						Radius(10).
-						Background(pal.SurfaceBg).
-						Border(1, pal.Border).
-						Shrink(0).
-						Children(func() {
-							ui.Text(c, iv.counterText(sess.Index, len(sess.Items))).
-								FontSize(11).
-								TextColor(pal.TextSecondary).
-								SingleLine()
-						})
+					ui.Text(c, iv.counterText(sess.Index, len(sess.Items))).
+						FontSize(11).
+						TextColor(pal.TextSecondary).
+						SingleLine().
+						Shrink(0)
 				}
 
 				if sess.Meta.Width > 0 && sess.Meta.Height > 0 && sess.Meta.DimensionsText != "" {
@@ -254,42 +249,39 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 				}
 			})
 
-			// 右侧：上一张/下一张 + 打开方式下拉菜单 + Info 开关 + 关闭按钮
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+			// 右侧：统一 28×28 扁平图标按钮组（上一张/下一张 | 打开方式 | Info | 关闭）
+			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
 				if len(sess.Items) > 1 {
-					if iconButton(c.Key("img-prev-btn"), pal, icons.ChevronLeft, i18n.T(lang, i18n.ImgViewerPrev), 28, !sess.CanPrev()) {
+					if viewerHeaderIconButton(c.Key("img-prev-btn"), pal, icons.ChevronLeft, i18n.T(lang, i18n.ImgViewerPrev), !sess.CanPrev(), false, true) {
 						v.state.ImageViewerPrev()
 					}
-					if iconButton(c.Key("img-next-btn"), pal, icons.ChevronRight, i18n.T(lang, i18n.ImgViewerNext), 28, !sess.CanNext()) {
+					if viewerHeaderIconButton(c.Key("img-next-btn"), pal, icons.ChevronRight, i18n.T(lang, i18n.ImgViewerNext), !sess.CanNext(), false, true) {
 						v.state.ImageViewerNext()
 					}
-					verticalDivider(c, pal, 16)
+					verticalDivider(c, pal, 14)
 				}
 
-				// 「打开方式」下拉按钮：支持系统默认图片查看器 + 本机推荐应用 + 选择其他应用
+				// 「打开方式」纯图标按钮，与左右其他图标尺寸完全一致
 				openWithLabel := i18n.T(lang, i18n.MenuOpenWith)
 				openBtn := ui.ButtonBase(c.Key("img-open-with-btn")).
-					Height(28).
-					Padding(0, 8).
-					Gap(5).
+					Width(viewerHeaderBtnSize).
+					Height(viewerHeaderBtnSize).
 					Radius(6).
-					AlignItems(ui.Center).
-					Justify(ui.Center).
+					Center().
 					Shrink(0).
 					Cursor(ui.CursorPointer).
-					Background(pal.SurfaceBg).
-					Border(1, pal.Border).
 					Label(openWithLabel).
 					Tooltip(openWithLabel)
+				openFg := pal.TextSecondary
 				if openBtn.Pressed() {
 					openBtn.Background(pal.SurfaceActive)
+					openFg = pal.TextPrimary
 				} else if openBtn.Hovered() {
 					openBtn.Background(pal.SurfaceHover)
+					openFg = pal.TextPrimary
 				}
 				openBtn.Children(func() {
-					ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextSecondary).Shrink(0)
-					ui.Text(c, openWithLabel).FontSize(12).TextColor(pal.TextPrimary).SingleLine()
-					ui.Icon(c, icons.Get(icons.ChevronDown)).FontSize(10).TextColor(pal.TextMuted).Shrink(0)
+					ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(viewerHeaderIconPx).TextColor(openFg)
 				})
 				openBtn.PopoverMenuButton(func(m *ui.Menu) {
 					v.buildImageViewerOpenWithMenu(m, sess.Current)
@@ -298,11 +290,11 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 					Self: ui.AnchorTopEnd,
 				})
 
-				if viewerToggleIconButton(c.Key("img-info-btn"), pal, icons.InfoCircle, i18n.T(lang, i18n.ImgViewerInfo), sess.ShowInfo) {
+				if viewerHeaderIconButton(c.Key("img-info-btn"), pal, icons.InfoCircle, i18n.T(lang, i18n.ImgViewerInfo), false, sess.ShowInfo, true) {
 					v.state.ToggleImageViewerInfo()
 				}
 
-				if iconButton(c.Key("img-close-btn"), pal, icons.Close, i18n.T(lang, i18n.Close), 28, false) {
+				if viewerHeaderIconButton(c.Key("img-close-btn"), pal, icons.Close, i18n.T(lang, i18n.Close), false, false, true) {
 					v.closeImageViewer()
 				}
 			})
@@ -419,57 +411,70 @@ func (v *AppView) renderImageViewerSidebar(c *ui.Context, pal *theme.Palette, se
 		})
 }
 
-// renderImageViewerStage 渲染中央主图画布：严格按 stageMaxW×stageMaxH 限幅并支持加载态与超限提示态。
-func (v *AppView) renderImageViewerStage(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState, stageMaxW, stageMaxH float32) {
+// renderImageViewerStage 渲染中央主图画布：严格按 stageMaxW×stageMaxH 限幅并支持加载态、超限提示态与悬停垂直居中切图箭头。
+func (v *AppView) renderImageViewerStage(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState, stageHeight, stageMaxW, stageMaxH float32) {
 	lang := v.state.Lang
 	stageBg := viewerStageBgLight
 	if pal.Dark {
 		stageBg = viewerStageBgDark
 	}
 
-	ui.Box(c.Key("img-viewer-stage")).
+	stage := ui.Box(c.Key("img-viewer-stage")).
 		Grow(1).
 		MinWidth(0).
 		MinHeight(0).
 		Background(stageBg).
 		Center().
-		Clip().
-		Children(func() {
-			switch {
-			case sess.Loading:
-				ui.Column(c).Center().Gap(10).Children(func() {
-					ui.Icon(c, icons.Get(icons.Image)).FontSize(28).TextColor(pal.TextMuted)
-					ui.Text(c, i18n.T(lang, i18n.ImgViewerLoading)).
-						FontSize(13).
-						TextColor(pal.TextSecondary)
+		Clip()
+
+	// 仅在鼠标悬停于画布区域内时显示左右垂直居中的悬浮切图按钮，平时保持画布完全干净无遮挡
+	showStageNav := len(sess.Items) > 1 && stage.Hovered()
+	navTop := max((stageHeight-viewerStageNavSize)/2, 16)
+
+	stage.Children(func() {
+		switch {
+		case sess.Loading:
+			ui.Column(c).Center().Gap(10).Children(func() {
+				ui.Icon(c, icons.Get(icons.Image)).FontSize(28).TextColor(pal.TextMuted)
+				ui.Text(c, i18n.T(lang, i18n.ImgViewerLoading)).
+					FontSize(13).
+					TextColor(pal.TextSecondary)
+			})
+
+		case sess.BlockReason != core.ImageBlockNone:
+			v.renderImageViewerNotice(c, pal, sess)
+
+		case iv.bmp != nil:
+			dw, dh := fitViewerBitmap(iv.bmp, stageMaxW, stageMaxH)
+			ui.Box(c).
+				Width(dw).
+				Height(dh).
+				Radius(4).
+				Border(1, pal.Border).
+				Clip().
+				Center().
+				Children(func() {
+					ui.Image(c.Key("img-viewer-main-bitmap"), iv.bmp).
+						Size(dw, dh).
+						Fit(ui.Contain)
 				})
 
-			case sess.BlockReason != core.ImageBlockNone:
-				v.renderImageViewerNotice(c, pal, sess)
+		default:
+			v.renderImageViewerNotice(c, pal, sess)
+		}
 
-			case iv.bmp != nil:
-				dw, dh := fitViewerBitmap(iv.bmp, stageMaxW, stageMaxH)
-				ui.Image(c.Key("img-viewer-main-bitmap"), iv.bmp).
-					Size(dw, dh).
-					Fit(ui.Contain)
-
-			default:
-				v.renderImageViewerNotice(c, pal, sess)
+		if showStageNav {
+			if sess.CanPrev() {
+				v.renderStageNavButton(c, pal, true, navTop, i18n.T(lang, i18n.ImgViewerPrev))
 			}
-
-			// 多图时在画布左右边缘提供轻量悬浮切换按钮
-			if len(sess.Items) > 1 {
-				if sess.CanPrev() {
-					v.renderStageNavButton(c, pal, true, i18n.T(lang, i18n.ImgViewerPrev))
-				}
-				if sess.CanNext() {
-					v.renderStageNavButton(c, pal, false, i18n.T(lang, i18n.ImgViewerNext))
-				}
+			if sess.CanNext() {
+				v.renderStageNavButton(c, pal, false, navTop, i18n.T(lang, i18n.ImgViewerNext))
 			}
-		})
+		}
+	})
 }
 
-func (v *AppView) renderStageNavButton(c *ui.Context, pal *theme.Palette, isPrev bool, label string) {
+func (v *AppView) renderStageNavButton(c *ui.Context, pal *theme.Palette, isPrev bool, topY float32, label string) {
 	key := "img-stage-next"
 	icon := icons.ChevronRight
 	if isPrev {
@@ -479,24 +484,26 @@ func (v *AppView) renderStageNavButton(c *ui.Context, pal *theme.Palette, isPrev
 
 	btn := ui.ButtonBase(c.Key(key)).
 		Absolute().
-		Width(34).
-		Height(34).
-		Radius(17).
+		Top(topY).
+		Width(viewerStageNavSize).
+		Height(viewerStageNavSize).
+		Radius(viewerStageNavSize / 2).
 		Center().
 		Cursor(ui.CursorPointer).
-		Background(pal.ShellBg.Alpha(0.84)).
+		Background(pal.ShellBg.Alpha(0.88)).
 		Border(1, pal.BorderStrong).
+		Shadow(0, 2, 10, 0, ui.RGBA(0, 0, 0, 0.14)).
 		Label(label).
 		Tooltip(label)
 	if isPrev {
-		btn.Left(14)
+		btn.Left(18)
 	} else {
-		btn.Right(14)
+		btn.Right(18)
 	}
 	if btn.Pressed() {
 		btn.Background(pal.SurfaceActive)
 	} else if btn.Hovered() {
-		btn.Background(pal.SurfaceHover)
+		btn.Background(pal.ShellBg)
 	}
 	btn.Children(func() {
 		ui.Icon(c, icons.Get(icon)).FontSize(16).TextColor(pal.TextPrimary)
@@ -723,32 +730,49 @@ func renderInfoRow(c *ui.Context, pal *theme.Palette, label, value string) {
 	})
 }
 
-func viewerToggleIconButton(c *ui.Context, pal *theme.Palette, icon icons.Name, label string, active bool) bool {
+// viewerHeaderIconButton 渲染图片查看器顶栏统一尺寸（28×28、15px 图标）的极简扁平按钮：
+// 无默认边框与常驻底色，激活态仅以图标着色区分；allowHoverBg=false 时彻底关闭悬停灰底（用于左侧折叠按钮）。
+func viewerHeaderIconButton(c *ui.Context, pal *theme.Palette, icon icons.Name, label string, disabled, active, allowHoverBg bool) bool {
 	btn := ui.ButtonBase(c).
-		Width(28).
-		Height(28).
+		Width(viewerHeaderBtnSize).
+		Height(viewerHeaderBtnSize).
 		Radius(6).
 		Center().
 		Shrink(0).
-		Cursor(ui.CursorPointer).
 		Label(label).
-		Tooltip(label)
+		Tooltip(label).
+		Disabled(disabled)
 
 	fg := pal.TextSecondary
-	if active {
-		btn.Background(pal.AccentSoft).Border(1, pal.AccentBorder)
-		fg = pal.Accent
-	} else if btn.Pressed() {
-		btn.Background(pal.SurfaceActive)
-	} else if btn.Hovered() {
-		btn.Background(pal.SurfaceHover)
-		fg = pal.TextPrimary
+	if disabled {
+		fg = pal.TextMuted
+		btn.Opacity(0.38)
+	} else {
+		btn.Cursor(ui.CursorPointer)
+		if active {
+			fg = pal.Accent
+		}
+		if btn.Pressed() {
+			if allowHoverBg {
+				btn.Background(pal.SurfaceActive)
+			}
+			if !active {
+				fg = pal.TextPrimary
+			}
+		} else if btn.Hovered() {
+			if allowHoverBg {
+				btn.Background(pal.SurfaceHover)
+			}
+			if !active {
+				fg = pal.TextPrimary
+			}
+		}
 	}
 
 	btn.Children(func() {
-		ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(fg)
+		ui.Icon(c, icons.Get(icon)).FontSize(viewerHeaderIconPx).TextColor(fg)
 	})
-	return btn.Clicked()
+	return !disabled && btn.Clicked()
 }
 
 // fitViewerBitmap 计算主图在画布内的受限展示尺寸：
