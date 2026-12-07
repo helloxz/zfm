@@ -59,6 +59,7 @@ type opResult struct {
 	properties       *propertiesResult
 	systemFileViewer *systemFileViewerResult
 	externalOpen     *externalOpenBatch
+	viewerTrash      *imageViewerTrashResult
 	toast            *ToastNotice
 }
 
@@ -758,6 +759,9 @@ func (s *AppState) applyOpResult(op opResult) {
 	if op.externalOpen != nil {
 		s.applyExternalOpens(op.externalOpen.targets, false)
 		s.toastMissingExternalOpens(op.externalOpen.missing)
+	}
+	if op.viewerTrash != nil {
+		s.applyImageViewerTrashResult(*op.viewerTrash)
 	}
 	if op.conflict != nil {
 		s.TransferConflict = *op.conflict

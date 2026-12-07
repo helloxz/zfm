@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"zfm/internal/fsops"
+	"zfm/internal/platform"
 )
 
 func writeSolidPNG(t *testing.T, path string, w, h int, c color.NRGBA) {
@@ -135,5 +136,121 @@ func TestImageViewerOpenNavigateAndClose(t *testing.T) {
 	s.CloseImageViewer()
 	if s.ImageViewer.Open || s.ImageViewer.Items != nil || s.ImageViewer.LoadedImage != nil || s.ImageViewer.Meta != (fsops.ImageMeta{}) {
 		t.Fatalf("expected viewer memory fully released on close: %+v", s.ImageViewer)
+	}
+}
+
+// TestTrashCurrentImageViewerImage 覆盖查看器内删除当前图片：
+// 移入回收站后自动切到相邻图片、列表清空时关闭查看器，并阻止废纸篓内重复移动。
+func TestTrashCurrentImageViewerImage(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "01_red.png")
+	second := filepath.Join(dir, "02_green.png")
+	third := filepath.Join(dir, "03_blue.png")
+	writeSolidPNG(t, first, 40, 30, color.NRGBA{R: 220, G: 40, B: 40, A: 255})
+	writeSolidPNG(t, second, 60, 40, color.NRGBA{R: 40, G: 180, B: 60, A: 255})
+	writeSolidPNG(t, third, 80, 50, color.NRGBA{R: 40, G: 90, B: 220, A: 255})
+
+	trashDir := filepath.Join(t.TempDir(), "trash")
+	if err := os.MkdirAll(trashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform.SetTrashHandler(func(path string) error {
+		return os.Rename(path, filepath.Join(trashDir, filepath.Base(path)))
+	})
+	defer platform.SetTrashHandler(nil)
+
+	s := NewAppStateWithPath(dir)
+	s.WaitAsync()
+	s.SetSort(fsops.SortName, true)
+	s.WaitAsync()
+
+	if err := s.OpenEntry(s.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	s.WaitAsync()
+	if !s.ImageViewer.Open || len(s.ImageViewer.Items) != 3 || s.ImageViewer.Current.Path != first {
+		t.Fatalf("unexpected initial viewer state: open=%v items=%d current=%q", s.ImageViewer.Open, len(s.ImageViewer.Items), s.ImageViewer.Current.Path)
+	}
+
+	// 1. 删除当前第一张：列表立即缩短并自动切到原位置的下一张
+	s.TrashCurrentImageViewerImage()
+	if s.ImageViewer.TrashingPath != first {
+		t.Fatalf("expected in-flight trashing marker %q, got %q", first, s.ImageViewer.TrashingPath)
+	}
+	s.WaitAllAsync()
+	if s.ImageViewer.TrashingPath != "" {
+		t.Fatalf("expected trashing marker cleared, got %q", s.ImageViewer.TrashingPath)
+	}
+	if len(s.ImageViewer.Items) != 2 || s.ImageViewer.Items[0].Path != second || s.ImageViewer.Items[1].Path != third {
+		t.Fatalf("unexpected items after trash: %+v", s.ImageViewer.Items)
+	}
+	if s.ImageViewer.Current.Path != second || s.ImageViewer.Index != 0 {
+		t.Fatalf("expected switch to second image, got current=%q idx=%d", s.ImageViewer.Current.Path, s.ImageViewer.Index)
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatalf("expected source image moved away, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(trashDir, filepath.Base(first))); err != nil {
+		t.Fatalf("expected image present in trash dir: %v", err)
+	}
+
+	// 2. 再删一张后只剩 1 张，缩略图栏状态自动收起
+	s.TrashCurrentImageViewerImage()
+	s.WaitAllAsync()
+	if len(s.ImageViewer.Items) != 1 || s.ImageViewer.Current.Path != third {
+		t.Fatalf("unexpected viewer state after second trash: items=%d current=%q", len(s.ImageViewer.Items), s.ImageViewer.Current.Path)
+	}
+	if s.ImageViewer.ShowSidebar {
+		t.Fatal("expected sidebar hidden when only one image remains")
+	}
+
+	// 3. 删除最后一张：查看器关闭并彻底释放列表
+	s.TrashCurrentImageViewerImage()
+	s.WaitAllAsync()
+	if s.ImageViewer.Open || s.ImageViewer.Items != nil {
+		t.Fatalf("expected viewer closed after last image removed, got open=%v items=%v", s.ImageViewer.Open, s.ImageViewer.Items)
+	}
+	if got := len(s.ActivePane().Visible); got != 0 {
+		t.Fatalf("expected pane refreshed to empty dir, got %d entries", got)
+	}
+}
+
+// TestTrashCurrentImageViewerImageNoopInTrash 验证在废纸篓/回收站内查看图片时不会再次触发移入回收站。
+func TestTrashCurrentImageViewerImageNoopInTrash(t *testing.T) {
+	trashRoot := filepath.Join(t.TempDir(), ".Trash")
+	if err := os.MkdirAll(trashRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSolidPNG(t, filepath.Join(trashRoot, "trashed.png"), 40, 30, color.NRGBA{R: 100, G: 100, B: 100, A: 255})
+
+	platform.SetTrashDirHandler(func() string { return trashRoot })
+	defer platform.SetTrashDirHandler(nil)
+	called := false
+	platform.SetTrashHandler(func(string) error {
+		called = true
+		return nil
+	})
+	defer platform.SetTrashHandler(nil)
+
+	s := NewAppStateWithPath(trashRoot)
+	s.WaitAsync()
+	if !s.ActivePane().IsTrash() {
+		t.Fatalf("expected pane recognized as trash, got path=%q", s.ActivePane().Path)
+	}
+	if err := s.OpenEntry(s.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	s.WaitAsync()
+	if !s.ImageViewer.Open || len(s.ImageViewer.Items) != 1 {
+		t.Fatalf("unexpected viewer state: open=%v items=%d", s.ImageViewer.Open, len(s.ImageViewer.Items))
+	}
+
+	s.TrashCurrentImageViewerImage()
+	s.WaitAllAsync()
+	if called {
+		t.Fatal("expected no move-to-trash call while browsing trash")
+	}
+	if !s.ImageViewer.Open || len(s.ImageViewer.Items) != 1 {
+		t.Fatalf("expected viewer untouched in trash, open=%v items=%d", s.ImageViewer.Open, len(s.ImageViewer.Items))
 	}
 }

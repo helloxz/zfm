@@ -14,6 +14,7 @@ import (
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/platform"
 )
 
 func writeViewerTestPNG(t *testing.T, path string, w, h int, c color.NRGBA) {
@@ -128,6 +129,80 @@ func TestImageViewerModalNavigationInfoAndMemoryRelease(t *testing.T) {
 	}
 	if state.ImageViewer.Items != nil || state.ImageViewer.LoadedImage != nil {
 		t.Fatal("expected core ImageViewer memory released after close")
+	}
+}
+
+// TestImageViewerTrashButtonAndShortcut 验证查看器顶栏删除按钮与快捷键：
+// 删除当前图片后立即从缩略图栏移除并切到相邻图片，连续删除至空时关闭查看器。
+func TestImageViewerTrashButtonAndShortcut(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "01_red.png")
+	second := filepath.Join(dir, "02_green.png")
+	third := filepath.Join(dir, "03_blue.png")
+	writeViewerTestPNG(t, first, 120, 80, color.NRGBA{R: 220, G: 40, B: 40, A: 255})
+	writeViewerTestPNG(t, second, 100, 90, color.NRGBA{R: 40, G: 180, B: 60, A: 255})
+	writeViewerTestPNG(t, third, 90, 70, color.NRGBA{R: 40, G: 90, B: 220, A: 255})
+
+	trashDir := filepath.Join(t.TempDir(), "trash")
+	if err := os.MkdirAll(trashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform.SetTrashHandler(func(path string) error {
+		return os.Rename(path, filepath.Join(trashDir, filepath.Base(path)))
+	})
+	defer platform.SetTrashHandler(nil)
+
+	state := core.NewAppStateWithPath(dir)
+	state.WaitAllAsync()
+	state.SetSort(fsops.SortName, true)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1180, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	if err := state.OpenEntry(state.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if !state.ImageViewer.Open || len(state.ImageViewer.Items) != 3 {
+		t.Fatalf("unexpected initial viewer state: open=%v items=%d", state.ImageViewer.Open, len(state.ImageViewer.Items))
+	}
+
+	// 1. 点击顶栏删除按钮：当前第一张进回收站并自动切到第二张
+	if err := tt.Click(i18n.T(state.Lang, i18n.MenuMoveToTrash)); err != nil {
+		t.Fatalf("click viewer trash button: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.ImageViewer.Items) != 2 || state.ImageViewer.Current.Path != second {
+		t.Fatalf("expected switch to second image after trash, items=%d current=%q", len(state.ImageViewer.Items), state.ImageViewer.Current.Path)
+	}
+	if v.imageViewerView.bmp == nil {
+		t.Fatal("expected main bitmap reloaded for next image")
+	}
+	if _, err := os.Stat(filepath.Join(trashDir, filepath.Base(first))); err != nil {
+		t.Fatalf("expected first image moved to trash: %v", err)
+	}
+
+	// 2. 使用平台删除快捷键再删一张
+	mod, key := trashShortcut()
+	tt.Key(mod, key)
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.ImageViewer.Items) != 1 || state.ImageViewer.Current.Path != third {
+		t.Fatalf("expected shortcut trash to leave last image, items=%d current=%q", len(state.ImageViewer.Items), state.ImageViewer.Current.Path)
+	}
+
+	// 3. 删除最后一张后查看器自动关闭
+	tt.Key(mod, key)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ImageViewer.Open || v.imageViewerView.bmp != nil {
+		t.Fatalf("expected viewer closed and bitmap released after trashing last image, open=%v bmp=%v", state.ImageViewer.Open, v.imageViewerView.bmp)
 	}
 }
 

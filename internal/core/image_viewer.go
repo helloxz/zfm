@@ -41,8 +41,17 @@ type ImageViewerSession struct {
 	ImageVersion uint64
 	LoadedImage  *image.NRGBA
 
+	// TrashingPath 保存正在后台移入回收站的图片路径，用于禁用重复点击；空字符串表示无在途删除。
+	TrashingPath string
+
 	loadSeq  uint64
 	cancelOp context.CancelFunc
+}
+
+// imageViewerTrashResult 保存一次「查看器内移入回收站」的后台结果，统一回主线程应用到会话快照。
+type imageViewerTrashResult struct {
+	path    string
+	removed bool
 }
 
 // CanPrev 返回是否存在上一张可切换图片。
@@ -136,6 +145,94 @@ func (s *AppState) ToggleImageViewerSidebar() {
 	s.ImageViewer.ShowSidebar = !s.ImageViewer.ShowSidebar
 }
 
+// TrashCurrentImageViewerImage 将查看器当前图片移入系统回收站：
+// 后台执行移动，成功后从会话图片快照中移除该项并自动切换到相邻图片；列表清空时关闭查看器。
+// 位于废纸篓/回收站时不做任何处理（UI 层已隐藏删除入口）。
+func (s *AppState) TrashCurrentImageViewerImage() {
+	if !s.ImageViewer.Open {
+		return
+	}
+	path := s.ImageViewer.Current.Path
+	// 已有在途删除或没有目标路径时直接忽略，避免并发重复移动同一文件
+	if path == "" || s.ImageViewer.TrashingPath != "" {
+		return
+	}
+	if p := s.ActivePane(); p != nil && p.IsTrash() {
+		return
+	}
+
+	s.ImageViewer.TrashingPath = path
+	dir := filepath.Dir(path)
+	lang := s.Lang
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		if err := platform.MoveToTrash(path); err != nil {
+			s.enqueueOpResult(opResult{
+				refreshDirs: []string{dir},
+				viewerTrash: &imageViewerTrashResult{path: path},
+				toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: err.Error(), IsError: true},
+			})
+			return
+		}
+		s.enqueueOpResult(opResult{
+			refreshDirs: []string{dir},
+			viewerTrash: &imageViewerTrashResult{path: path, removed: true},
+			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastMovedTrash), Desc: formatCountDesc(lang, []string{path})},
+		})
+	}()
+}
+
+// applyImageViewerTrashResult 在主线程应用查看器内删除的后台结果：
+// 清除在途标记后，把已删除图片从会话快照中移除；若删除的是当前图片则自动切到相邻一张，列表为空则关闭查看器。
+func (s *AppState) applyImageViewerTrashResult(res imageViewerTrashResult) {
+	if s.ImageViewer.TrashingPath == res.path {
+		s.ImageViewer.TrashingPath = ""
+	}
+	if !res.removed || !s.ImageViewer.Open {
+		return
+	}
+
+	idx := -1
+	for i := range s.ImageViewer.Items {
+		if s.ImageViewer.Items[i].Path == res.path {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+
+	// 删除期间用户可能已切换到其他图片：先记录当前展示项，删除后优先保持其可见
+	currentPath := s.ImageViewer.Current.Path
+	items := s.ImageViewer.Items
+	copy(items[idx:], items[idx+1:])
+	items[len(items)-1] = fsops.Entry{}
+	items = items[:len(items)-1]
+	s.ImageViewer.Items = items
+
+	if len(items) == 0 {
+		s.CloseImageViewer()
+		return
+	}
+	if len(items) <= 1 {
+		s.ImageViewer.ShowSidebar = false
+	}
+
+	if currentPath != res.path {
+		for i := range items {
+			if items[i].Path == currentPath {
+				s.ImageViewer.Index = i
+				return
+			}
+		}
+	}
+	// 删除的正是当前图片（或当前图片已失效）：切到原位置的下一张，末尾则回退上一张
+	s.loadImageViewerAt(min(idx, len(items)-1))
+}
+
 // OpenImageViewerDefault 使用系统默认图片查看器打开当前查看的图片。
 func (s *AppState) OpenImageViewerDefault() {
 	if !s.ImageViewer.Open || s.ImageViewer.Current.Path == "" {
@@ -175,6 +272,7 @@ func (s *AppState) CloseImageViewer() {
 	s.ImageViewer.ShowInfo = false
 	s.ImageViewer.ShowSidebar = false
 	s.ImageViewer.LoadedImage = nil
+	s.ImageViewer.TrashingPath = ""
 	s.ImageViewer.ImageVersion++
 }
 

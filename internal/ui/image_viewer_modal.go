@@ -197,6 +197,10 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 		if back.OverlayShortcut(0, ui.KeyI) {
 			v.state.ToggleImageViewerInfo()
 		}
+		// 移入回收站快捷键：macOS Cmd+Backspace / Windows Delete，与文件列表保持一致
+		if tMod, tKey := trashShortcut(); back.OverlayShortcut(tMod, tKey) {
+			v.state.TrashCurrentImageViewerImage()
+		}
 
 		back.Children(func() {
 			ui.Column(c.Key("image-viewer-panel")).
@@ -311,6 +315,13 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 
 				if viewerHeaderIconButton(c.Key("img-info-btn"), pal, icons.InfoCircle, i18n.T(lang, i18n.ImgViewerInfo), false, sess.ShowInfo, true) {
 					v.state.ToggleImageViewerInfo()
+				}
+
+				// 删除仅在可回收目录提供；废纸篓/回收站内隐藏（禁止对回收站内条目再次移入回收站）
+				if pane := v.state.ActivePane(); pane == nil || !pane.IsTrash() {
+					if viewerHeaderIconButton(c.Key("img-trash-btn"), pal, icons.Trash, i18n.T(lang, i18n.MenuMoveToTrash), sess.TrashingPath != "", false, true) {
+						v.state.TrashCurrentImageViewerImage()
+					}
 				}
 
 				if viewerHeaderIconButton(c.Key("img-close-btn"), pal, icons.Close, i18n.T(lang, i18n.Close), false, false, true) {
@@ -506,7 +517,7 @@ func (v *AppView) renderStageNavButton(c *ui.Context, pal *theme.Palette, isPrev
 		Top(topY).
 		Width(viewerStageNavSize).
 		Height(viewerStageNavSize).
-		Radius(viewerStageNavSize / 2).
+		Radius(viewerStageNavSize/2).
 		Center().
 		Cursor(ui.CursorPointer).
 		Background(pal.ShellBg.Alpha(0.88)).
@@ -720,14 +731,16 @@ func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, 
 						Gap(14).
 						AlignItems(ui.Stretch).
 						Children(func() {
-							// 1. 文件名标题
+							// 1. 文件名标题：单行中间省略，超长文件名不换行挤压下方指标卡
 							if meta.Name != "" {
 								ui.Text(c, meta.Name).
 									FontSize(13).
 									FontWeight(600).
 									TextColor(pal.TextPrimary).
 									FillWidth().
-									MinWidth(0)
+									MinWidth(0).
+									SingleLine().
+									TruncateMiddle()
 							}
 
 							// 2. 顶部核心三要素摘要卡（格式 / 分辨率 / 大小）
