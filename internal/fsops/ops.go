@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 )
 
 var (
@@ -161,21 +162,230 @@ func DetectNameConflicts(sources []string, destDir string) []string {
 	return conflicts
 }
 
-// CopyOrMove 将 sources 复制或移动到 destDir（默认保留两者自动避让同名）。
-func CopyOrMove(ctx context.Context, sources []string, destDir string, cut bool) ([]string, error) {
-	return CopyOrMoveWithPolicy(ctx, sources, destDir, cut, ConflictKeepBoth)
+// TransferPhase 表示复制/移动任务的当前阶段。
+type TransferPhase uint8
+
+const (
+	TransferPhasePreparing TransferPhase = iota // 正在预统计待拷贝目录与文件总大小
+	TransferPhaseRunning                        // 正在执行文件拷贝或移动
+)
+
+// TransferProgress 描述一次复制或移动操作的实时进度快照。
+type TransferProgress struct {
+	Phase       TransferPhase
+	CurrentName string // 当前正在处理的文件或目录基名
+	DoneBytes   int64  // 已完成拷贝字节数
+	TotalBytes  int64  // 预估总字节数（<=0 表示尚未确定或纯空文件/符号链接）
+	DoneItems   int    // 已完成文件/符号链接数
+	TotalItems  int    // 预估总文件/符号链接数
 }
 
-// CopyOrMoveWithPolicy 按指定同名冲突策略将 sources 复制或移动到 destDir：
+// transferProgressMinInterval 控制流式拷贝期间进度回调的最小上报间隔，
+// 避免每写入 64KB 就触发一次 UI 唤醒而拖慢高速磁盘吞吐。
+const transferProgressMinInterval = 60 * time.Millisecond
+
+type transferReporter struct {
+	fn       func(TransferProgress)
+	state    TransferProgress
+	measured bool
+	lastEmit time.Time
+}
+
+func (r *transferReporter) emit(force bool) {
+	if r == nil || r.fn == nil {
+		return
+	}
+	now := time.Now()
+	if !force && !r.lastEmit.IsZero() && now.Sub(r.lastEmit) < transferProgressMinInterval {
+		return
+	}
+	r.lastEmit = now
+	r.fn(r.state)
+}
+
+func (r *transferReporter) addBytes(n int64) {
+	if r == nil || r.fn == nil || n <= 0 {
+		return
+	}
+	r.state.DoneBytes += n
+	r.emit(false)
+}
+
+func (r *transferReporter) startEntry(name string) {
+	if r == nil || r.fn == nil {
+		return
+	}
+	r.state.Phase = TransferPhaseRunning
+	r.state.CurrentName = name
+	r.emit(false)
+}
+
+func (r *transferReporter) finishEntry() {
+	if r == nil || r.fn == nil {
+		return
+	}
+	r.state.DoneItems++
+	r.emit(false)
+}
+
+// ensureMeasured 仅在真正需要流式拷贝前按需统计剩余条目的总字节数与总文件数：
+// 若剩余条目全为普通文件/符号链接则直接通过 Lstat 瞬时汇总；仅含目录时才发出 Preparing 阶段并递归遍历。
+// 同卷移动（os.Rename）不会触发此函数，从而避免把毫秒级移动拖成目录遍历。
+func (r *transferReporter) ensureMeasured(ctx context.Context, sources []string, cleanDest string, cut bool, policy ConflictPolicy) error {
+	if r == nil || r.fn == nil || r.measured {
+		return nil
+	}
+	r.measured = true
+
+	var (
+		hasDir     bool
+		firstDir   string
+		totalBytes int64
+		totalItems int
+	)
+
+	for _, src := range sources {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		cleanSrc := filepath.Clean(src)
+		sameDir := filepath.Dir(cleanSrc) == cleanDest
+		if cut && sameDir {
+			continue
+		}
+		if !sameDir && policy == ConflictSkip {
+			if _, err := os.Lstat(filepath.Join(cleanDest, filepath.Base(cleanSrc))); err == nil {
+				continue
+			}
+		}
+		info, err := os.Lstat(cleanSrc)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			if isSubPath(cleanDest, cleanSrc) {
+				continue
+			}
+			hasDir = true
+			if firstDir == "" {
+				firstDir = filepath.Base(cleanSrc)
+			}
+		} else {
+			totalItems++
+			if info.Mode()&os.ModeSymlink == 0 {
+				totalBytes += info.Size()
+			}
+		}
+	}
+
+	if hasDir {
+		r.state.Phase = TransferPhasePreparing
+		r.state.CurrentName = firstDir
+		r.emit(true)
+
+		for _, src := range sources {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			cleanSrc := filepath.Clean(src)
+			sameDir := filepath.Dir(cleanSrc) == cleanDest
+			if cut && sameDir {
+				continue
+			}
+			if !sameDir && policy == ConflictSkip {
+				if _, err := os.Lstat(filepath.Join(cleanDest, filepath.Base(cleanSrc))); err == nil {
+					continue
+				}
+			}
+			info, err := os.Lstat(cleanSrc)
+			if err != nil || !info.IsDir() || isSubPath(cleanDest, cleanSrc) {
+				continue
+			}
+			if err := measureDirRecursive(ctx, cleanSrc, &totalBytes, &totalItems, r); err != nil {
+				return err
+			}
+		}
+	}
+
+	r.state.Phase = TransferPhaseRunning
+	r.state.TotalBytes = totalBytes
+	r.state.TotalItems = totalItems
+	if r.state.CurrentName == "" && len(sources) > 0 {
+		r.state.CurrentName = filepath.Base(filepath.Clean(sources[0]))
+	}
+	r.emit(true)
+	return nil
+}
+
+func measureDirRecursive(ctx context.Context, dir string, totalBytes *int64, totalItems *int, rep *transferReporter) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		// 统计阶段忽略单个无权限子目录，交由真实拷贝阶段按原有语义报错
+		return nil
+	}
+	for _, de := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		childPath := filepath.Join(dir, de.Name())
+		info, err := os.Lstat(childPath)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			if err := measureDirRecursive(ctx, childPath, totalBytes, totalItems, rep); err != nil {
+				return err
+			}
+			continue
+		}
+		*totalItems++
+		if info.Mode()&os.ModeSymlink == 0 {
+			*totalBytes += info.Size()
+		}
+		// 大目录统计期间定期节流刷新准备态，保持取消响应与界面活性
+		rep.state.TotalBytes = *totalBytes
+		rep.state.TotalItems = *totalItems
+		rep.emit(false)
+	}
+	return nil
+}
+
+// CopyOrMove 将 sources 复制或移动到 destDir（默认保留两者自动避让同名）。
+func CopyOrMove(ctx context.Context, sources []string, destDir string, cut bool) ([]string, error) {
+	return CopyOrMoveWithProgress(ctx, sources, destDir, cut, ConflictKeepBoth, nil)
+}
+
+// CopyOrMoveWithPolicy 按指定同名冲突策略将 sources 复制或移动到 destDir（无进度回调）。
+func CopyOrMoveWithPolicy(ctx context.Context, sources []string, destDir string, cut bool, policy ConflictPolicy) ([]string, error) {
+	return CopyOrMoveWithProgress(ctx, sources, destDir, cut, policy, nil)
+}
+
+// CopyOrMoveWithProgress 按指定同名冲突策略将 sources 复制或移动到 destDir，并通过 onProgress 节流上报进度：
 // 1. 同目录原地复制始终自动追加编号生成副本，同目录剪切直接跳过；
 // 2. 跨目录冲突支持保留两者（UniquePath）、跳过或安全替换（先备后换，避免中途失败损坏原文件）；
-// 3. 拦截把目录复制/移动到自身子目录的非法操作，复用单块 64KB 缓冲区流式拷贝控制峰值内存。
-func CopyOrMoveWithPolicy(ctx context.Context, sources []string, destDir string, cut bool, policy ConflictPolicy) ([]string, error) {
+// 3. 拦截把目录复制/移动到自身子目录的非法操作，复用单块 64KB 缓冲区流式拷贝控制峰值内存；
+// 4. 复制操作在拷贝前汇总总字节数；移动操作优先尝试 os.Rename，仅在跨卷（EXDEV）回退流式拷贝时才统计剩余字节。
+func CopyOrMoveWithProgress(ctx context.Context, sources []string, destDir string, cut bool, policy ConflictPolicy, onProgress func(TransferProgress)) ([]string, error) {
 	cleanDest := filepath.Clean(destDir)
 	created := make([]string, 0, len(sources))
 	buf := make([]byte, 64*1024)
 
-	for _, src := range sources {
+	var rep *transferReporter
+	if onProgress != nil {
+		rep = &transferReporter{fn: onProgress}
+	}
+
+	// 复制模式必然走流式拷贝，提前一次性统计总大小以获得准确百分比
+	if !cut && rep != nil {
+		if err := rep.ensureMeasured(ctx, sources, cleanDest, false, policy); err != nil {
+			return created, err
+		}
+	}
+
+	for i, src := range sources {
 		if err := ctx.Err(); err != nil {
 			return created, err
 		}
@@ -215,7 +425,10 @@ func CopyOrMoveWithPolicy(ctx context.Context, sources []string, destDir string,
 			case policy == ConflictSkip:
 				continue
 			case policy == ConflictReplace:
-				if err := replaceEntrySafe(ctx, cleanSrc, exactTarget, cleanDest, base, info, cut, buf); err != nil {
+				measureRemaining := func() error {
+					return rep.ensureMeasured(ctx, sources[i:], cleanDest, cut, policy)
+				}
+				if err := replaceEntrySafe(ctx, cleanSrc, exactTarget, cleanDest, base, info, cut, buf, rep, measureRemaining); err != nil {
 					return created, err
 				}
 				created = append(created, exactTarget)
@@ -232,9 +445,13 @@ func CopyOrMoveWithPolicy(ctx context.Context, sources []string, destDir string,
 			} else if !isCrossDeviceErr(err) {
 				return created, err
 			}
+			// 跨卷移动首次触发回退时，按需统计剩余条目总字节数
+			if err := rep.ensureMeasured(ctx, sources[i:], cleanDest, true, policy); err != nil {
+				return created, err
+			}
 		}
 
-		if err := copyPathRecursive(ctx, cleanSrc, target, info, buf); err != nil {
+		if err := copyPathRecursive(ctx, cleanSrc, target, info, buf, rep); err != nil {
 			return created, err
 		}
 		if cut {
@@ -244,12 +461,17 @@ func CopyOrMoveWithPolicy(ctx context.Context, sources []string, destDir string,
 		}
 		created = append(created, target)
 	}
+
+	if rep != nil && rep.measured {
+		rep.state.Phase = TransferPhaseRunning
+		rep.emit(true)
+	}
 	return created, nil
 }
 
 // replaceEntrySafe 采用“先准备/暂存备份 -> 原子切换 -> 清理备份”的安全流程替换已有同名项目，
 // 确保拷贝中途出错或空间不足时不会破坏或丢失目标位置原有文件。
-func replaceEntrySafe(ctx context.Context, cleanSrc, exactTarget, cleanDest, base string, info os.FileInfo, cut bool, buf []byte) error {
+func replaceEntrySafe(ctx context.Context, cleanSrc, exactTarget, cleanDest, base string, info os.FileInfo, cut bool, buf []byte, rep *transferReporter, measureRemaining func() error) error {
 	if cleanSrc == exactTarget {
 		return nil
 	}
@@ -266,8 +488,14 @@ func replaceEntrySafe(ctx context.Context, cleanSrc, exactTarget, cleanDest, bas
 			_ = os.Rename(backup, exactTarget)
 			return err
 		}
-		// 跨卷移动：拷贝到目标位置后再删除源与备份；失败时还原备份
-		if err := copyPathRecursive(ctx, cleanSrc, exactTarget, info, buf); err != nil {
+		// 跨卷移动：按需统计剩余字节后拷贝到目标位置，再删除源与备份；失败或取消时还原备份
+		if measureRemaining != nil {
+			if err := measureRemaining(); err != nil {
+				_ = os.Rename(backup, exactTarget)
+				return err
+			}
+		}
+		if err := copyPathRecursive(ctx, cleanSrc, exactTarget, info, buf, rep); err != nil {
 			_ = os.RemoveAll(exactTarget)
 			_ = os.Rename(backup, exactTarget)
 			return err
@@ -282,7 +510,7 @@ func replaceEntrySafe(ctx context.Context, cleanSrc, exactTarget, cleanDest, bas
 
 	// 复制替换：先完整拷贝到同目录临时路径，再交换备份与新文件
 	staging := UniquePath(cleanDest, ".zfm-copy-"+base)
-	if err := copyPathRecursive(ctx, cleanSrc, staging, info, buf); err != nil {
+	if err := copyPathRecursive(ctx, cleanSrc, staging, info, buf, rep); err != nil {
 		_ = os.RemoveAll(staging)
 		return err
 	}
@@ -299,20 +527,30 @@ func replaceEntrySafe(ctx context.Context, cleanSrc, exactTarget, cleanDest, bas
 	return nil
 }
 
-func copyPathRecursive(ctx context.Context, src, dst string, info os.FileInfo, buf []byte) error {
+func copyPathRecursive(ctx context.Context, src, dst string, info os.FileInfo, buf []byte, rep *transferReporter) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	mode := info.Mode()
 	if mode&os.ModeSymlink != 0 {
+		rep.startEntry(filepath.Base(src))
 		linkTarget, err := os.Readlink(src)
 		if err != nil {
 			return err
 		}
-		return os.Symlink(linkTarget, dst)
+		if err := os.Symlink(linkTarget, dst); err != nil {
+			return err
+		}
+		rep.finishEntry()
+		return nil
 	}
 	if !info.IsDir() {
-		return copyFileStream(ctx, src, dst, mode.Perm(), buf)
+		rep.startEntry(filepath.Base(src))
+		if err := copyFileStream(ctx, src, dst, mode.Perm(), buf, rep); err != nil {
+			return err
+		}
+		rep.finishEntry()
+		return nil
 	}
 
 	if err := os.MkdirAll(dst, mode.Perm()); err != nil {
@@ -332,14 +570,14 @@ func copyPathRecursive(ctx context.Context, src, dst string, info os.FileInfo, b
 		if err != nil {
 			return err
 		}
-		if err := copyPathRecursive(ctx, childSrc, childDst, childInfo, buf); err != nil {
+		if err := copyPathRecursive(ctx, childSrc, childDst, childInfo, buf, rep); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func copyFileStream(ctx context.Context, src, dst string, perm os.FileMode, buf []byte) error {
+func copyFileStream(ctx context.Context, src, dst string, perm os.FileMode, buf []byte, rep *transferReporter) error {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
@@ -364,6 +602,7 @@ func copyFileStream(ctx context.Context, src, dst string, perm os.FileMode, buf 
 				_ = os.Remove(dst)
 				return werr
 			}
+			rep.addBytes(int64(n))
 		}
 		if rerr != nil {
 			if errors.Is(rerr, io.EOF) {

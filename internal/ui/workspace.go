@@ -486,6 +486,7 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 	ui.Row(c).
 		Height(statusHeight).
 		Padding(0, 14).
+		Gap(12).
 		AlignItems(ui.Center).
 		Justify(ui.SpaceBetween).
 		Background(pal.SidebarBg).
@@ -493,7 +494,7 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 		BorderColor(pal.Border).
 		Shrink(0).
 		Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				// 拖拽悬停在有效投放目标上时，临时在底栏清晰提示当前是「移动」还是「复制」以及修饰键切换提示（零布局抖动）
 				if v.activeDropHint.Active {
 					actionKey := i18n.DragActionMove
@@ -579,8 +580,11 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 				}
 			})
 
-			// 右侧快捷辅助区：排序下拉弹出按钮 + 隐藏文件开关
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			// 右侧快捷辅助区：进行中传输进度胶囊（点击可展开详情 Popover）+ 排序下拉弹出按钮 + 隐藏文件开关
+			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				if v.renderStatusTransferProgress(c, pal) {
+					verticalDivider(c, pal, 14)
+				}
 				if pane != nil {
 					sortBtn := ui.ButtonBase(c.Key("status-sort")).
 						Height(24).
@@ -588,6 +592,7 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 						Gap(5).
 						Radius(5).
 						AlignItems(ui.Center).
+						Shrink(0).
 						Cursor(ui.CursorPointer).
 						Label(i18n.T(lang, i18n.SortBy)).
 						Tooltip(i18n.T(lang, i18n.SortBy))
@@ -616,6 +621,7 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 					Gap(5).
 					Radius(5).
 					AlignItems(ui.Center).
+					Shrink(0).
 					Cursor(ui.CursorPointer).
 					Label(i18n.T(lang, i18n.HiddenFiles))
 				if hiddenBtn.Hovered() {

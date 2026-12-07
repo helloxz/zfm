@@ -405,13 +405,14 @@ type AppState struct {
 	// 「显示简介 / 属性」弹窗的纯业务会话状态（后台补齐大小、创建时间与权限）
 	Properties PropertiesSession
 
-	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗、同名冲突汇总弹窗与轻量 Toast 通知
+	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗、同名冲突汇总弹窗、进行中传输进度与轻量 Toast 通知
 	Clipboard          ClipboardState
 	cutSet             map[string]struct{} // 已剪切路径集合，供渲染帧 O(1) 判断是否置灰显示
 	DeleteConfirmOpen  bool
 	DeleteConfirmPaths []string
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
 	TransferConflict   TransferConflictState
+	Transfers          []TransferTask // 当前正在后台进行的复制/移动任务快照（主线程只读消费，零锁）
 
 	// 内置弹窗文本编辑器与内置图片查看器纯业务会话状态（不持有 UI 控件）
 	Editor      EditorSession
@@ -427,6 +428,9 @@ type AppState struct {
 	asyncMu              sync.Mutex
 	pending              []loadResult
 	pendingOps           []opResult
+	pendingTransfers     []transferEvent
+	nextTransferID       uint64
+	transferCancels      map[uint64]context.CancelFunc
 	pendingEditor        []editorAsyncResult
 	pendingImageViewer   []imageViewerAsyncResult
 	pendingOpens         []string // 外部应用送来的打开请求，按帧合并后统一建标签页
@@ -1417,6 +1421,8 @@ func (s *AppState) DrainAsync() bool {
 	s.pending = nil
 	ops := s.pendingOps
 	s.pendingOps = nil
+	transferEvs := s.pendingTransfers
+	s.pendingTransfers = nil
 	edResults := s.pendingEditor
 	s.pendingEditor = nil
 	ivResults := s.pendingImageViewer
@@ -1437,6 +1443,10 @@ func (s *AppState) DrainAsync() bool {
 	}
 	for _, ivRes := range ivResults {
 		s.applyImageViewerResult(ivRes)
+		applied = true
+	}
+	if len(transferEvs) > 0 {
+		s.applyTransferEvents(transferEvs)
 		applied = true
 	}
 	for _, op := range ops {

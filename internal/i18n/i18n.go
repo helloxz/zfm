@@ -281,6 +281,17 @@ const (
 	EditorPreviewExit
 	EditorPreviewTooLarge
 	EditorPreviewTooLargeDesc
+	// 复制/移动传输进度：底部状态栏概要与轻量详情浮层。
+	TransferCopyingSingle
+	TransferMovingSingle
+	TransferCopyingMulti
+	TransferMovingMulti
+	TransferMultiSummary
+	TransferPreparing
+	TransferCanceling
+	TransferPopoverTitle
+	TransferCancel
+	ToastTransferCanceled
 	keyCount
 )
 
@@ -550,6 +561,16 @@ var zhTable = [keyCount]string{
 	EditorPreviewExit:           "退出预览",
 	EditorPreviewTooLarge:       "文件过大，暂不支持预览",
 	EditorPreviewTooLargeDesc:   "Markdown 预览上限为 1 MB、1000 行，避免大文件拖慢界面。",
+	TransferCopyingSingle:       "复制 %s 中",
+	TransferMovingSingle:        "移动 %s 中",
+	TransferCopyingMulti:        "复制 %d 个项目中",
+	TransferMovingMulti:         "移动 %d 个项目中",
+	TransferMultiSummary:        "正在传输 %d 项任务",
+	TransferPreparing:           "正在准备…",
+	TransferCanceling:           "正在取消…",
+	TransferPopoverTitle:        "正在传输",
+	TransferCancel:              "取消传输",
+	ToastTransferCanceled:       "已取消传输",
 }
 
 var enTable = [keyCount]string{
@@ -818,6 +839,16 @@ var enTable = [keyCount]string{
 	EditorPreviewExit:           "Exit preview",
 	EditorPreviewTooLarge:       "File too large to preview",
 	EditorPreviewTooLargeDesc:   "Markdown preview is limited to 1 MB and 1000 lines to keep the window responsive.",
+	TransferCopyingSingle:       "Copying %s",
+	TransferMovingSingle:        "Moving %s",
+	TransferCopyingMulti:        "Copying %d items",
+	TransferMovingMulti:         "Moving %d items",
+	TransferMultiSummary:        "%d transfers",
+	TransferPreparing:           "Preparing...",
+	TransferCanceling:           "Canceling...",
+	TransferPopoverTitle:        "Transfers",
+	TransferCancel:              "Cancel transfer",
+	ToastTransferCanceled:       "Transfer canceled",
 }
 
 func init() {

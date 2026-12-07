@@ -268,6 +268,9 @@ type AppView struct {
 	lastAppProbeAt          time.Time
 	editorView              editorViewState
 	imageViewerView         imageViewerViewState
+	transferPopoverOpen     bool
+	transferPopoverScroll   ui.ScrollState
+	visibleTransfersBuf     []core.TransferTask
 	// takeOverConfirm 记录「接管访达打开」的首次确认是否展开（UI 瞬态，不落盘）。
 	takeOverConfirm bool
 	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。

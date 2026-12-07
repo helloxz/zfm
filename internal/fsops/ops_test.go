@@ -195,3 +195,133 @@ func TestDetectNameConflictsAndPolicies(t *testing.T) {
 		}
 	}
 }
+
+func TestCopyOrMoveWithProgress(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.MkdirAll(filepath.Join(srcDir, "bundle", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	payloadA := make([]byte, 128*1024+13)
+	payloadB := make([]byte, 96*1024+7)
+	for i := range payloadA {
+		payloadA[i] = byte(i % 251)
+	}
+	for i := range payloadB {
+		payloadB[i] = byte((i * 7) % 251)
+	}
+	fileA := filepath.Join(srcDir, "bundle", "a.bin")
+	fileB := filepath.Join(srcDir, "bundle", "sub", "b.bin")
+	if err := os.WriteFile(fileA, payloadA, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fileB, payloadB, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 目录复制：应上报 Preparing -> Running 阶段，并在结束时达到精确的总字节与总文件数
+	var events []TransferProgress
+	copied, err := CopyOrMoveWithProgress(
+		context.Background(),
+		[]string{filepath.Join(srcDir, "bundle")},
+		dstDir,
+		false,
+		ConflictKeepBoth,
+		func(p TransferProgress) {
+			events = append(events, p)
+		},
+	)
+	if err != nil || len(copied) != 1 {
+		t.Fatalf("CopyOrMoveWithProgress dir failed: copied=%v err=%v", copied, err)
+	}
+	if len(events) < 2 {
+		t.Fatalf("expected at least 2 progress events, got %d", len(events))
+	}
+	if events[0].Phase != TransferPhasePreparing {
+		t.Fatalf("expected first phase TransferPhasePreparing for dir copy, got %v", events[0].Phase)
+	}
+	last := events[len(events)-1]
+	wantBytes := int64(len(payloadA) + len(payloadB))
+	if last.Phase != TransferPhaseRunning || last.TotalBytes != wantBytes || last.DoneBytes != wantBytes {
+		t.Fatalf("unexpected final byte progress: got %+v, want %d/%d", last, wantBytes, wantBytes)
+	}
+	if last.TotalItems != 2 || last.DoneItems != 2 {
+		t.Fatalf("unexpected final item progress: got %d/%d, want 2/2", last.DoneItems, last.TotalItems)
+	}
+
+	// 2. 同卷移动目录：走 os.Rename 瞬时完成，不得多余触发目录预统计遍历
+	var moveEvents []TransferProgress
+	moved, err := CopyOrMoveWithProgress(
+		context.Background(),
+		[]string{filepath.Join(srcDir, "bundle")},
+		filepath.Join(root, "moved_dst"),
+		true,
+		ConflictKeepBoth,
+		func(p TransferProgress) {
+			moveEvents = append(moveEvents, p)
+		},
+	)
+	if err != nil {
+		// 先创建目标目录再重试
+		if mkErr := os.MkdirAll(filepath.Join(root, "moved_dst"), 0o755); mkErr != nil {
+			t.Fatal(mkErr)
+		}
+		moveEvents = nil
+		moved, err = CopyOrMoveWithProgress(
+			context.Background(),
+			[]string{filepath.Join(srcDir, "bundle")},
+			filepath.Join(root, "moved_dst"),
+			true,
+			ConflictKeepBoth,
+			func(p TransferProgress) {
+				moveEvents = append(moveEvents, p)
+			},
+		)
+	}
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("same-volume move failed: moved=%v err=%v", moved, err)
+	}
+	if len(moveEvents) != 0 {
+		t.Fatalf("expected same-volume os.Rename move to skip directory walk, got %d events", len(moveEvents))
+	}
+}
+
+func TestCopyOrMoveWithProgressCancelCleansUpPartialFile(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	bigSrc := filepath.Join(srcDir, "big.bin")
+	if err := os.WriteFile(bigSrc, make([]byte, 512*1024), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 预置同名旧目标文件，验证安全替换中途取消时原文件完好还原
+	existingDst := filepath.Join(dstDir, "big.bin")
+	if err := os.WriteFile(existingDst, []byte("original-intact"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := CopyOrMoveWithProgress(ctx, []string{bigSrc}, dstDir, false, ConflictReplace, func(p TransferProgress) {
+		cancel()
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	got, readErr := os.ReadFile(existingDst)
+	if readErr != nil || string(got) != "original-intact" {
+		t.Fatalf("expected original target intact after cancel, got %q err=%v", string(got), readErr)
+	}
+}

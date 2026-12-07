@@ -460,8 +460,29 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 		}
 	}
 
-	created, err := fsops.CopyOrMoveWithPolicy(context.Background(), sources, destDir, move, policy)
+	taskID, ctx, finishTask := s.beginTransferTask(sources, destDir, move)
+	defer finishTask()
+
+	speedTracker := newTransferSpeedTracker()
+	created, err := fsops.CopyOrMoveWithProgress(ctx, sources, destDir, move, policy, func(prog fsops.TransferProgress) {
+		var speed float64
+		if prog.Phase == fsops.TransferPhaseRunning {
+			speed = speedTracker.Sample(prog.DoneBytes)
+		}
+		s.updateTransferTask(taskID, prog, speed)
+	})
+	finishTask()
+
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			s.enqueueOpResult(opResult{
+				paneID:      destPaneID,
+				refreshDirs: dirs,
+				selectPaths: created,
+				toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastTransferCanceled), Desc: formatCountDesc(lang, sources)},
+			})
+			return
+		}
 		s.enqueueOpResult(opResult{
 			paneID:      destPaneID,
 			refreshDirs: dirs,
