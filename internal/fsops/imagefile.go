@@ -104,6 +104,7 @@ type ImageMeta struct {
 	Height          int
 	RenderedWidth   int
 	RenderedHeight  int
+	ShortDimsText   string // 精简宽高文案，如 "1376 × 768"
 	DimensionsText  string
 	AspectRatioText string
 	ColorModel      string
@@ -185,6 +186,7 @@ func LoadPreviewImage(ctx context.Context, path string) (*ImageFileData, error) 
 		meta.Width, meta.Height = meta.Height, meta.Width
 	}
 	if meta.Width > 0 && meta.Height > 0 {
+		meta.ShortDimsText = fmt.Sprintf("%d × %d", meta.Width, meta.Height)
 		meta.DimensionsText = formatDimensions(meta.Width, meta.Height)
 		meta.AspectRatioText = formatAspectRatio(meta.Width, meta.Height)
 	}

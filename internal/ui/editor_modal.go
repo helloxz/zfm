@@ -186,8 +186,9 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 	}
 
 	// 使用 ui.Overlay + Modal 替代默认 ui.Modal：
-	// 1. 不劫持 Escape，确保编辑器查找栏/选区/多光标可正常消费 Escape；
-	// 2. 点击遮罩不会误丢编辑内容，关闭统一走按钮或 Cmd/Ctrl+W 并触发未保存确认。
+	// 1. Escape 仍由编辑器自身优先消费（查找/替换栏、选区、多光标、补全弹窗、状态栏菜单），
+	//    只有编辑器没有可取消对象时才由 OverlayShortcut 兜底关闭弹窗；
+	// 2. 点击遮罩（弹窗外部）同样请求关闭，但未保存修改统一先弹确认框，不会直接丢内容。
 	ui.Overlay(c, func() {
 		back := ui.Box(c.Key("text-editor-backdrop")).
 			Absolute().
@@ -196,18 +197,12 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 			Background(ui.RGBA(0, 0, 0, 0.48)).
 			Modal()
 
-		// 弹窗级快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+W 请求关闭（无二次确认弹窗时生效）
-		if !ed.unsavedConfirm {
-			if back.OverlayShortcut(ui.Cmd, ui.KeyS) {
-				v.triggerEditorSave(false)
-			}
-			if back.OverlayShortcut(ui.Cmd, ui.KeyW) {
-				v.requestCloseEditor()
-			}
-		}
-
+		// 弹窗级快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+W 与 Esc 请求关闭（无二次确认弹窗时生效）。
+		// Esc 会先经过编辑器及其上层菜单，只有它们没有消费时才会送达这里。
+		// 放在面板构建之后执行，避免关闭当帧因 Buffer 已释放而闪出加载态。
+		var panel ui.Element
 		back.Children(func() {
-			ui.Column(c.Key("text-editor-panel")).
+			panel = ui.Column(c.Key("text-editor-panel")).
 				Width(modalW).
 				Height(modalH).
 				Radius(10).
@@ -222,6 +217,24 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 					v.renderEditorStatusBar(c, pal, sess, ed, dirty)
 				})
 		})
+
+		if !ed.unsavedConfirm {
+			if back.OverlayShortcut(ui.Cmd, ui.KeyS) {
+				v.triggerEditorSave(false)
+			}
+			if back.OverlayShortcut(ui.Cmd, ui.KeyW) {
+				v.requestCloseEditor()
+			}
+			if back.OverlayShortcut(0, ui.KeyEscape) {
+				v.requestCloseEditor()
+			}
+		}
+
+		// 点击弹窗外部（遮罩）请求关闭，与 Esc 行为一致：有未保存修改时先弹确认框。
+		// 用面板的 PressedOutside 判断，面板内空白与挂在面板上的胶囊菜单都不算外部。
+		if !ed.unsavedConfirm && panel.PressedOutside() {
+			v.requestCloseEditor()
+		}
 	})
 
 	// 未保存更改二次确认框（置于编辑器弹窗之上）
@@ -307,7 +320,7 @@ func (v *AppView) renderEditorHeader(c *ui.Context, pal *theme.Palette, sess *co
 				}
 			})
 
-			// 右侧：查找替换按钮 + 保存按钮 + 关闭按钮
+			// 右侧：查找 + 保存 + 关闭，统一为 28×28 图标按钮，风格与尺寸完全一致
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				findDisabled := sess.Loading || ed.state == nil
 				if iconButton(c.Key("editor-find-btn"), pal, icons.Search, i18n.T(lang, i18n.EditorFind), 28, findDisabled) {
@@ -320,33 +333,7 @@ func (v *AppView) renderEditorHeader(c *ui.Context, pal *theme.Palette, sess *co
 					if sess.Saving {
 						saveLabel = i18n.T(lang, i18n.EditorSaving)
 					}
-					saveBtn := ui.ButtonBase(c.Key("editor-save-btn")).
-						Height(28).
-						Padding(0, 10).
-						Gap(5).
-						Radius(6).
-						AlignItems(ui.Center).
-						Justify(ui.Center).
-						Shrink(0).
-						Disabled(!canSave).
-						Label(saveLabel).
-						Tooltip(saveLabel)
-
-					fg := pal.TextMuted
-					if canSave {
-						saveBtn.Cursor(ui.CursorPointer).Background(pal.Accent)
-						if saveBtn.Hovered() {
-							saveBtn.Background(pal.AccentHover)
-						}
-						fg = pal.AccentText
-					} else {
-						saveBtn.Background(pal.SurfaceBg).Border(1, pal.Border).Opacity(0.55)
-					}
-					saveBtn.Children(func() {
-						ui.Icon(c, icons.Get(icons.Save)).FontSize(13).TextColor(fg)
-						ui.Text(c, saveLabel).FontSize(12).FontWeight(500).TextColor(fg).SingleLine()
-					})
-					if canSave && saveBtn.Clicked() {
+					if editorSaveButton(c.Key("editor-save-btn"), pal, saveLabel, !canSave) {
 						v.triggerEditorSave(false)
 					}
 				}
@@ -356,6 +343,39 @@ func (v *AppView) renderEditorHeader(c *ui.Context, pal *theme.Palette, sess *co
 				}
 			})
 		})
+}
+
+// editorSaveButton 渲染顶栏保存按钮：与左侧查找按钮同尺寸同风格（28×28、无底色、悬停浅灰），
+// 仅在有未保存修改时用强调色点亮图标，避免与查找按钮产生视觉割裂。
+func editorSaveButton(c *ui.Context, pal *theme.Palette, label string, disabled bool) bool {
+	btn := ui.ButtonBase(c).
+		Width(28).
+		Height(28).
+		Radius(6).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Shrink(0).
+		Label(label).
+		Tooltip(label).
+		Disabled(disabled)
+
+	fg := pal.Accent
+	if disabled {
+		fg = pal.TextMuted
+		btn.Opacity(0.42)
+	} else {
+		btn.Cursor(ui.CursorPointer)
+		if btn.Pressed() {
+			btn.Background(pal.SurfaceActive)
+		} else if btn.Hovered() {
+			btn.Background(pal.SurfaceHover)
+		}
+	}
+
+	btn.Children(func() {
+		ui.Icon(c, icons.Get(icons.Save)).FontSize(14).TextColor(fg)
+	})
+	return !disabled && btn.Clicked()
 }
 
 // renderEditorBody 渲染加载态或 MyGo 原生代码编辑器主视图。

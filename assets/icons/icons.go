@@ -64,6 +64,7 @@ const (
 	Executable
 	InfoCircle
 	LayoutSidebar
+	Copy
 	iconCount
 )
 
@@ -115,6 +116,7 @@ var fileNames = [iconCount]string{
 	Executable:    "executable.svg",
 	InfoCircle:    "info-circle.svg",
 	LayoutSidebar: "layout-sidebar.svg",
+	Copy:          "copy.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

@@ -185,3 +185,107 @@ func TestTextEditorModalReadOnlyAndDiscard(t *testing.T) {
 		t.Fatalf("file should remain unchanged after Don't Save, got %q", string(diskBytes))
 	}
 }
+
+// TestTextEditorModalCloseByEscapeAndOutsideClick 验证编辑器弹窗支持 ESC 与点击外部关闭，
+// 且存在未保存修改时必须先经过二次确认，不能直接丢弃内容。
+func TestTextEditorModalCloseByEscapeAndOutsideClick(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "notes.txt")
+	origSrc := "hello\n"
+	if err := os.WriteFile(path, []byte(origSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+	state.ActivePane().SelectedRow = 0
+
+	openEditor := func() {
+		t.Helper()
+		tt.Key(ui.Cmd, ui.KeyE)
+		state.WaitAllAsync()
+		tt.Frame()
+		if !state.Editor.Open || v.editorView.buf == nil {
+			t.Fatal("expected text editor modal opened and loaded")
+		}
+	}
+
+	// 1. 无修改时按 ESC 直接关闭并释放 Buffer
+	openEditor()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if state.Editor.Open || v.editorView.buf != nil || v.editorView.state != nil {
+		t.Fatal("expected ESC to close clean editor and release buffer")
+	}
+
+	// 2. 无修改时点击弹窗外部（遮罩）同样直接关闭
+	openEditor()
+	tt.ClickAt(8, 8)
+	tt.Frame()
+	if state.Editor.Open {
+		t.Fatal("expected outside click to close clean editor")
+	}
+
+	// 3. 有未保存修改时，ESC 先弹确认框而不是直接丢弃
+	openEditor()
+	v.editorView.buf.Edit(editor.Edit{Start: 0, End: 0, Text: "draft\n"})
+	tt.Frame()
+	if !v.editorView.isDirty(&state.Editor) {
+		t.Fatal("expected editor dirty after edit")
+	}
+	saveSnapshot(t, tt, "editor_modal_dirty_save_icon.png")
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !state.Editor.Open || !v.editorView.unsavedConfirm {
+		t.Fatal("expected unsaved confirm on ESC with dirty editor")
+	}
+	// 取消后回到编辑器，内容仍在
+	if err := tt.Click(i18n.T(state.Lang, i18n.Cancel)); err != nil {
+		t.Fatalf("click cancel in unsaved confirm modal: %v", err)
+	}
+	tt.Frame()
+	if v.editorView.unsavedConfirm || !state.Editor.Open {
+		t.Fatal("expected editor kept open after cancel")
+	}
+
+	// 4. 有未保存修改时，点击外部同样先弹确认框；选择“不保存”后关闭且磁盘不变
+	tt.ClickAt(8, 8)
+	tt.Frame()
+	if !v.editorView.unsavedConfirm {
+		t.Fatal("expected unsaved confirm on outside click with dirty editor")
+	}
+	if err := tt.Click(i18n.T(state.Lang, i18n.EditorDontSave)); err != nil {
+		t.Fatalf("click Don't Save in unsaved confirm modal: %v", err)
+	}
+	tt.Frame()
+	if state.Editor.Open || v.editorView.buf != nil {
+		t.Fatal("expected editor closed and released after discard")
+	}
+	if got, _ := os.ReadFile(path); string(got) != origSrc {
+		t.Fatalf("file changed after discard: %q", string(got))
+	}
+
+	// 5. 顶栏保存按钮为 28×28 图标按钮：有修改时可点击落盘且不关闭弹窗
+	openEditor()
+	v.editorView.buf.Edit(editor.Edit{Start: 0, End: 0, Text: "saved\n"})
+	tt.Frame()
+	if err := tt.Click(i18n.T(state.Lang, i18n.EditorSave)); err != nil {
+		t.Fatalf("click header save icon button: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if v.editorView.isDirty(&state.Editor) {
+		t.Fatal("expected dirty cleared after clicking save icon button")
+	}
+	if !state.Editor.Open {
+		t.Fatal("expected save icon button to keep editor open")
+	}
+	if got, _ := os.ReadFile(path); string(got) != "saved\n"+origSrc {
+		t.Fatalf("unexpected saved content: %q", string(got))
+	}
+}

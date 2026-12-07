@@ -16,8 +16,9 @@ import (
 
 const (
 	viewerHeaderHeight  float32 = 44
+	viewerFooterHeight  float32 = 30
 	viewerSidebarWidth  float32 = 128
-	viewerInfoWidth     float32 = 268
+	viewerInfoWidth     float32 = 276
 	viewerStagePadding  float32 = 28
 	viewerStageNavSize  float32 = 36
 	viewerHeaderBtnSize float32 = 28
@@ -47,10 +48,13 @@ type imageViewerViewState struct {
 	listState    ui.ListState
 	infoScroll   ui.ScrollState
 
-	// 预格式化计数文本缓存，避免每帧 fmt.Sprintf 分配。
-	cachedIndex   int
-	cachedTotal   int
-	cachedCounter string
+	// 预格式化状态栏文本缓存，避免每帧 fmt.Sprintf / strings.Join 分配。
+	cachedIndex     int
+	cachedTotal     int
+	cachedCounter   string
+	cachedMetaVer   uint64
+	cachedMetaIdx   int
+	cachedStatusRHS string
 }
 
 func (iv *imageViewerViewState) reset() {
@@ -62,6 +66,9 @@ func (iv *imageViewerViewState) reset() {
 	iv.cachedIndex = -1
 	iv.cachedTotal = -1
 	iv.cachedCounter = ""
+	iv.cachedMetaVer = 0
+	iv.cachedMetaIdx = -1
+	iv.cachedStatusRHS = ""
 }
 
 func (iv *imageViewerViewState) counterText(index, total int) string {
@@ -75,6 +82,31 @@ func (iv *imageViewerViewState) counterText(index, total int) string {
 	iv.cachedTotal = total
 	iv.cachedCounter = fmt.Sprintf("%d / %d", index+1, total)
 	return iv.cachedCounter
+}
+
+func (iv *imageViewerViewState) footerSummaryText(sess *core.ImageViewerSession) string {
+	if iv.cachedMetaVer == sess.ImageVersion && iv.cachedMetaIdx == sess.Index {
+		return iv.cachedStatusRHS
+	}
+	iv.cachedMetaVer = sess.ImageVersion
+	iv.cachedMetaIdx = sess.Index
+
+	var parts [3]string
+	n := 0
+	if sess.Meta.DimensionsText != "" {
+		parts[n] = sess.Meta.DimensionsText
+		n++
+	}
+	if sess.Meta.FileSizeText != "" {
+		parts[n] = sess.Meta.FileSizeText
+		n++
+	}
+	if sess.Meta.Format != "" {
+		parts[n] = sess.Meta.Format
+		n++
+	}
+	iv.cachedStatusRHS = strings.Join(parts[:n], "  ·  ")
+	return iv.cachedStatusRHS
 }
 
 // closeImageViewer 同步关闭 core 会话并立即释放 UI 层主图位图与列表状态，确保零大对象残留。
@@ -133,7 +165,7 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 	if sess.ShowInfo {
 		infoW = viewerInfoWidth
 	}
-	stageHeight := max(modalH-viewerHeaderHeight, viewerMinStageSide)
+	stageHeight := max(modalH-viewerHeaderHeight-viewerFooterHeight, viewerMinStageSide)
 	stageMaxW := clampFloat32(modalW-sidebarW-infoW-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
 	stageMaxH := clampFloat32(stageHeight-viewerStagePadding*2, viewerMinStageSide, viewerMaxStageImage)
 
@@ -177,7 +209,7 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 				Clip().
 				AlignItems(ui.Stretch).
 				Children(func() {
-					v.renderImageViewerHeader(c, pal, sess, iv, showSidebar)
+					v.renderImageViewerHeader(c, pal, sess, showSidebar)
 
 					ui.Row(c).
 						Grow(1).
@@ -192,13 +224,15 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 								v.renderImageViewerInfoPanel(c, pal, sess, iv)
 							}
 						})
+
+					v.renderImageViewerFooter(c, pal, sess, iv)
 				})
 		})
 	})
 }
 
-// renderImageViewerHeader 渲染顶部工具栏：极简扁平图标统一对齐（缩略图切换、文件名/计数、上下张、打开方式、Info、关闭）。
-func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState, showSidebar bool) {
+// renderImageViewerHeader 渲染顶部工具栏：左侧仅保留折叠图标与纯净文件名（杜绝字号混排错位），右侧为统一扁平图标组。
+func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, showSidebar bool) {
 	lang := v.state.Lang
 	title := sess.Meta.Name
 	if title == "" {
@@ -216,7 +250,7 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 		BorderColor(pal.Border).
 		Shrink(0).
 		Children(func() {
-			// 左侧：扁平缩略图栏开关（无默认/悬停背景框）+ 纯净文件名 + 序号与分辨率
+			// 左侧：扁平缩略图栏开关（无默认/悬停背景框）+ 纯净文件名
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Clip().Children(func() {
 				if len(sess.Items) > 1 {
 					if viewerHeaderIconButton(c.Key("img-toggle-sidebar"), pal, icons.LayoutSidebar, i18n.T(lang, i18n.ImgViewerToggleThumbs), false, showSidebar, false) {
@@ -230,23 +264,8 @@ func (v *AppView) renderImageViewerHeader(c *ui.Context, pal *theme.Palette, ses
 					TextColor(pal.TextPrimary).
 					SingleLine().
 					TruncateMiddle().
+					Grow(1).
 					MinWidth(0)
-
-				if len(sess.Items) > 1 {
-					ui.Text(c, iv.counterText(sess.Index, len(sess.Items))).
-						FontSize(11).
-						TextColor(pal.TextSecondary).
-						SingleLine().
-						Shrink(0)
-				}
-
-				if sess.Meta.Width > 0 && sess.Meta.Height > 0 && sess.Meta.DimensionsText != "" {
-					ui.Text(c, sess.Meta.DimensionsText).
-						FontSize(11).
-						TextColor(pal.TextMuted).
-						SingleLine().
-						Shrink(0)
-				}
 			})
 
 			// 右侧：统一 28×28 扁平图标按钮组（上一张/下一张 | 打开方式 | Info | 关闭）
@@ -636,7 +655,47 @@ func (v *AppView) renderImageViewerNotice(c *ui.Context, pal *theme.Palette, ses
 		})
 }
 
-// renderImageViewerInfoPanel 渲染右侧轻量图片详细信息抽屉（基础属性 + MIME/分辨率 + EXIF）。
+// renderImageViewerFooter 渲染底部极简状态条：统一 11px 字号水平对齐，承载序号计数与分辨率/大小/格式摘要。
+func (v *AppView) renderImageViewerFooter(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState) {
+	counter := ""
+	if len(sess.Items) > 1 {
+		counter = iv.counterText(sess.Index, len(sess.Items))
+	}
+	summary := iv.footerSummaryText(sess)
+
+	ui.Row(c).
+		Height(viewerFooterHeight).
+		Padding(0, 14).
+		Gap(12).
+		AlignItems(ui.Center).
+		Justify(ui.SpaceBetween).
+		Background(pal.ShellBg).
+		BorderWidth(1, 0, 0, 0).
+		BorderColor(pal.Border).
+		Shrink(0).
+		Children(func() {
+			ui.Text(c, counter).
+				FontSize(11).
+				TextColor(pal.TextSecondary).
+				SingleLine().
+				Shrink(0)
+
+			ui.Text(c, summary).
+				FontSize(11).
+				TextColor(pal.TextMuted).
+				SingleLine().
+				TruncateMiddle().
+				MinWidth(0)
+		})
+}
+
+type infoKV struct {
+	label string
+	value string
+}
+
+// renderImageViewerInfoPanel 渲染原生 Inspector 风格的右侧图片详细信息抽屉：
+// 顶部文件名 + 核心三要素指标卡 + 左右键值分组卡（基本信息 / 路径一键复制 / EXIF 拍摄参数）。
 func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState) {
 	lang := v.state.Lang
 	meta := sess.Meta
@@ -661,45 +720,154 @@ func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, 
 						Gap(14).
 						AlignItems(ui.Stretch).
 						Children(func() {
-							// 1. 基本信息分组
-							renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerInfoBasic))
-							ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldName), meta.Name)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldFormat), meta.Format)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldMIME), meta.MIMEType)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldDimensions), meta.DimensionsText)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldAspect), meta.AspectRatioText)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldColor), meta.ColorModel)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldSize), meta.FileSizeText)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldModified), meta.ModTimeText)
-								renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldPath), meta.Path)
-							})
+							// 1. 文件名标题
+							if meta.Name != "" {
+								ui.Text(c, meta.Name).
+									FontSize(13).
+									FontWeight(600).
+									TextColor(pal.TextPrimary).
+									FillWidth().
+									MinWidth(0)
+							}
 
-							// 分割线
-							ui.Box(c).FillWidth().Height(1).Background(pal.Border)
-
-							// 2. EXIF 拍摄信息分组
-							renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerInfoExif))
-							if !exif.HasDetails() {
-								ui.Text(c, i18n.T(lang, i18n.ImgViewerInfoNoExif)).
-									FontSize(11).
-									TextColor(pal.TextMuted)
-							} else {
-								camera := formatCameraName(exif.Make, exif.Model)
-								orientText := formatOrientationLabel(lang, exif.Orientation)
-								ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldTakenAt), exif.DateTimeOriginal)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldCamera), camera)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldLens), exif.LensModel)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldFocal), exif.FocalLength)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldAperture), exif.FNumber)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldShutter), exif.ExposureTime)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldISO), exif.ISO)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldOrientation), orientText)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldSoftware), exif.Software)
-									renderInfoRow(c, pal, i18n.T(lang, i18n.ImgViewerFieldGPS), exif.GPSCoords)
+							// 2. 顶部核心三要素摘要卡（格式 / 分辨率 / 大小）
+							if meta.Format != "" || meta.ShortDimsText != "" || meta.FileSizeText != "" {
+								ui.Row(c).Gap(6).FillWidth().AlignItems(ui.Stretch).Children(func() {
+									if meta.Format != "" {
+										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldFormat), meta.Format, 56)
+									}
+									if meta.ShortDimsText != "" {
+										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldDimensions), meta.ShortDimsText, 0)
+									}
+									if meta.FileSizeText != "" {
+										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldSize), meta.FileSizeText, 68)
+									}
 								})
 							}
+
+							// 3. 基本信息左右键值卡片
+							basicRows := []infoKV{
+								{i18n.T(lang, i18n.ImgViewerFieldMIME), meta.MIMEType},
+								{i18n.T(lang, i18n.ImgViewerFieldDimensions), meta.DimensionsText},
+								{i18n.T(lang, i18n.ImgViewerFieldAspect), meta.AspectRatioText},
+								{i18n.T(lang, i18n.ImgViewerFieldColor), meta.ColorModel},
+								{i18n.T(lang, i18n.ImgViewerFieldModified), meta.ModTimeText},
+							}
+							ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+								renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerInfoBasic))
+								renderInfoKVCard(c, pal, basicRows)
+							})
+
+							// 4. 所在路径卡片 + 一键复制按钮
+							if meta.Path != "" {
+								ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+									ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+										renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerFieldPath))
+
+										copyLabel := i18n.T(lang, i18n.MenuCopyPath)
+										copyBtn := ui.ButtonBase(c.Key("img-info-copy-path")).
+											Height(22).
+											Padding(0, 6).
+											Gap(4).
+											Radius(5).
+											AlignItems(ui.Center).
+											Justify(ui.Center).
+											Cursor(ui.CursorPointer).
+											Label(copyLabel).
+											Tooltip(copyLabel)
+										fg := pal.TextMuted
+										if copyBtn.Pressed() {
+											copyBtn.Background(pal.SurfaceActive)
+											fg = pal.TextPrimary
+										} else if copyBtn.Hovered() {
+											copyBtn.Background(pal.SurfaceHover)
+											fg = pal.TextPrimary
+										}
+										copyBtn.Children(func() {
+											ui.Icon(c, icons.Get(icons.Copy)).FontSize(12).TextColor(fg)
+											ui.Text(c, copyLabel).FontSize(11).TextColor(fg).SingleLine()
+										})
+										if copyBtn.Clicked() {
+											v.state.CopyPathText([]string{meta.Path})
+											c.AddToast(ui.Toast{Title: i18n.T(lang, i18n.ToastPathCopied), Type: "success"})
+										}
+									})
+
+									ui.Box(c).
+										FillWidth().
+										Padding(8, 10).
+										Radius(8).
+										Background(pal.SurfaceBg).
+										Border(1, pal.Border).
+										Children(func() {
+											ui.Text(c, meta.Path).
+												FontSize(11).
+												TextColor(pal.TextSecondary).
+												FillWidth().
+												MinWidth(0)
+										})
+								})
+							}
+
+							// 5. EXIF 拍摄信息卡片
+							ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
+								renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerInfoExif))
+								if !exif.HasDetails() {
+									ui.Box(c).
+										FillWidth().
+										Padding(12, 10).
+										Radius(8).
+										Background(pal.SurfaceBg).
+										Border(1, pal.Border).
+										Center().
+										Children(func() {
+											ui.Text(c, i18n.T(lang, i18n.ImgViewerInfoNoExif)).
+												FontSize(11).
+												TextColor(pal.TextMuted)
+										})
+									return
+								}
+
+								// 拍摄核心四要素紧凑条（焦距 · 光圈 · 快门 · ISO）
+								telemetry := buildExifTelemetry(exif)
+								if telemetry != "" {
+									ui.Box(c).
+										FillWidth().
+										Padding(8, 10).
+										Radius(8).
+										Background(pal.SurfaceBg).
+										Border(1, pal.Border).
+										Center().
+										Children(func() {
+											ui.Text(c, telemetry).
+												FontSize(11).
+												FontWeight(600).
+												TextColor(pal.TextPrimary).
+												SingleLine().
+												TruncateMiddle()
+										})
+								}
+
+								camera := formatCameraName(exif.Make, exif.Model)
+								orientText := formatOrientationLabel(lang, exif.Orientation)
+								exifRows := []infoKV{
+									{i18n.T(lang, i18n.ImgViewerFieldTakenAt), exif.DateTimeOriginal},
+									{i18n.T(lang, i18n.ImgViewerFieldCamera), camera},
+									{i18n.T(lang, i18n.ImgViewerFieldLens), exif.LensModel},
+									{i18n.T(lang, i18n.ImgViewerFieldOrientation), orientText},
+									{i18n.T(lang, i18n.ImgViewerFieldSoftware), exif.Software},
+									{i18n.T(lang, i18n.ImgViewerFieldGPS), exif.GPSCoords},
+								}
+								if telemetry == "" {
+									exifRows = append(exifRows,
+										infoKV{i18n.T(lang, i18n.ImgViewerFieldFocal), exif.FocalLength},
+										infoKV{i18n.T(lang, i18n.ImgViewerFieldAperture), exif.FNumber},
+										infoKV{i18n.T(lang, i18n.ImgViewerFieldShutter), exif.ExposureTime},
+										infoKV{i18n.T(lang, i18n.ImgViewerFieldISO), exif.ISO},
+									)
+								}
+								renderInfoKVCard(c, pal, exifRows)
+							})
 						})
 				})
 		})
@@ -713,21 +881,114 @@ func renderInfoSectionTitle(c *ui.Context, pal *theme.Palette, title string) {
 		SingleLine()
 }
 
-func renderInfoRow(c *ui.Context, pal *theme.Palette, label, value string) {
-	if value == "" {
-		return
+// renderInfoMetricTile 渲染顶部核心指标摘要格（fixedWidth > 0 时定宽，否则自适应平分剩余空间）。
+func renderInfoMetricTile(c *ui.Context, pal *theme.Palette, label, value string, fixedWidth float32) {
+	tile := ui.Column(c).
+		Padding(7, 6).
+		Gap(2).
+		Radius(8).
+		Background(pal.SurfaceBg).
+		Border(1, pal.Border).
+		AlignItems(ui.Center).
+		Justify(ui.Center)
+	if fixedWidth > 0 {
+		tile.Width(fixedWidth).Shrink(0)
+	} else {
+		tile.Grow(1).MinWidth(0)
 	}
-	ui.Column(c).Gap(2).FillWidth().MinWidth(0).Children(func() {
+	tile.Children(func() {
 		ui.Text(c, label).
-			FontSize(11).
+			FontSize(10).
 			TextColor(pal.TextMuted).
 			SingleLine()
 		ui.Text(c, value).
-			FontSize(12).
+			FontSize(11).
+			FontWeight(600).
 			TextColor(pal.TextPrimary).
-			FillWidth().
-			MinWidth(0)
+			SingleLine().
+			TruncateMiddle()
 	})
+}
+
+// renderInfoKVCard 渲染圆角浅底分组卡片内的左标签右数值键值行。
+func renderInfoKVCard(c *ui.Context, pal *theme.Palette, rows []infoKV) {
+	hasAny := false
+	for _, r := range rows {
+		if r.value != "" {
+			hasAny = true
+			break
+		}
+	}
+	if !hasAny {
+		return
+	}
+
+	ui.Column(c).
+		FillWidth().
+		Radius(8).
+		Background(pal.SurfaceBg).
+		Border(1, pal.Border).
+		Clip().
+		AlignItems(ui.Stretch).
+		Children(func() {
+			rendered := 0
+			for _, r := range rows {
+				if r.value == "" {
+					continue
+				}
+				if rendered > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(pal.Border)
+				}
+				ui.Row(c).
+					FillWidth().
+					Padding(7, 10).
+					Gap(10).
+					AlignItems(ui.Center).
+					Justify(ui.SpaceBetween).
+					Children(func() {
+						ui.Text(c, r.label).
+							FontSize(11).
+							TextColor(pal.TextSecondary).
+							SingleLine().
+							Shrink(0)
+						ui.Text(c, r.value).
+							FontSize(11).
+							FontWeight(500).
+							TextColor(pal.TextPrimary).
+							TextAlign(ui.End).
+							SingleLine().
+							TruncateMiddle().
+							Grow(1).
+							MinWidth(0)
+					})
+				rendered++
+			}
+		})
+}
+
+func buildExifTelemetry(exif fsops.ImageExif) string {
+	var parts [4]string
+	n := 0
+	if exif.FocalLength != "" {
+		parts[n] = exif.FocalLength
+		n++
+	}
+	if exif.FNumber != "" {
+		parts[n] = exif.FNumber
+		n++
+	}
+	if exif.ExposureTime != "" {
+		parts[n] = exif.ExposureTime
+		n++
+	}
+	if exif.ISO != "" {
+		parts[n] = "ISO " + exif.ISO
+		n++
+	}
+	if n < 2 {
+		return ""
+	}
+	return strings.Join(parts[:n], "  ·  ")
 }
 
 // viewerHeaderIconButton 渲染图片查看器顶栏统一尺寸（28×28、15px 图标）的极简扁平按钮：
