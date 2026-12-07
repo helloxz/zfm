@@ -183,11 +183,11 @@ func TestImageThumbCacheGuardsAndExif(t *testing.T) {
 	// 验证 EXIF Orientation=3 (180°) 与 Orientation=8 (逆时针 90°) 像素位置准确
 	src := image.NewNRGBA(image.Rect(0, 0, 4, 2))
 	src.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 0, B: 0, A: 255}) // 左上红点
-	rot3 := applyOrientation(src, 3)
+	rot3 := fsops.ApplyOrientation(src, 3)
 	if got := rot3.NRGBAAt(3, 1); got.R != 255 {
 		t.Fatalf("expected orient=3 moves (0,0) to (3,1), got %+v", got)
 	}
-	rot8 := applyOrientation(src, 8)
+	rot8 := fsops.ApplyOrientation(src, 8)
 	if rot8.Bounds().Dx() != 2 || rot8.Bounds().Dy() != 4 {
 		t.Fatalf("expected orient=8 swaps 4x2 -> 2x4, got %v", rot8.Bounds())
 	}

@@ -1,12 +1,7 @@
 package zfmui
 
 import (
-	"encoding/binary"
 	"image"
-	"image/color"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"io"
 	"os"
 	"sync"
@@ -18,12 +13,11 @@ import (
 )
 
 const (
-	// 单文件体积硬上限（15 MB）：超限图片直接跳过，零读盘成本。
-	maxThumbFileBytes int64 = 15 << 20
-	// 单边像素上限（6000 px）与总像素上限（2500 万像素）：通过 DecodeConfig 头部拦截高像素内存炸弹。
-	maxThumbDimension       = 6000
-	maxThumbPixels    int64 = 25_000_000
-	// 缩略图最大边像素（176 px 对应网格 88×64 预览槽的 2x Retina 清晰度，单张常驻仅 ~80 KB）。
+	// 单文件体积硬上限（15 MB）与像素上限复用 fsops 统一守卫，避免缩略图与查看器标准漂移。
+	maxThumbFileBytes = fsops.MaxPreviewImageBytes
+	maxThumbDimension = fsops.MaxPreviewImageDimension
+	maxThumbPixels    = fsops.MaxPreviewImagePixels
+	// 缩略图最大边像素（176 px 对应网格 88×64 预览槽与查看器左侧缩略图条的 2x Retina 清晰度，单张常驻仅 ~80 KB）。
 	thumbMaxSide    = 176
 	maxCachedThumbs = 256
 	thumbWorkers    = 2
@@ -49,17 +43,11 @@ type cachedThumb struct {
 }
 
 // supportsImageThumb 判断扩展名是否属于纯 Go 原生安全支持的高频光栅图片格式白名单。
-// svg / heic / avif / tiff / ico / raw 等特殊或重型格式直接跳过，回退语义图标。
 func supportsImageThumb(ext string) bool {
-	switch ext {
-	case "jpg", "jpeg", "png", "webp", "gif", "bmp":
-		return true
-	default:
-		return false
-	}
+	return fsops.SupportsBuiltInImageExt(ext)
 }
 
-// imageThumbCache 按视口按需异步生成并 LRU 缓存网格视图图片缩略图：
+// imageThumbCache 按视口按需异步生成并 LRU 缓存图片缩略图（供网格视图与图片查看器左侧缩略图条共享）：
 // 渲染帧仅做 O(1) 内存查表；文件体积校验、分辨率头拦截、EXIF 方向校正与降采样均在有限后台 worker 完成。
 type imageThumbCache struct {
 	onReady   func()
@@ -247,7 +235,7 @@ func decodeThumbnailFile(path, ext string, expectedSize int64) *ui.Bitmap {
 	orient := 1
 	if ext == "jpg" || ext == "jpeg" {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			orient = readJPEGExifOrientation(f)
+			orient = fsops.ReadJPEGExifOrientation(f)
 		}
 	}
 
@@ -260,321 +248,10 @@ func decodeThumbnailFile(path, ext string, expectedSize int64) *ui.Bitmap {
 	}
 
 	// 先降采样成小图再做 EXIF 旋转，大幅降低峰值内存并让原图 src 立即脱离引用便于 GC
-	thumb := scaleDownArea(src, thumbMaxSide)
+	thumb := fsops.ScaleDownArea(src, thumbMaxSide)
 	src = nil
 	if orient > 1 && orient <= 8 {
-		thumb = applyOrientation(thumb, orient)
+		thumb = fsops.ApplyOrientation(thumb, orient)
 	}
 	return ui.NewBitmap(thumb)
-}
-
-// scaleDownArea 使用区域平均（Box/Area Averaging）将原图等比缩小至最大边不超过 maxSide，
-// 相比普通双线性采样在大幅缩小（如 4000px -> 176px）时边缘更干净、无摩尔纹锯齿。
-func scaleDownArea(src image.Image, maxSide int) *image.NRGBA {
-	b := src.Bounds()
-	sw, sh := b.Dx(), b.Dy()
-	if sw <= 0 || sh <= 0 {
-		return image.NewNRGBA(image.Rect(0, 0, 1, 1))
-	}
-
-	dw, dh := sw, sh
-	if sw > maxSide || sh > maxSide {
-		if sw >= sh {
-			dw = maxSide
-			dh = max(sh*maxSide/sw, 1)
-		} else {
-			dh = maxSide
-			dw = max(sw*maxSide/sh, 1)
-		}
-	}
-
-	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
-	switch img := src.(type) {
-	case *image.YCbCr:
-		scaleAreaYCbCr(dst, img, b, sw, sh, dw, dh)
-	case *image.NRGBA:
-		scaleAreaNRGBA(dst, img, b, sw, sh, dw, dh)
-	case *image.RGBA:
-		scaleAreaRGBA(dst, img, b, sw, sh, dw, dh)
-	default:
-		scaleAreaGeneric(dst, src, b, sw, sh, dw, dh)
-	}
-	return dst
-}
-
-func scaleAreaYCbCr(dst *image.NRGBA, src *image.YCbCr, b image.Rectangle, sw, sh, dw, dh int) {
-	for dy := range dh {
-		y0 := b.Min.Y + dy*sh/dh
-		y1 := b.Min.Y + (dy+1)*sh/dh
-		if y1 <= y0 {
-			y1 = y0 + 1
-		}
-		for dx := range dw {
-			x0 := b.Min.X + dx*sw/dw
-			x1 := b.Min.X + (dx+1)*sw/dw
-			if x1 <= x0 {
-				x1 = x0 + 1
-			}
-			var sr, sg, sb, count uint32
-			for sy := y0; sy < y1; sy++ {
-				for sx := x0; sx < x1; sx++ {
-					yi := src.YOffset(sx, sy)
-					ci := src.COffset(sx, sy)
-					r, g, bl := color.YCbCrToRGB(src.Y[yi], src.Cb[ci], src.Cr[ci])
-					sr += uint32(r)
-					sg += uint32(g)
-					sb += uint32(bl)
-					count++
-				}
-			}
-			off := dst.PixOffset(dx, dy)
-			dst.Pix[off] = uint8(sr / count)
-			dst.Pix[off+1] = uint8(sg / count)
-			dst.Pix[off+2] = uint8(sb / count)
-			dst.Pix[off+3] = 255
-		}
-	}
-}
-
-func scaleAreaNRGBA(dst *image.NRGBA, src *image.NRGBA, b image.Rectangle, sw, sh, dw, dh int) {
-	for dy := range dh {
-		y0 := b.Min.Y + dy*sh/dh
-		y1 := b.Min.Y + (dy+1)*sh/dh
-		if y1 <= y0 {
-			y1 = y0 + 1
-		}
-		for dx := range dw {
-			x0 := b.Min.X + dx*sw/dw
-			x1 := b.Min.X + (dx+1)*sw/dw
-			if x1 <= x0 {
-				x1 = x0 + 1
-			}
-			var sr, sg, sb, sa, count uint32
-			for sy := y0; sy < y1; sy++ {
-				rowOff := (sy - src.Rect.Min.Y) * src.Stride
-				for sx := x0; sx < x1; sx++ {
-					off := rowOff + (sx-src.Rect.Min.X)*4
-					a := uint32(src.Pix[off+3])
-					sr += uint32(src.Pix[off]) * a
-					sg += uint32(src.Pix[off+1]) * a
-					sb += uint32(src.Pix[off+2]) * a
-					sa += a
-					count++
-				}
-			}
-			off := dst.PixOffset(dx, dy)
-			avgA := sa / count
-			if sa > 0 {
-				dst.Pix[off] = uint8(sr / sa)
-				dst.Pix[off+1] = uint8(sg / sa)
-				dst.Pix[off+2] = uint8(sb / sa)
-			}
-			dst.Pix[off+3] = uint8(avgA)
-		}
-	}
-}
-
-func scaleAreaRGBA(dst *image.NRGBA, src *image.RGBA, b image.Rectangle, sw, sh, dw, dh int) {
-	for dy := range dh {
-		y0 := b.Min.Y + dy*sh/dh
-		y1 := b.Min.Y + (dy+1)*sh/dh
-		if y1 <= y0 {
-			y1 = y0 + 1
-		}
-		for dx := range dw {
-			x0 := b.Min.X + dx*sw/dw
-			x1 := b.Min.X + (dx+1)*sw/dw
-			if x1 <= x0 {
-				x1 = x0 + 1
-			}
-			var sr, sg, sb, sa, count uint32
-			for sy := y0; sy < y1; sy++ {
-				rowOff := (sy - src.Rect.Min.Y) * src.Stride
-				for sx := x0; sx < x1; sx++ {
-					off := rowOff + (sx-src.Rect.Min.X)*4
-					sr += uint32(src.Pix[off])
-					sg += uint32(src.Pix[off+1])
-					sb += uint32(src.Pix[off+2])
-					sa += uint32(src.Pix[off+3])
-					count++
-				}
-			}
-			off := dst.PixOffset(dx, dy)
-			avgA := sa / count
-			if sa > 0 {
-				dst.Pix[off] = uint8(min(sr*255/sa, 255))
-				dst.Pix[off+1] = uint8(min(sg*255/sa, 255))
-				dst.Pix[off+2] = uint8(min(sb*255/sa, 255))
-			}
-			dst.Pix[off+3] = uint8(avgA)
-		}
-	}
-}
-
-func scaleAreaGeneric(dst *image.NRGBA, src image.Image, b image.Rectangle, sw, sh, dw, dh int) {
-	for dy := range dh {
-		y0 := b.Min.Y + dy*sh/dh
-		y1 := b.Min.Y + (dy+1)*sh/dh
-		if y1 <= y0 {
-			y1 = y0 + 1
-		}
-		for dx := range dw {
-			x0 := b.Min.X + dx*sw/dw
-			x1 := b.Min.X + (dx+1)*sw/dw
-			if x1 <= x0 {
-				x1 = x0 + 1
-			}
-			var sr, sg, sb, sa, count uint64
-			for sy := y0; sy < y1; sy++ {
-				for sx := x0; sx < x1; sx++ {
-					r, g, bl, a := src.At(sx, sy).RGBA()
-					sr += uint64(r)
-					sg += uint64(g)
-					sb += uint64(bl)
-					sa += uint64(a)
-					count++
-				}
-			}
-			off := dst.PixOffset(dx, dy)
-			avgA := sa / count
-			if sa > 0 {
-				dst.Pix[off] = uint8(min((sr*255)/sa, 255))
-				dst.Pix[off+1] = uint8(min((sg*255)/sa, 255))
-				dst.Pix[off+2] = uint8(min((sb*255)/sa, 255))
-			}
-			dst.Pix[off+3] = uint8(avgA >> 8)
-		}
-	}
-}
-
-// readJPEGExifOrientation 轻量扫描 JPEG 前 64 KB 中的 APP1 EXIF 段，提取 TIFF IFD0 Orientation（1..8）。
-// 仅解析必需字节，不引入第三方 EXIF 库，任何格式异常安全返回 1（无旋转）。
-func readJPEGExifOrientation(r io.Reader) int {
-	const maxHeaderBytes = 64 << 10
-	buf, err := io.ReadAll(io.LimitReader(r, maxHeaderBytes))
-	if err != nil || len(buf) < 4 || buf[0] != 0xFF || buf[1] != 0xD8 {
-		return 1
-	}
-
-	pos := 2
-	for pos+4 <= len(buf) {
-		// 跳过可能出现的填充 0xFF 字节
-		for pos < len(buf) && buf[pos] == 0xFF {
-			pos++
-		}
-		if pos >= len(buf) {
-			return 1
-		}
-		marker := buf[pos]
-		pos++
-
-		// SOS（0xDA）或 EOI（0xD9）之后为压缩图像数据，无需继续扫描
-		if marker == 0xDA || marker == 0xD9 {
-			return 1
-		}
-		// 无长度负载的独立标记（RST0..RST7 / TEM）
-		if (marker >= 0xD0 && marker <= 0xD7) || marker == 0x01 {
-			continue
-		}
-		if pos+2 > len(buf) {
-			return 1
-		}
-		segLen := int(binary.BigEndian.Uint16(buf[pos : pos+2]))
-		if segLen < 2 || pos+segLen > len(buf) {
-			return 1
-		}
-		payload := buf[pos+2 : pos+segLen]
-		pos += segLen
-
-		// APP1 (0xE1) 且以 "Exif\x00\x00" 开头
-		if marker == 0xE1 && len(payload) >= 14 &&
-			payload[0] == 'E' && payload[1] == 'x' && payload[2] == 'i' && payload[3] == 'f' &&
-			payload[4] == 0 && payload[5] == 0 {
-			return parseTIFFOrientation(payload[6:])
-		}
-	}
-	return 1
-}
-
-func parseTIFFOrientation(tiff []byte) int {
-	if len(tiff) < 8 {
-		return 1
-	}
-	var order binary.ByteOrder
-	switch {
-	case tiff[0] == 'I' && tiff[1] == 'I':
-		order = binary.LittleEndian
-	case tiff[0] == 'M' && tiff[1] == 'M':
-		order = binary.BigEndian
-	default:
-		return 1
-	}
-	if order.Uint16(tiff[2:4]) != 0x002A {
-		return 1
-	}
-	ifdOff := int(order.Uint32(tiff[4:8]))
-	if ifdOff < 8 || ifdOff+2 > len(tiff) {
-		return 1
-	}
-	numEntries := int(order.Uint16(tiff[ifdOff : ifdOff+2]))
-	entryPos := ifdOff + 2
-	for range numEntries {
-		if entryPos+12 > len(tiff) {
-			break
-		}
-		tag := order.Uint16(tiff[entryPos : entryPos+2])
-		if tag == 0x0112 {
-			typ := order.Uint16(tiff[entryPos+2 : entryPos+4])
-			count := order.Uint32(tiff[entryPos+4 : entryPos+8])
-			if typ == 3 && count >= 1 {
-				val := int(order.Uint16(tiff[entryPos+8 : entryPos+10]))
-				if val >= 1 && val <= 8 {
-					return val
-				}
-			}
-			return 1
-		}
-		entryPos += 12
-	}
-	return 1
-}
-
-// applyOrientation 根据 EXIF Orientation (2..8) 对已降采样的小缩略图进行旋转/翻转校正。
-func applyOrientation(src *image.NRGBA, orient int) *image.NRGBA {
-	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	if w <= 0 || h <= 0 || orient <= 1 || orient > 8 {
-		return src
-	}
-
-	dw, dh := w, h
-	if orient >= 5 {
-		dw, dh = h, w
-	}
-	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
-
-	for y := range h {
-		for x := range w {
-			var nx, ny int
-			switch orient {
-			case 2: // 水平翻转
-				nx, ny = w-1-x, y
-			case 3: // 旋转 180°
-				nx, ny = w-1-x, h-1-y
-			case 4: // 垂直翻转
-				nx, ny = x, h-1-y
-			case 5: // 主对角线转置
-				nx, ny = y, x
-			case 6: // 顺时针旋转 90°
-				nx, ny = h-1-y, x
-			case 7: // 副对角线转置
-				nx, ny = h-1-y, w-1-x
-			case 8: // 逆时针旋转 90°
-				nx, ny = y, w-1-x
-			}
-			sOff := src.PixOffset(x, y)
-			dOff := dst.PixOffset(nx, ny)
-			copy(dst.Pix[dOff:dOff+4], src.Pix[sOff:sOff+4])
-		}
-	}
-	return dst
 }

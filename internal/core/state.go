@@ -290,16 +290,18 @@ type AppState struct {
 	DeleteConfirmPaths []string
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
 
-	// 内置弹窗文本编辑器纯业务会话状态（不持有 UI 控件）
-	Editor EditorSession
+	// 内置弹窗文本编辑器与内置图片查看器纯业务会话状态（不持有 UI 控件）
+	Editor      EditorSession
+	ImageViewer ImageViewerSession
 
 	HomeDir string
 
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
-	asyncMu        sync.Mutex
-	pending        []loadResult
-	pendingOps     []opResult
-	pendingEditor  []editorAsyncResult
+	asyncMu            sync.Mutex
+	pending            []loadResult
+	pendingOps         []opResult
+	pendingEditor      []editorAsyncResult
+	pendingImageViewer []imageViewerAsyncResult
 	toasts               []ToastNotice
 	volumesLoading       bool
 	openInLoading        bool
@@ -667,10 +669,14 @@ func (s *AppState) RefreshCurrent() {
 	s.RefreshVolumesAsync()
 }
 
-// OpenEntry 打开指定文件条目：目录则进入导航，文件则交由系统默认关联程序打开。
+// OpenEntry 打开指定文件条目：目录则进入导航，支持内置预览的图片打开内置图片查看器，其余交由系统默认关联程序打开。
 func (s *AppState) OpenEntry(entry fsops.Entry) error {
 	if entry.IsDir {
 		s.NavigateCurrent(entry.Path)
+		return nil
+	}
+	if fsops.CanPreviewImageEntry(entry) {
+		s.OpenImageViewer(entry)
 		return nil
 	}
 	return platform.OpenDefault(entry.Path)
@@ -934,11 +940,17 @@ func (s *AppState) DrainAsync() bool {
 	s.pendingOps = nil
 	edResults := s.pendingEditor
 	s.pendingEditor = nil
+	ivResults := s.pendingImageViewer
+	s.pendingImageViewer = nil
 	s.asyncMu.Unlock()
 
 	applied := false
 	for _, edRes := range edResults {
 		s.applyEditorResult(edRes)
+		applied = true
+	}
+	for _, ivRes := range ivResults {
+		s.applyImageViewerResult(ivRes)
 		applied = true
 	}
 	for _, op := range ops {

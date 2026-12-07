@@ -1393,6 +1393,107 @@ func TestOpenWithAndCopyPathContextMenu(t *testing.T) {
 	}
 }
 
+func TestRightClickHighlightsTargetBeforeMenuOpens(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	mainPath := filepath.Join(root, "main.go")
+	readmePath := filepath.Join(root, "README.md")
+
+	// 检测目标矩形区域是否包含蓝色选中高亮像素（蓝通道明显高于红通道）
+	hasBlueAccent := func(img *image.RGBA, rect ui.Rect) bool {
+		x0, y0 := int(rect.X), int(rect.Y)
+		x1, y1 := int(rect.X+rect.W), int(rect.Y+rect.H)
+		b := img.Bounds()
+		if x0 < b.Min.X {
+			x0 = b.Min.X
+		}
+		if y0 < b.Min.Y {
+			y0 = b.Min.Y
+		}
+		if x1 > b.Max.X {
+			x1 = b.Max.X
+		}
+		if y1 > b.Max.Y {
+			y1 = b.Max.Y
+		}
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.B)-int(px.R) >= 18 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	for _, tc := range []struct {
+		name     string
+		mode     core.ViewMode
+		snapshot string
+	}{
+		{name: "list-view", mode: core.ViewList, snapshot: "right_click_list_highlight.png"},
+		{name: "grid-view", mode: core.ViewGrid, snapshot: "right_click_grid_highlight.png"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := core.NewAppStateWithPath(root)
+			state.SetViewMode(tc.mode)
+			state.WaitAllAsync()
+
+			v := NewAppView(state, nil)
+			tt := ui.NewTester(v.View, 1120, 720)
+			tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+			tt.SetDark(false)
+			tt.Frame()
+
+			pv := v.paneViewFor(state.ActivePane())
+
+			// 1. 左键选中 main.go（文件 A）
+			if err := tt.Click("main.go"); err != nil {
+				t.Fatalf("click main.go: %v", err)
+			}
+			if !pv.selection.Has(mainPath) || pv.selection.Len() != 1 {
+				t.Fatalf("expected only main.go selected, len=%d", pv.selection.Len())
+			}
+
+			// 2. 直接右键 README.md（文件 B，不先左键点击 B）
+			if err := tt.RightClick("README.md"); err != nil {
+				t.Fatalf("right click README.md: %v", err)
+			}
+			saveSnapshot(t, tt, tc.snapshot)
+
+			// 菜单弹出当帧（无需额外 Frame）就应已切换为仅选中 README.md，且像素级已高亮 B、取消 A 高亮
+			if !pv.selection.Has(readmePath) || pv.selection.Has(mainPath) || pv.selection.Len() != 1 {
+				t.Fatalf("expected right-click switched selection to README.md only, hasMain=%v hasReadme=%v len=%d",
+					pv.selection.Has(mainPath), pv.selection.Has(readmePath), pv.selection.Len())
+			}
+			if len(tt.Menu()) == 0 {
+				t.Fatalf("expected context menu opened for README.md")
+			}
+
+			img := tt.Image()
+			readmeRect, ok := tt.Find("README.md")
+			if !ok {
+				t.Fatalf("expected README.md rect")
+			}
+			if !hasBlueAccent(img, readmeRect) {
+				t.Fatalf("expected README.md highlighted with accent color on the frame menu opens")
+			}
+			tt.CloseMenu()
+
+			// 3. 多选 main.go + README.md 后右键其中已选中的 README.md，应保留全部多选集合
+			pv.selection.Add(mainPath)
+			tt.Frame()
+			if err := tt.RightClick("README.md"); err != nil {
+				t.Fatalf("right click already-selected README.md: %v", err)
+			}
+			if pv.selection.Len() != 2 || !pv.selection.Has(mainPath) || !pv.selection.Has(readmePath) {
+				t.Fatalf("expected multi-selection preserved on right-click of selected item, len=%d", pv.selection.Len())
+			}
+			tt.CloseMenu()
+		})
+	}
+}
+
 func TestFineGrainedFileKindsAndGridBadges(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Mkdir(filepath.Join(root, "docs_folder"), 0o755); err != nil {

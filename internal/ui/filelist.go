@@ -40,6 +40,11 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.table.Key = func(row int) any { return entries[row].Path }
 	pv.table.Label = func(row int) string { return entries[row].Name }
 	pv.table.CellMenu = func(m *ui.Menu, row, col int) {
+		if row >= 0 && row < len(entries) && !pv.selection.Has(entries[row].Path) {
+			pv.selection.Clear()
+			pv.selection.Add(entries[row].Path)
+			pane.SelectedRow = row
+		}
 		v.buildEntryMenu(m, pane, pv, row)
 	}
 	// 为最末列（大小）的表头增加右侧留白，与下方单元格右对齐且避开滚动条

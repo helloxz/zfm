@@ -27,6 +27,7 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.grid.Selection = &pv.selection
 	pv.grid.Key = func(i int) any { return entries[i].Path }
 	pv.grid.Label = func(i int) string { return entries[i].Name }
+	pv.gridCardHits = pv.gridCardHits[:0]
 
 	grid := ui.GridView(c.Key("workspace-grid"), pv.grid, len(entries), gridMinCardWidth, gridCardHeight, func(i int) {
 		entry := entries[i]
@@ -46,6 +47,9 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 				v.buildEntryMenu(m, pane, pv, i)
 			})
+		if r := card.Bounds(); r.W > 0 && r.H > 0 {
+			pv.gridCardHits = append(pv.gridCardHits, gridCardHit{index: i, path: entry.Path, rect: r})
+		}
 		if v.state.IsCutPath(entry.Path) {
 			card.Opacity(0.48)
 		} else if entry.Hidden {
@@ -96,7 +100,31 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				TextAlign(ui.Center).
 				SingleLine()
 		})
-	}).Padding(10, 14).Grow(1).MinHeight(0).TrackScroll(pv.gridScroll).ContextMenu(v.buildBackgroundMenu)
+	}).Padding(10, 14).Grow(1).MinHeight(0).TrackScroll(pv.gridScroll).
+		// 网格右键按下时在弹出原生菜单前先将未选中的目标卡片切为当前选中态（若已在多选集中则保持多选），
+		// 挂在外层网格容器且始终返回 false，不干扰单个卡片的左键点击、双击与拖拽命中。
+		HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+				wx := pv.gridRect.X + ev.X
+				wy := pv.gridRect.Y + ev.Y
+				for _, hit := range pv.gridCardHits {
+					r := hit.rect
+					if wx >= r.X && wx < r.X+r.W && wy >= r.Y && wy < r.Y+r.H {
+						if !pv.selection.Has(hit.path) {
+							pv.selection.Clear()
+							pv.selection.Add(hit.path)
+							if hit.index >= 0 && hit.index < len(pane.Visible) && pane.Visible[hit.index].Path == hit.path {
+								pane.SelectedRow = hit.index
+							}
+							v.focusWorkspace = true
+						}
+						break
+					}
+				}
+			}
+			return false
+		}).ContextMenu(v.buildBackgroundMenu)
+	pv.gridRect = grid.Bounds()
 
 	// 双击或按回车打开当前卡片（行内重命名中不触发打开）
 	if pane.RenamingPath == "" && grid.Submitted() && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries) {

@@ -168,6 +168,40 @@ const (
 	SysMenuMinimize
 	SysMenuZoom
 	SysMenuFront
+	ImgViewerPrev
+	ImgViewerNext
+	ImgViewerToggleThumbs
+	ImgViewerInfo
+	ImgViewerLoading
+	ImgViewerOpenDefault
+	ImgViewerTooLargeTitle
+	ImgViewerTooLargeDesc
+	ImgViewerTooManyPixelsTitle
+	ImgViewerTooManyPixelsDesc
+	ImgViewerUnsupportedTitle
+	ImgViewerLoadFailedTitle
+	ImgViewerInfoBasic
+	ImgViewerInfoExif
+	ImgViewerInfoNoExif
+	ImgViewerFieldName
+	ImgViewerFieldFormat
+	ImgViewerFieldMIME
+	ImgViewerFieldDimensions
+	ImgViewerFieldAspect
+	ImgViewerFieldColor
+	ImgViewerFieldSize
+	ImgViewerFieldModified
+	ImgViewerFieldPath
+	ImgViewerFieldTakenAt
+	ImgViewerFieldCamera
+	ImgViewerFieldLens
+	ImgViewerFieldFocal
+	ImgViewerFieldAperture
+	ImgViewerFieldShutter
+	ImgViewerFieldISO
+	ImgViewerFieldOrientation
+	ImgViewerFieldSoftware
+	ImgViewerFieldGPS
 	keyCount
 )
 
@@ -324,8 +358,42 @@ var zhTable = [keyCount]string{
 	SysMenuFullScreen:    "进入全屏幕",
 	SysMenuWindow:        "窗口",
 	SysMenuMinimize:      "最小化",
-	SysMenuZoom:          "缩放",
-	SysMenuFront:         "前置全部窗口",
+	SysMenuZoom:                 "缩放",
+	SysMenuFront:                "前置全部窗口",
+	ImgViewerPrev:               "上一张 (←)",
+	ImgViewerNext:               "下一张 (→)",
+	ImgViewerToggleThumbs:       "缩略图栏",
+	ImgViewerInfo:               "图片信息 (I)",
+	ImgViewerLoading:            "正在加载图片...",
+	ImgViewerOpenDefault:        "使用默认应用打开",
+	ImgViewerTooLargeTitle:      "图片超过 15 MB，暂不支持内置预览",
+	ImgViewerTooLargeDesc:       "为保持轻量低内存，超过 15 MB 的图片请使用外部应用查看。",
+	ImgViewerTooManyPixelsTitle: "图片像素过高，暂不支持内置预览",
+	ImgViewerTooManyPixelsDesc:  "单边超过 6000 px 或总像素超过 2500 万的图片请使用外部应用查看。",
+	ImgViewerUnsupportedTitle:   "暂不支持内置预览此图片格式",
+	ImgViewerLoadFailedTitle:    "无法预览该图片",
+	ImgViewerInfoBasic:          "基本信息",
+	ImgViewerInfoExif:           "EXIF 信息",
+	ImgViewerInfoNoExif:         "该图片未包含 EXIF 拍摄信息",
+	ImgViewerFieldName:          "文件名",
+	ImgViewerFieldFormat:        "格式",
+	ImgViewerFieldMIME:          "MIME 类型",
+	ImgViewerFieldDimensions:    "分辨率",
+	ImgViewerFieldAspect:        "宽高比",
+	ImgViewerFieldColor:         "色彩模型",
+	ImgViewerFieldSize:          "文件大小",
+	ImgViewerFieldModified:      "修改日期",
+	ImgViewerFieldPath:          "路径",
+	ImgViewerFieldTakenAt:       "拍摄时间",
+	ImgViewerFieldCamera:        "相机",
+	ImgViewerFieldLens:          "镜头",
+	ImgViewerFieldFocal:         "焦距",
+	ImgViewerFieldAperture:      "光圈",
+	ImgViewerFieldShutter:       "快门速度",
+	ImgViewerFieldISO:           "ISO",
+	ImgViewerFieldOrientation:   "方向",
+	ImgViewerFieldSoftware:      "软件",
+	ImgViewerFieldGPS:           "位置",
 }
 
 var enTable = [keyCount]string{
@@ -481,8 +549,42 @@ var enTable = [keyCount]string{
 	SysMenuFullScreen:    "Toggle Full Screen",
 	SysMenuWindow:        "Window",
 	SysMenuMinimize:      "Minimize",
-	SysMenuZoom:          "Zoom",
-	SysMenuFront:         "Bring All to Front",
+	SysMenuZoom:                 "Zoom",
+	SysMenuFront:                "Bring All to Front",
+	ImgViewerPrev:               "Previous (←)",
+	ImgViewerNext:               "Next (→)",
+	ImgViewerToggleThumbs:       "Thumbnails",
+	ImgViewerInfo:               "Image Info (I)",
+	ImgViewerLoading:            "Loading image...",
+	ImgViewerOpenDefault:        "Open in Default App",
+	ImgViewerTooLargeTitle:      "Image exceeds 15 MB preview limit",
+	ImgViewerTooLargeDesc:       "To keep memory usage low, images larger than 15 MB should be opened externally.",
+	ImgViewerTooManyPixelsTitle: "Image resolution exceeds preview limit",
+	ImgViewerTooManyPixelsDesc:  "Images over 6000 px on a side or 25 MP should be opened externally.",
+	ImgViewerUnsupportedTitle:   "Format not supported for built-in preview",
+	ImgViewerLoadFailedTitle:    "Cannot preview image",
+	ImgViewerInfoBasic:          "General",
+	ImgViewerInfoExif:           "EXIF Details",
+	ImgViewerInfoNoExif:         "No EXIF metadata found",
+	ImgViewerFieldName:          "Name",
+	ImgViewerFieldFormat:        "Format",
+	ImgViewerFieldMIME:          "MIME Type",
+	ImgViewerFieldDimensions:    "Dimensions",
+	ImgViewerFieldAspect:        "Aspect Ratio",
+	ImgViewerFieldColor:         "Color Model",
+	ImgViewerFieldSize:          "File Size",
+	ImgViewerFieldModified:      "Modified",
+	ImgViewerFieldPath:          "Path",
+	ImgViewerFieldTakenAt:       "Date Taken",
+	ImgViewerFieldCamera:        "Camera",
+	ImgViewerFieldLens:          "Lens",
+	ImgViewerFieldFocal:         "Focal Length",
+	ImgViewerFieldAperture:      "Aperture",
+	ImgViewerFieldShutter:       "Shutter Speed",
+	ImgViewerFieldISO:           "ISO",
+	ImgViewerFieldOrientation:   "Orientation",
+	ImgViewerFieldSoftware:      "Software",
+	ImgViewerFieldGPS:           "GPS",
 }
 
 func init() {

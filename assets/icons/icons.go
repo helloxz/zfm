@@ -62,6 +62,8 @@ const (
 	Music
 	Disc
 	Executable
+	InfoCircle
+	LayoutSidebar
 	iconCount
 )
 
@@ -109,8 +111,10 @@ var fileNames = [iconCount]string{
 	FileConfig:   "file-config.svg",
 	Film:         "film.svg",
 	Music:        "music.svg",
-	Disc:         "disc.svg",
-	Executable:   "executable.svg",
+	Disc:          "disc.svg",
+	Executable:    "executable.svg",
+	InfoCircle:    "info-circle.svg",
+	LayoutSidebar: "layout-sidebar.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

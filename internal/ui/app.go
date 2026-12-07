@@ -19,6 +19,12 @@ type dirScrollPos struct {
 
 const maxSavedDirPositions = 32
 
+type gridCardHit struct {
+	index int
+	path  string
+	rect  ui.Rect
+}
+
 // paneViewState 保存单个 Pane 在 UI 层的瞬态控件状态（列表/网格滚动、共享多选、列宽、输入框句柄与路径索引）。
 // 独立于 core.PaneState，保证 core 层零 UI 依赖；关闭 Tab 时同步清理以释放内存。
 type paneViewState struct {
@@ -44,6 +50,9 @@ type paneViewState struct {
 	memTick            uint64
 	// entryIndex 仅在 pane.Version 变化时重建一次，使状态栏统计选中大小保持 O(已选数) 而非每帧扫描全目录。
 	entryIndex map[string]int
+	// gridRect / gridCardHits 复用切片缓存当前视口可见网格卡片的窗口坐标，用于右键按下瞬间提前切换选中高亮。
+	gridRect     ui.Rect
+	gridCardHits []gridCardHit
 }
 
 // selectedStats 在 O(已选数量) 内计算当前可视列表中被选中条目的数量与文件总字节数。
@@ -226,6 +235,7 @@ type AppView struct {
 	windowActiveSet  bool
 	lastWindowActive bool
 	editorView       editorViewState
+	imageViewerView  imageViewerViewState
 	// OnThemeChange 在用户手动切换暗/亮色时触发，供入口层同步系统窗口标题栏按钮外观。
 	OnThemeChange func(mode theme.Mode)
 }
@@ -243,8 +253,12 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 }
 
 // HandleCloseCommand 响应原生菜单栏「关闭标签页 (Cmd+W)」：
-// 若内置文本编辑器或设置弹窗处于打开态则优先安全关闭弹窗，否则关闭当前激活标签页。
+// 若内置图片查看器、文本编辑器或设置弹窗处于打开态则优先安全关闭弹窗，否则关闭当前激活标签页。
 func (v *AppView) HandleCloseCommand() {
+	if v.state.ImageViewer.Open {
+		v.closeImageViewer()
+		return
+	}
 	if v.state.Editor.Open {
 		if !v.editorView.unsavedConfirm {
 			v.requestCloseEditor()
@@ -346,10 +360,11 @@ func (v *AppView) View(c *ui.Context) {
 				})
 		})
 
-	// 模态弹窗覆盖层：设置弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗
+	// 模态弹窗覆盖层：设置弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗 + 内置图片查看器弹窗
 	v.renderSettingsModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
 	v.renderTextEditorModal(c, pal)
+	v.renderImageViewerModal(c, pal)
 }
 
 func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
@@ -448,8 +463,8 @@ func (v *AppView) hasPane(id uint64) bool {
 }
 
 func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv *paneViewState) {
-	// 内置文本编辑器打开时独占键盘输入，避免全局文件管理器快捷键误触发
-	if v.state.Editor.Open {
+	// 内置文本编辑器或图片查看器打开时独占键盘输入，避免全局文件管理器快捷键误触发
+	if v.state.Editor.Open || v.state.ImageViewer.Open {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
