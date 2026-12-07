@@ -97,3 +97,101 @@ func TestCopyMoveAndDeletePermanent(t *testing.T) {
 		t.Fatalf("expected file permanently deleted")
 	}
 }
+
+func TestDetectNameConflictsAndPolicies(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	srcA := filepath.Join(srcDir, "dup.txt")
+	srcB := filepath.Join(srcDir, "fresh.txt")
+	dstA := filepath.Join(dstDir, "dup.txt")
+	if err := os.WriteFile(srcA, []byte("new-version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcB, []byte("fresh-content"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dstA, []byte("old-version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 同目录不算冲突
+	if c := DetectNameConflicts([]string{srcA}, srcDir); len(c) != 0 {
+		t.Fatalf("same-dir copy should not report conflict, got %v", c)
+	}
+	// 跨目录仅检出已存在同名项
+	conflicts := DetectNameConflicts([]string{srcA, srcB}, dstDir)
+	if len(conflicts) != 1 || conflicts[0] != "dup.txt" {
+		t.Fatalf("expected [dup.txt], got %v", conflicts)
+	}
+
+	// 1. 跳过冲突：旧文件保留原内容，仅拷贝无冲突的新文件
+	created, err := CopyOrMoveWithPolicy(context.Background(), []string{srcA, srcB}, dstDir, false, ConflictSkip)
+	if err != nil {
+		t.Fatalf("ConflictSkip failed: %v", err)
+	}
+	if len(created) != 1 || filepath.Base(created[0]) != "fresh.txt" {
+		t.Fatalf("expected only fresh.txt created, got %v", created)
+	}
+	if data, _ := os.ReadFile(dstA); string(data) != "old-version" {
+		t.Fatalf("expected existing file untouched on skip, got %q", string(data))
+	}
+
+	// 2. 保留两者：自动追加编号生成 dup 2.txt
+	created, err = CopyOrMoveWithPolicy(context.Background(), []string{srcA}, dstDir, false, ConflictKeepBoth)
+	if err != nil || len(created) != 1 || filepath.Base(created[0]) != "dup 2.txt" {
+		t.Fatalf("expected dup 2.txt on KeepBoth, got created=%v err=%v", created, err)
+	}
+
+	// 3. 安全替换（复制）：覆盖 dstA 且不遗留临时备份文件
+	created, err = CopyOrMoveWithPolicy(context.Background(), []string{srcA}, dstDir, false, ConflictReplace)
+	if err != nil || len(created) != 1 || created[0] != dstA {
+		t.Fatalf("expected dstA replaced, got created=%v err=%v", created, err)
+	}
+	if data, _ := os.ReadFile(dstA); string(data) != "new-version" {
+		t.Fatalf("expected replaced content, got %q", string(data))
+	}
+
+	// 4. 安全替换（移动目录）：整个旧目录被替换为新目录内容且源文件已移走
+	srcSub := filepath.Join(srcDir, "pkg")
+	dstSub := filepath.Join(dstDir, "pkg")
+	if err := os.MkdirAll(srcSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstSub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(srcSub, "v2.txt"), []byte("v2"), 0o644)
+	_ = os.WriteFile(filepath.Join(dstSub, "v1.txt"), []byte("v1"), 0o644)
+
+	created, err = CopyOrMoveWithPolicy(context.Background(), []string{srcSub}, dstDir, true, ConflictReplace)
+	if err != nil || len(created) != 1 || created[0] != dstSub {
+		t.Fatalf("move replace dir failed: created=%v err=%v", created, err)
+	}
+	if _, err := os.Stat(srcSub); !os.IsNotExist(err) {
+		t.Fatalf("expected source dir moved away")
+	}
+	if _, err := os.Stat(filepath.Join(dstSub, "v2.txt")); err != nil {
+		t.Fatalf("expected new dir contents present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dstSub, "v1.txt")); !os.IsNotExist(err) {
+		t.Fatalf("expected old dir contents replaced")
+	}
+	// 验证目标目录内无残留 .zfm-replace / .zfm-copy 临时文件
+	entries, err := os.ReadDir(dstDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, de := range entries {
+		if len(de.Name()) >= 5 && de.Name()[:5] == ".zfm-" {
+			t.Fatalf("unexpected leftover temp entry: %s", de.Name())
+		}
+	}
+}

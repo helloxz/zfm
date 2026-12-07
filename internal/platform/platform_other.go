@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 )
 
 // RootDir 返回其他类 Unix 系统根目录。
@@ -78,4 +80,19 @@ func moveToTrashFallback(path string) error {
 		return err
 	}
 	return os.Rename(path, filepath.Join(trashDir, filepath.Base(path)))
+}
+
+// VolumeKey 返回 path 所在文件系统的设备标识（st_dev），用于判断拖拽是否同卷。
+func VolumeKey(path string) string {
+	if path == "" || IsVirtualTrash(path) {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return strconv.FormatInt(int64(st.Dev), 10)
+	}
+	return ""
 }

@@ -87,6 +87,10 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 		_ = v.state.OpenEntry(entry)
 	}
 	if single && entry.IsDir && !inVirtualTrash {
+		if m.Item(i18n.T(lang, i18n.MenuOpenInOtherPane)).Chosen() {
+			v.state.OpenInOtherPane(entry.Path)
+			v.focusWorkspace = true
+		}
 		m.Submenu(i18n.T(lang, i18n.OpenIn), func(sm *ui.Menu) {
 			v.buildOpenInMenu(sm, entry.Path, false)
 		})
@@ -129,6 +133,20 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	}
 	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.Clipboard.HasItems() || inVirtualTrash).Chosen() {
 		v.state.PasteIntoCurrent()
+	}
+	// 左右双栏且对侧为不同真实目录时，提供一步到位的「复制到另一栏 / 移动到另一栏」
+	if tb := v.state.ActiveTab(); tb != nil && tb.IsSplit() {
+		if other := tb.OtherPane(); other != nil && !other.IsVirtualTrash() && other.Path != pane.Path {
+			m.Separator()
+			if m.Item(i18n.T(lang, i18n.MenuCopyToOtherPane)).Chosen() {
+				v.state.TransferToOtherPane(targets, false)
+			}
+			if !inVirtualTrash {
+				if m.Item(i18n.T(lang, i18n.MenuMoveToOtherPane)).Chosen() {
+					v.state.TransferToOtherPane(targets, true)
+				}
+			}
+		}
 	}
 
 	m.Separator()

@@ -116,6 +116,7 @@ type loadResult struct {
 	visible      []fsops.Entry
 	subdirs      []fsops.Subdir // 后台顺手收集并排序好的直属子目录，供路径栏补全零延迟过滤
 	unfiltered   int
+	volKey       string
 	// suggestOnly 标记路径栏补全的轻量目录读取结果（不覆盖 Entries，也不影响加载状态）
 	suggestOnly  bool
 	suggestDir   string
@@ -143,11 +144,13 @@ type PaneState struct {
 	FocusSearch    bool // 一次性聚焦过滤框信号（Cmd/Ctrl+F）
 
 	// 行内重命名与异步操作后自动聚焦目标
-	RenamingPath      string
-	RenameInput       string
-	FocusRename       bool
-	PendingSelectPath string // 目录刷新完成后自动选中该路径
-	PendingRenamePath string // 目录刷新完成后自动对该路径开启行内重命名
+	RenamingPath       string
+	RenameInput        string
+	FocusRename        bool
+	PendingSelectPath  string   // 目录刷新完成后自动选中该路径（单条快捷入口）
+	PendingSelectPaths []string // 目录刷新完成后自动选中该批路径（粘贴/跨栏复制移动多选）
+	PendingRenamePath  string   // 目录刷新完成后自动对该路径开启行内重命名
+	SelectSyncPaths    []string // 一次性选中与滚入视口信号，渲染层同步至 pv.selection 后清零
 
 	// 异步加载与目录快照（渲染帧仅只读消费 Visible，不做任何排序/过滤重计算）
 	Loading         bool
@@ -158,6 +161,7 @@ type PaneState struct {
 	Visible         []fsops.Entry
 	Subdirs         []fsops.Subdir // 直属子目录（已排序），供路径栏补全在渲染帧零磁盘过滤
 	UnfilteredCount int            // 遵循 ShowHidden 但忽略搜索关键字的条目总数
+	VolumeKey       string         // 当前目录所在卷标识（后台读取目录时一并采集，渲染帧零 I/O 判断同卷/跨卷拖拽）
 	Version         uint64         // 目录切换或快照更新时递增，供 UI 层按需重建索引
 	NavVersion      uint64         // 仅在路径切换时递增，用于区分切目录与排序/过滤
 
@@ -208,6 +212,8 @@ func (p *PaneState) dispose() {
 	}
 	p.Entries = nil
 	p.Visible = nil
+	p.PendingSelectPaths = nil
+	p.SelectSyncPaths = nil
 	p.Subdirs = nil
 	p.History = nil
 	p.crumbs = nil
@@ -300,7 +306,7 @@ func (p *PaneState) RebuildVisible(showHidden, foldersFirst bool) {
 	}
 }
 
-// Tab 表示顶栏中的一个标签页，内部持有独立的 PaneState 列表（二期双栏预留）。
+// Tab 表示顶栏中的一个标签页，内部持有独立的 PaneState 列表（支持单栏或左右双栏）。
 type Tab struct {
 	ID         int
 	Panes      []*PaneState
@@ -316,6 +322,31 @@ func (t *Tab) Active() *PaneState {
 		t.ActivePane = 0
 	}
 	return t.Panes[t.ActivePane]
+}
+
+// IsSplit 返回当前 Tab 是否处于左右双栏模式。
+func (t *Tab) IsSplit() bool {
+	return len(t.Panes) > 1
+}
+
+// Pane 返回当前 Tab 指定索引的面板，越界时返回 nil。
+func (t *Tab) Pane(idx int) *PaneState {
+	if idx < 0 || idx >= len(t.Panes) {
+		return nil
+	}
+	return t.Panes[idx]
+}
+
+// OtherPane 在双栏模式下返回当前非激活的那一栏；单栏模式下返回 nil。
+func (t *Tab) OtherPane() *PaneState {
+	if len(t.Panes) < 2 {
+		return nil
+	}
+	active := t.ActivePane
+	if active < 0 || active >= len(t.Panes) {
+		active = 0
+	}
+	return t.Panes[1-active]
 }
 
 // AppState 为应用全局纯业务状态容器，不依赖任何 UI 渲染上下文。
@@ -358,12 +389,13 @@ type AppState struct {
 	// 「显示简介 / 属性」弹窗的纯业务会话状态（后台补齐大小、创建时间与权限）
 	Properties PropertiesSession
 
-	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗与轻量 Toast 通知
+	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗、同名冲突汇总弹窗与轻量 Toast 通知
 	Clipboard          ClipboardState
 	cutSet             map[string]struct{} // 已剪切路径集合，供渲染帧 O(1) 判断是否置灰显示
 	DeleteConfirmOpen  bool
 	DeleteConfirmPaths []string
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
+	TransferConflict   TransferConflictState
 
 	// 内置弹窗文本编辑器与内置图片查看器纯业务会话状态（不持有 UI 控件）
 	Editor      EditorSession
@@ -557,6 +589,147 @@ func (s *AppState) ActivePane() *PaneState {
 	return tb.Active()
 }
 
+// IsSplit 返回当前激活标签页是否开启了左右双栏。
+func (s *AppState) IsSplit() bool {
+	tb := s.ActiveTab()
+	return tb != nil && tb.IsSplit()
+}
+
+// newPaneFromBase 创建新的浏览面板；若与 base 路径一致且快照就绪，先复用其只读目录快照再后台静默校验，避免白屏闪烁。
+func (s *AppState) newPaneFromBase(path string, base *PaneState) *PaneState {
+	p := NewPaneState(s.nextPaneID, path)
+	p.SortBy = s.SortBy
+	p.SortAsc = s.SortAsc
+	s.nextPaneID++
+
+	if base != nil && !base.Loading && base.ErrMsg == "" && base.Path == p.Path {
+		p.Entries = base.Entries
+		p.Subdirs = base.Subdirs
+		p.VolumeKey = base.VolumeKey
+		if base.SearchQuery == "" && base.SortBy == p.SortBy && base.SortAsc == p.SortAsc {
+			p.Visible = slices.Clone(base.Visible)
+			p.UnfilteredCount = base.UnfilteredCount
+			p.Version++
+		} else {
+			p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
+		}
+	}
+	return p
+}
+
+// ToggleSplit 一键切换当前标签页的「单栏 ↔ 左右双栏」状态：
+// 开启时复制当前目录至右栏并聚焦右栏；关闭时保留当前激活栏、释放另一栏内存。
+func (s *AppState) ToggleSplit() bool {
+	tb := s.ActiveTab()
+	if tb == nil {
+		return false
+	}
+	if tb.IsSplit() {
+		otherIdx := 1 - tb.ActivePane
+		if otherIdx < 0 || otherIdx >= len(tb.Panes) {
+			otherIdx = len(tb.Panes) - 1
+		}
+		s.ClosePane(otherIdx)
+		return false
+	}
+	cur := tb.Active()
+	target := s.HomeDir
+	if cur != nil && cur.Path != "" {
+		target = cur.Path
+	}
+	right := s.newPaneFromBase(target, cur)
+	if cur != nil {
+		cur.EditingPath = false
+		cur.FocusPathInput = false
+		cur.clearPathSuggestions()
+		cur.RenamingPath = ""
+		cur.RenameInput = ""
+		cur.FocusRename = false
+	}
+	tb.Panes = append(tb.Panes, right)
+	tb.ActivePane = 1
+	s.syncSidebarHighlight()
+	s.triggerLoad(right)
+	return true
+}
+
+// ClosePane 关闭当前标签页中指定索引的分栏（仅双栏模式下生效），保留另一栏并立即释放被关闭面板内存。
+func (s *AppState) ClosePane(idx int) bool {
+	tb := s.ActiveTab()
+	if tb == nil || len(tb.Panes) <= 1 || idx < 0 || idx >= len(tb.Panes) {
+		return false
+	}
+	removed := tb.Panes[idx]
+	keep := tb.Panes[1-idx]
+	removed.dispose()
+	tb.Panes[0] = keep
+	tb.Panes[1] = nil
+	tb.Panes = tb.Panes[:1]
+	tb.ActivePane = 0
+	s.syncSidebarHighlight()
+	return true
+}
+
+// SetActivePane 将当前标签页的焦点切换到指定分栏（0=左栏，1=右栏），并清理原激活栏的瞬态编辑态。
+func (s *AppState) SetActivePane(idx int) bool {
+	tb := s.ActiveTab()
+	if tb == nil || idx < 0 || idx >= len(tb.Panes) || tb.ActivePane == idx {
+		return false
+	}
+	if prev := tb.Active(); prev != nil {
+		prev.EditingPath = false
+		prev.FocusPathInput = false
+		prev.clearPathSuggestions()
+		prev.RenamingPath = ""
+		prev.RenameInput = ""
+		prev.FocusRename = false
+	}
+	tb.ActivePane = idx
+	s.syncSidebarHighlight()
+	return true
+}
+
+// SwitchActivePane 在左右双栏之间轮换焦点。
+func (s *AppState) SwitchActivePane() bool {
+	tb := s.ActiveTab()
+	if tb == nil || !tb.IsSplit() {
+		return false
+	}
+	return s.SetActivePane(1 - tb.ActivePane)
+}
+
+// OpenInOtherPane 在对侧分栏中打开目标目录；若当前为单栏则自动开启左右分栏并在右栏打开该目录。
+func (s *AppState) OpenInOtherPane(targetPath string) {
+	tb := s.ActiveTab()
+	if tb == nil || targetPath == "" {
+		return
+	}
+	clean := platform.ExpandPath(targetPath)
+	if clean == "" {
+		return
+	}
+	if !tb.IsSplit() {
+		cur := tb.Active()
+		right := s.newPaneFromBase(clean, cur)
+		if cur != nil {
+			cur.EditingPath = false
+			cur.FocusPathInput = false
+			cur.clearPathSuggestions()
+			cur.RenamingPath = ""
+			cur.RenameInput = ""
+			cur.FocusRename = false
+		}
+		tb.Panes = append(tb.Panes, right)
+		tb.ActivePane = 1
+		s.syncSidebarHighlight()
+		s.triggerLoad(right)
+		return
+	}
+	otherIdx := 1 - tb.ActivePane
+	s.SetActivePane(otherIdx)
+	s.NavigateCurrent(clean)
+}
+
 // NewTab 新建一个标签页、切换为当前激活标签并异步加载目录内容。
 // 若新建目标与当前已就绪激活面板路径一致，先继承其只读目录快照（Visible 浅拷贝隔离）再后台静默校验，彻底消除切 Tab 瞬间的白屏跳闪。
 func (s *AppState) NewTab(path string) *Tab {
@@ -568,23 +741,7 @@ func (s *AppState) NewTab(path string) *Tab {
 			path = s.HomeDir
 		}
 	}
-	p := NewPaneState(s.nextPaneID, path)
-	// 新 Tab 统一继承最近一次使用的排序（全局偏好），换目录浏览时无需重新设置
-	p.SortBy = s.SortBy
-	p.SortAsc = s.SortAsc
-	s.nextPaneID++
-
-	if cur != nil && !cur.Loading && cur.ErrMsg == "" && cur.Path == p.Path {
-		p.Entries = cur.Entries
-		// 仅当过滤/排序条件完全一致时才直接复用已排好的快照，否则按新条件重建
-		if cur.SearchQuery == "" && cur.SortBy == p.SortBy && cur.SortAsc == p.SortAsc {
-			p.Visible = slices.Clone(cur.Visible)
-			p.UnfilteredCount = cur.UnfilteredCount
-			p.Version++
-		} else {
-			p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
-		}
-	}
+	p := s.newPaneFromBase(path, cur)
 
 	tb := &Tab{
 		ID:         s.nextTabID,
@@ -645,6 +802,48 @@ func (s *AppState) NavigateCurrent(target string) {
 	s.navigatePane(s.ActivePane(), target)
 }
 
+// NavigatePane 激活指定分栏并导航到目标路径。
+func (s *AppState) NavigatePane(idx int, target string) {
+	s.SetActivePane(idx)
+	s.NavigateCurrent(target)
+}
+
+// BackPane 激活指定分栏并执行后退。
+func (s *AppState) BackPane(idx int) bool {
+	s.SetActivePane(idx)
+	return s.BackCurrent()
+}
+
+// ForwardPane 激活指定分栏并执行前进。
+func (s *AppState) ForwardPane(idx int) bool {
+	s.SetActivePane(idx)
+	return s.ForwardCurrent()
+}
+
+// GoUpPane 激活指定分栏并返回父目录。
+func (s *AppState) GoUpPane(idx int) bool {
+	s.SetActivePane(idx)
+	return s.GoUpCurrent()
+}
+
+// StartEditPathPane 激活指定分栏并开启路径编辑。
+func (s *AppState) StartEditPathPane(idx int) {
+	s.SetActivePane(idx)
+	s.StartEditPath()
+}
+
+// SetSortPane 激活指定分栏并更新其排序方式。
+func (s *AppState) SetSortPane(idx int, field fsops.SortField, asc bool) {
+	s.SetActivePane(idx)
+	s.SetSort(field, asc)
+}
+
+// OpenEntryInPane 激活指定分栏并打开对应条目。
+func (s *AppState) OpenEntryInPane(idx int, entry fsops.Entry) error {
+	s.SetActivePane(idx)
+	return s.OpenEntry(entry)
+}
+
 func (s *AppState) navigatePane(p *PaneState, target string) {
 	if p == nil || target == "" {
 		return
@@ -695,6 +894,8 @@ func (s *AppState) BackCurrent() bool {
 	p.SearchQuery = ""
 	p.Entries = nil
 	p.Visible = nil
+	p.PendingSelectPaths = nil
+	p.SelectSyncPaths = nil
 	p.EditingPath = false
 	p.clearPathSuggestions()
 	p.RenamingPath = ""
@@ -718,6 +919,8 @@ func (s *AppState) ForwardCurrent() bool {
 	p.SearchQuery = ""
 	p.Entries = nil
 	p.Visible = nil
+	p.PendingSelectPaths = nil
+	p.SelectSyncPaths = nil
 	p.EditingPath = false
 	p.clearPathSuggestions()
 	p.RenamingPath = ""
@@ -1006,10 +1209,12 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		var visible []fsops.Entry
 		var subdirs []fsops.Subdir
 		var unfiltered int
+		var volKey string
 		if err == nil {
 			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
 			// 顺手提取并排序直属子目录：路径栏补全随后只需内存前缀过滤
 			subdirs = fsops.CollectSubdirs(entries)
+			volKey = platform.VolumeKey(targetPath)
 		}
 
 		s.asyncMu.Lock()
@@ -1026,6 +1231,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 			visible:      visible,
 			subdirs:      subdirs,
 			unfiltered:   unfiltered,
+			volKey:       volKey,
 			err:          err,
 		})
 		wake := s.onWake
@@ -1111,6 +1317,7 @@ func (s *AppState) DrainAsync() bool {
 			p.ErrIsPermission = false
 			p.Entries = res.entries
 			p.Subdirs = res.subdirs
+			p.VolumeKey = res.volKey
 			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
 			if res.showHidden == s.ShowHidden && res.foldersFirst == s.FoldersFirst && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
 				p.Visible = res.visible

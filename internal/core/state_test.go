@@ -159,7 +159,7 @@ func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	s := NewAppStateWithPath(root)
 	s.WaitAllAsync()
 
-	// 1. 复制与粘贴成功应静默不产生 Toast
+	// 1. 复制静默，粘贴成功后弹出轻量提示并落盘
 	s.CopyPaths([]string{srcFile})
 	if toasts := s.DrainToasts(); len(toasts) != 0 {
 		t.Fatalf("expected no toast on copy, got %+v", toasts)
@@ -168,14 +168,14 @@ func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	s.WaitAllAsync()
 	s.PasteIntoCurrent()
 	s.WaitAllAsync()
-	if toasts := s.DrainToasts(); len(toasts) != 0 {
-		t.Fatalf("expected no toast on paste success, got %+v", toasts)
+	if toasts := s.DrainToasts(); len(toasts) != 1 || toasts[0].IsError || toasts[0].Title != i18n.T(s.Lang, i18n.ToastPasted) {
+		t.Fatalf("expected paste success toast, got %+v", toasts)
 	}
 	if _, err := os.Stat(filepath.Join(sub, "alpha.txt")); err != nil {
 		t.Fatalf("expected pasted file in dest: %v", err)
 	}
 
-	// 2. 剪切静默且 IsCutPath 返回 true，粘贴后自动清空
+	// 2. 剪切静默且 IsCutPath 返回 true；跨目录遇到同名文件时弹出冲突确认，选择保留两者后自动清空剪切态
 	s.NavigateCurrent(root)
 	s.WaitAllAsync()
 	s.CutPaths([]string{srcFile})
@@ -189,6 +189,12 @@ func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	s.WaitAllAsync()
 	s.PasteIntoCurrent()
 	s.WaitAllAsync()
+	if !s.TransferConflict.Open {
+		t.Fatalf("expected conflict modal when cutting into dir with existing alpha.txt")
+	}
+	s.ResolveTransferConflict(fsops.ConflictKeepBoth)
+	s.WaitAllAsync()
+	_ = s.DrainToasts()
 	if s.IsCutPath(srcFile) {
 		t.Fatalf("expected IsCutPath cleared after cut-paste")
 	}
@@ -331,5 +337,199 @@ func TestDefaultFavoritesUsesKnownFolders(t *testing.T) {
 	}
 	if s.Favorites[2].Label(i18n.LangZH) != "图片" {
 		t.Fatalf("unexpected pictures label: %q", s.Favorites[2].Label(i18n.LangZH))
+	}
+}
+
+func TestSplitPaneLifecycleFocusAndTransfer(t *testing.T) {
+	root := t.TempDir()
+	subA := filepath.Join(root, "alpha")
+	subB := filepath.Join(root, "beta")
+	if err := os.Mkdir(subA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(subB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcFile := filepath.Join(subA, "note.txt")
+	if err := os.WriteFile(srcFile, []byte("hello dual pane"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(subA)
+	s.WaitAllAsync()
+
+	// 1. 开启左右分栏：复制当前目录到右栏并聚焦右栏
+	if !s.ToggleSplit() || !s.IsSplit() {
+		t.Fatalf("expected split view enabled")
+	}
+	tb := s.ActiveTab()
+	if len(tb.Panes) != 2 || tb.ActivePane != 1 {
+		t.Fatalf("expected 2 panes with active=1, got len=%d active=%d", len(tb.Panes), tb.ActivePane)
+	}
+	s.WaitAllAsync()
+
+	// 2. 右栏独立导航到 subB，左栏保持在 subA
+	s.NavigateCurrent(subB)
+	s.WaitAllAsync()
+	if tb.Panes[0].Path != subA || tb.Panes[1].Path != subB {
+		t.Fatalf("unexpected pane paths: left=%q right=%q", tb.Panes[0].Path, tb.Panes[1].Path)
+	}
+
+	// 3. 切焦点时清理原激活栏瞬态编辑状态
+	s.StartEditPath()
+	if !tb.Panes[1].EditingPath {
+		t.Fatalf("expected right pane EditingPath=true")
+	}
+	if !s.SwitchActivePane() || tb.ActivePane != 0 {
+		t.Fatalf("expected active pane switched to 0, got %d", tb.ActivePane)
+	}
+	if tb.Panes[1].EditingPath {
+		t.Fatalf("expected previous pane EditingPath cleared on focus switch")
+	}
+
+	// 4. 跨栏复制与移动到对侧栏（左 subA -> 右 subB）
+	s.TransferToOtherPane([]string{srcFile}, false)
+	s.WaitAllAsync()
+	copied := filepath.Join(subB, "note.txt")
+	if _, err := os.Stat(copied); err != nil {
+		t.Fatalf("expected copied file in right pane: %v", err)
+	}
+	if _, err := os.Stat(srcFile); err != nil {
+		t.Fatalf("expected source file preserved after copy: %v", err)
+	}
+
+	// 移动一个新文件到右栏，源目录与目标目录应双双刷新
+	moveSrc := filepath.Join(subA, "move_me.txt")
+	if err := os.WriteFile(moveSrc, []byte("move"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.RefreshCurrent()
+	s.WaitAllAsync()
+	s.TransferToOtherPane([]string{moveSrc}, true)
+	s.WaitAllAsync()
+	if _, err := os.Stat(moveSrc); !os.IsNotExist(err) {
+		t.Fatalf("expected source file removed after move, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(subB, "move_me.txt")); err != nil {
+		t.Fatalf("expected moved file in right pane: %v", err)
+	}
+
+	// 5. 关闭左栏：保留右栏并晋升为单栏，同时释放被关闭面板的条目切片引用
+	removedLeft := tb.Panes[0]
+	if !s.ClosePane(0) || s.IsSplit() {
+		t.Fatalf("expected ClosePane(0) to exit split mode")
+	}
+	if tb.ActivePane != 0 || tb.Active().Path != subB {
+		t.Fatalf("expected right pane promoted to single pane at %q, got %q", subB, tb.Active().Path)
+	}
+	if removedLeft.Entries != nil || removedLeft.Visible != nil {
+		t.Fatalf("expected closed pane slices released")
+	}
+
+	// 6. 单栏下调用 OpenInOtherPane 自动开启分栏并在右栏打开目标目录
+	s.OpenInOtherPane(subA)
+	s.WaitAllAsync()
+	if !s.IsSplit() || tb.ActivePane != 1 || tb.Active().Path != subA || tb.Panes[0].Path != subB {
+		t.Fatalf("unexpected OpenInOtherPane result: split=%v active=%d left=%q right=%q",
+			s.IsSplit(), tb.ActivePane, tb.Panes[0].Path, tb.Panes[1].Path)
+	}
+
+	// 7. 双栏下再次 ToggleSplit 保留当前激活栏（右栏 subA），释放左栏
+	if s.ToggleSplit() || s.IsSplit() {
+		t.Fatalf("expected ToggleSplit to close split view")
+	}
+	if tb.Active().Path != subA {
+		t.Fatalf("expected active pane (%q) preserved when toggling split off, got %q", subA, tb.Active().Path)
+	}
+}
+
+func TestPasteConflictSummaryAndAutoSelectToast(t *testing.T) {
+	root := t.TempDir()
+	dirA := filepath.Join(root, "A")
+	dirB := filepath.Join(root, "B")
+	if err := os.Mkdir(dirA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dirB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fileA := filepath.Join(dirA, "report.txt")
+	if err := os.WriteFile(fileA, []byte("from-A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(dirA)
+	s.WaitAllAsync()
+
+	// 1. 同目录原地复制粘贴：不弹冲突框，自动建副本、发粘贴完成 Toast 并下发自动选中信号
+	s.CopyPaths([]string{fileA})
+	_ = s.DrainToasts()
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+
+	if s.TransferConflict.Open {
+		t.Fatalf("same-dir paste should not open conflict modal")
+	}
+	dupPath := filepath.Join(dirA, "report 2.txt")
+	if _, err := os.Stat(dupPath); err != nil {
+		t.Fatalf("expected duplicate file %q, err=%v", dupPath, err)
+	}
+	if len(s.ActivePane().SelectSyncPaths) != 1 || s.ActivePane().SelectSyncPaths[0] != dupPath {
+		t.Fatalf("expected SelectSyncPaths=[%q], got %v", dupPath, s.ActivePane().SelectSyncPaths)
+	}
+	toasts := s.DrainToasts()
+	if len(toasts) != 1 || toasts[0].IsError || toasts[0].Title != i18n.T(s.Lang, i18n.ToastPasted) {
+		t.Fatalf("expected paste success toast, got %+v", toasts)
+	}
+
+	// 2. 跨目录粘贴到已有同名文件的目录 B：弹出一次汇总冲突确认框
+	fileB := filepath.Join(dirB, "report.txt")
+	if err := os.WriteFile(fileB, []byte("old-B"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.NavigateCurrent(dirB)
+	s.WaitAllAsync()
+
+	s.CopyPaths([]string{fileA})
+	_ = s.DrainToasts()
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+
+	if !s.TransferConflict.Open || len(s.TransferConflict.Conflicts) != 1 || s.TransferConflict.Conflicts[0] != "report.txt" {
+		t.Fatalf("expected conflict modal for report.txt, got %+v", s.TransferConflict)
+	}
+
+	// 3. 选择「替换」：覆盖旧文件、关闭弹窗、发出 Toast 并选中目标文件
+	s.ResolveTransferConflict(fsops.ConflictReplace)
+	s.WaitAllAsync()
+	if s.TransferConflict.Open {
+		t.Fatalf("expected conflict modal closed after resolve")
+	}
+	if data, _ := os.ReadFile(fileB); string(data) != "from-A" {
+		t.Fatalf("expected fileB replaced with from-A, got %q", string(data))
+	}
+	if len(s.ActivePane().SelectSyncPaths) != 1 || s.ActivePane().SelectSyncPaths[0] != fileB {
+		t.Fatalf("expected SelectSyncPaths=[%q], got %v", fileB, s.ActivePane().SelectSyncPaths)
+	}
+	toasts = s.DrainToasts()
+	if len(toasts) != 1 || toasts[0].IsError || toasts[0].Title != i18n.T(s.Lang, i18n.ToastPasted) {
+		t.Fatalf("expected paste toast after replace, got %+v", toasts)
+	}
+
+	// 4. 全部跳过：给出「已跳过同名项目」提示且保持原文件不动
+	_ = os.WriteFile(fileB, []byte("keep-me"), 0o644)
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+	if !s.TransferConflict.Open {
+		t.Fatalf("expected conflict modal reopened")
+	}
+	s.ResolveTransferConflict(fsops.ConflictSkip)
+	s.WaitAllAsync()
+	if data, _ := os.ReadFile(fileB); string(data) != "keep-me" {
+		t.Fatalf("expected fileB untouched after skip, got %q", string(data))
+	}
+	toasts = s.DrainToasts()
+	if len(toasts) != 1 || toasts[0].Title != i18n.T(s.Lang, i18n.ToastSkipped) {
+		t.Fatalf("expected skipped toast, got %+v", toasts)
 	}
 }

@@ -1834,3 +1834,179 @@ func TestAppViewPathAutocompleteHoverPausedWhileScrolling(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "path_autocomplete_scroll.png")
 }
+
+func TestSplitPaneUIInteractionsAndToolbarStatusBarReuse(t *testing.T) {
+	root, sub := makeSampleDir(t)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1240, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(true)
+	tt.Frame()
+
+	// 1. 点击顶栏「左右分栏」按钮开启双栏
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SplitView)); err != nil {
+		t.Fatalf("click split toggle: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !state.IsSplit() || state.ActiveTab().ActivePane != 1 {
+		t.Fatalf("expected split view open with right pane active")
+	}
+
+	// 2. 右栏导航进入 sub 目录，验证左右两栏同时渲染各自文件，且共享底栏显示「右栏」
+	state.NavigateCurrent(sub)
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !tt.HasText("main.go") || !tt.HasText("state.go") {
+		t.Fatalf("expected both left (main.go) and right (state.go) visible simultaneously, got: %v", tt.Texts())
+	}
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.RightPane)) {
+		t.Fatalf("expected active right pane indicator in toolbar/status bar, got: %v", tt.Texts())
+	}
+	saveSnapshot(t, tt, "split_pane_dark_list.png")
+
+	// 3. 点击非激活的左栏文件条目，验证自动切换焦点到左栏并刷新共享底栏为「左栏」
+	if err := tt.Click("main.go"); err != nil {
+		t.Fatalf("click left pane row main.go: %v", err)
+	}
+	tt.Frame()
+	if state.ActiveTab().ActivePane != 0 {
+		t.Fatalf("expected clicking left pane row to activate pane 0, got %d", state.ActiveTab().ActivePane)
+	}
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.LeftPane)) {
+		t.Fatalf("expected status bar updated to left pane, got: %v", tt.Texts())
+	}
+
+	// 4. 在左栏设置过滤关键字，切回右栏后左栏面板头应展示过滤提示，右栏列表不受影响
+	state.SetSearchQuery("README")
+	tt.Frame()
+	if !tt.HasText("README.md") || tt.HasText("main.go") {
+		t.Fatalf("expected left pane filtered to README.md")
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyBackslash)
+	tt.Frame()
+	if state.ActiveTab().ActivePane != 1 {
+		t.Fatalf("expected Cmd+Shift+\\ to switch active pane to 1, got %d", state.ActiveTab().ActivePane)
+	}
+	if !tt.HasText("state.go") || !tt.HasText("README") {
+		t.Fatalf("expected right pane intact and inactive left filter badge visible, got: %v", tt.Texts())
+	}
+
+	// 5. 切换侧边栏折叠与网格视图，确保双栏在两种视图下无崩溃且可正常渲染
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.ToggleSidebar)); err != nil {
+		t.Fatalf("click toggle sidebar: %v", err)
+	}
+	tt.Frame()
+	if !v.sidebarCollapsed {
+		t.Fatalf("expected sidebar collapsed")
+	}
+
+	state.SetViewMode(core.ViewGrid)
+	tt.Frame()
+	if !tt.HasText("state.go") || !tt.HasText("README.md") {
+		t.Fatalf("expected both panes rendered in grid mode, got: %v", tt.Texts())
+	}
+	saveSnapshot(t, tt, "split_pane_dark_grid_collapsed.png")
+
+	// 展开侧边栏并按 Cmd+\ 关闭分栏（应保留当前激活的右栏 sub）
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.ToggleSidebar)); err != nil {
+		t.Fatalf("click expand sidebar: %v", err)
+	}
+	tt.Frame()
+	if v.sidebarCollapsed {
+		t.Fatalf("expected sidebar expanded")
+	}
+
+	tt.Key(ui.Cmd, ui.KeyBackslash)
+	tt.Frame()
+	if state.IsSplit() {
+		t.Fatalf("expected Cmd+\\ to close split view")
+	}
+	if state.ActivePane().Path != sub {
+		t.Fatalf("expected active pane (%q) kept after closing split, got %q", sub, state.ActivePane().Path)
+	}
+}
+
+func TestPasteAutoSelectToastConflictModalAndHeaderAlignment(t *testing.T) {
+	root, sub := makeSampleDir(t)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+	state.ToggleSplit()
+	state.NavigateCurrent(sub)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1240, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	// 1. 验证面板头内路径输入框与右侧关闭按钮高度完全齐平（26px）
+	state.StartEditPathPane(0)
+	tt.Frame()
+	if inputRect, ok := tt.Find(i18n.T(i18n.LangZH, i18n.PathPlaceholder)); !ok {
+		t.Fatalf("expected path editor input visible")
+	} else if closeRect, ok := tt.Find(i18n.T(i18n.LangZH, i18n.ClosePane)); !ok {
+		t.Fatalf("expected close pane button visible")
+	} else if inputRect.H != closeRect.H {
+		t.Fatalf("expected path input height (%.1f) == close button height (%.1f)", inputRect.H, closeRect.H)
+	}
+	saveSnapshot(t, tt, "split_pane_header_aligned_light.png")
+	state.CancelEditPath()
+	state.SetActivePane(1)
+	tt.Frame()
+
+	// 2. 从左栏复制 main.go 并粘贴到右栏：验证右栏自动高亮选中新文件且状态栏显示「已选 1 项」+ 弹出粘贴完成 Toast
+	srcMain := filepath.Join(root, "main.go")
+	dstMain := filepath.Join(sub, "main.go")
+	state.CopyPaths([]string{srcMain})
+	_ = state.DrainToasts()
+	state.PasteIntoCurrent()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	rightPV := v.paneViewFor(state.ActivePane())
+	if !rightPV.selection.Has(dstMain) {
+		t.Fatalf("expected pasted file %q automatically selected in right pane", dstMain)
+	}
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.ToastPasted)) {
+		t.Fatalf("expected paste success toast rendered, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("已选 1 项") {
+		t.Fatalf("expected status bar to reflect selected pasted file, texts=%v", tt.Texts())
+	}
+
+	// 3. 再次跨目录粘贴同名 main.go：弹出汇总冲突确认框，点击「保留两者」生成 main 2.go 并自动选中
+	state.PasteIntoCurrent()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !state.TransferConflict.Open {
+		t.Fatalf("expected conflict modal open on duplicate cross-dir paste")
+	}
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.ConflictTitle)) || !tt.HasText(i18n.T(i18n.LangZH, i18n.ConflictKeepBoth)) || !tt.HasText(i18n.T(i18n.LangZH, i18n.ConflictReplace)) {
+		t.Fatalf("expected conflict modal buttons rendered, texts=%v", tt.Texts())
+	}
+	saveSnapshot(t, tt, "paste_conflict_modal_light.png")
+
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.ConflictKeepBoth)); err != nil {
+		t.Fatalf("click Keep Both: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	dupMain := filepath.Join(sub, "main 2.go")
+	if _, err := os.Stat(dupMain); err != nil {
+		t.Fatalf("expected main 2.go created after Keep Both: %v", err)
+	}
+	if !rightPV.selection.Has(dupMain) {
+		t.Fatalf("expected newly created %q selected after Keep Both", dupMain)
+	}
+}

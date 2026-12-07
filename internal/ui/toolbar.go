@@ -16,11 +16,16 @@ import (
 const pathSuggestScrollGrace = 140 * time.Millisecond
 
 // renderToolbar 渲染方案 A 的主工作区工具栏：
-// 左侧为后退/前进/返回上级/刷新与可编辑面包屑路径栏，右侧为实时过滤框与列表/网格切换。
-func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
+// 单栏时左侧为导航与面包屑路径栏；左右双栏时导航与路径下沉至各栏顶部，顶栏保持清爽聚焦于侧边栏折叠、当前激活栏指示、实时过滤、视图切换与分栏开关。
+func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, tb *core.Tab, pane *core.PaneState, pv *paneViewState) {
 	lang := v.state.Lang
 	if pane == nil {
 		return
+	}
+	isSplit := tb != nil && tb.IsSplit()
+	activeIdx := 0
+	if tb != nil && tb.ActivePane == 1 {
+		activeIdx = 1
 	}
 
 	ui.Row(c).
@@ -33,35 +38,97 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 		BorderColor(pal.Border).
 		Shrink(0).
 		Children(func() {
-			// 导航控制按钮组
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if iconButton(c.Key("nav-back"), pal, icons.ChevronLeft, i18n.T(lang, i18n.Back), 28, !pane.CanBack()) {
-					v.state.BackCurrent()
+			if isSplit || v.sidebarCollapsed {
+				v.renderSidebarToggleButton(c, pal)
+			}
+
+			if !isSplit {
+				// 单栏模式：保持原样（后退/前进/上级/刷新 + 面包屑或路径编辑）
+				ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+					if iconButton(c.Key("nav-back"), pal, icons.ChevronLeft, i18n.T(lang, i18n.Back), 28, !pane.CanBack()) {
+						v.state.BackCurrent()
+					}
+					if iconButton(c.Key("nav-fwd"), pal, icons.ChevronRight, i18n.T(lang, i18n.Forward), 28, !pane.CanForward()) {
+						v.state.ForwardCurrent()
+					}
+					if iconButton(c.Key("nav-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 28, pane.IsVirtualTrash()) {
+						v.state.GoUpCurrent()
+					}
+					if iconButton(c.Key("nav-refresh"), pal, icons.Refresh, i18n.T(lang, i18n.RefreshDir), 28, false) {
+						v.state.RefreshCurrent()
+					}
+				})
+
+				verticalDivider(c, pal, 16)
+
+				if pane.EditingPath {
+					v.renderPathEditor(c, pal, pane, pv, 0, false)
+				} else {
+					v.renderBreadcrumbs(c, pal, pane, 0, false, true)
 				}
-				if iconButton(c.Key("nav-fwd"), pal, icons.ChevronRight, i18n.T(lang, i18n.Forward), 28, !pane.CanForward()) {
-					v.state.ForwardCurrent()
+			} else {
+				// 左右双栏模式：去底色/去边框的轻量幽灵按钮风格，与两侧 28px 图标按钮及下方路径文字保持一致，仅保留蓝色高亮标识焦点
+				roleKey := i18n.LeftPane
+				if activeIdx == 1 {
+					roleKey = i18n.RightPane
 				}
-				if iconButton(c.Key("nav-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 28, pane.IsVirtualTrash()) {
-					v.state.GoUpCurrent()
+				focusBtn := ui.ButtonBase(c.Key("toolbar-active-pane")).
+					Height(28).
+					Padding(0, 7).
+					Gap(6).
+					Radius(6).
+					AlignItems(ui.Center).
+					Shrink(1).
+					MinWidth(0).
+					Cursor(ui.CursorPointer).
+					Label(i18n.T(lang, i18n.SwitchPane)).
+					Tooltip(i18n.T(lang, i18n.SwitchPane))
+				if focusBtn.Pressed() {
+					focusBtn.Background(pal.SurfaceActive)
+				} else if focusBtn.Hovered() {
+					focusBtn.Background(pal.SurfaceHover)
 				}
+				focusBtn.Children(func() {
+					ui.Box(c).Width(6).Height(6).Radius(3).Background(pal.Accent).Shrink(0)
+					ui.Text(c, i18n.T(lang, roleKey)).
+						FontSize(12).
+						FontWeight(500).
+						TextColor(pal.Accent).
+						SingleLine().
+						Shrink(0)
+					ui.Text(c, "·").FontSize(12).TextColor(pal.TextMuted).SingleLine().Shrink(0)
+					ui.Text(c, paneDisplayTitle(pane, lang)).
+						FontSize(12).
+						TextColor(pal.TextPrimary).
+						SingleLine().
+						TruncateMiddle().
+						MinWidth(0)
+				})
+				if focusBtn.Clicked() {
+					if v.state.SwitchActivePane() {
+						v.focusWorkspace = true
+					}
+				}
+
 				if iconButton(c.Key("nav-refresh"), pal, icons.Refresh, i18n.T(lang, i18n.RefreshDir), 28, false) {
 					v.state.RefreshCurrent()
 				}
-			})
 
-			verticalDivider(c, pal, 16)
-
-			// 面包屑路径栏 / 手动编辑路径输入框
-			if pane.EditingPath {
-				v.renderPathEditor(c, pal, pane, pv)
-			} else {
-				v.renderBreadcrumbs(c, pal, pane)
+				ui.Box(c).Grow(1).MinWidth(0)
 			}
 
-			// 右侧操作组：实时过滤 + 列表/网格分段按钮（新建文件夹收口至右键菜单与 Cmd/Ctrl+Shift+N）
+			// 右侧操作组：实时过滤 + 列表/网格分段按钮 + 左右分栏开关 + 在…中打开
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
 				// 目录快速过滤框：使用无默认边框/圆角的 TextInputBase，彻底避免默认圆角裁切光标与 placeholder
 				query := pane.SearchQuery
+				searchPlaceholderKey := i18n.SearchPlaceholder
+				if isSplit {
+					if activeIdx == 1 {
+						searchPlaceholderKey = i18n.SearchRightPlaceholder
+					} else {
+						searchPlaceholderKey = i18n.SearchLeftPlaceholder
+					}
+				}
 				searchBox := ui.Row(c).
 					Width(186).
 					Height(28).
@@ -75,14 +142,14 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 					ui.Icon(c, icons.Get(icons.Search)).FontSize(13).TextColor(pal.TextMuted).Shrink(0)
 					searchInput := ui.TextInputBase(c.Key("toolbar-search"), &query).
 						Bind(&pv.searchHandle).
-						Placeholder(i18n.T(lang, i18n.SearchPlaceholder)).
+						Placeholder(i18n.T(lang, searchPlaceholderKey)).
 						PlaceholderColor(pal.TextMuted).
 						TextColor(pal.TextPrimary).
 						Padding(0, 2).
 						FontSize(12).
 						Grow(1).
 						MinWidth(0).
-						Label(i18n.T(lang, i18n.SearchPlaceholder))
+						Label(i18n.T(lang, searchPlaceholderKey))
 
 					if searchInput.Focused() {
 						searchBox.Border(1, pal.AccentBorder)
@@ -138,6 +205,41 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 						}
 					})
 
+				// 左右分栏一键开关（Cmd/Ctrl+\）
+				splitTipKey := i18n.SplitView
+				if isSplit {
+					splitTipKey = i18n.CloseSplit
+				}
+				splitBtn := ui.ButtonBase(c.Key("toolbar-split-toggle")).
+					Width(28).
+					Height(28).
+					Radius(7).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0).
+					Cursor(ui.CursorPointer).
+					Label(i18n.T(lang, splitTipKey)).
+					Tooltip(i18n.T(lang, splitTipKey))
+				splitIconColor := pal.TextSecondary
+				if isSplit {
+					splitBtn.Background(pal.AccentSoft).Border(1, pal.AccentBorder)
+					splitIconColor = pal.Accent
+				} else {
+					splitBtn.Background(pal.SurfaceBg).Border(1, pal.Border)
+					if splitBtn.Pressed() {
+						splitBtn.Background(pal.SurfaceActive)
+					} else if splitBtn.Hovered() {
+						splitBtn.Background(pal.SurfaceHover)
+					}
+				}
+				splitBtn.Children(func() {
+					ui.Icon(c, icons.Get(icons.LayoutColumns)).FontSize(14).TextColor(splitIconColor).Shrink(0)
+				})
+				if splitBtn.Clicked() {
+					v.state.ToggleSplit()
+					v.focusWorkspace = true
+				}
+
 				// 「在…中打开」快捷弹出按钮：调用访达/资源管理器、默认终端或本机已安装的 VS Code / Zed 打开当前目录
 				openInBtn := ui.ButtonBase(c.Key("toolbar-open-in")).
 					Height(28).
@@ -170,53 +272,107 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, pane *core.Pa
 		})
 }
 
-func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *core.PaneState) {
+func (v *AppView) renderSidebarToggleButton(c *ui.Context, pal *theme.Palette) {
 	lang := v.state.Lang
-	ui.Row(c).Grow(1).MinWidth(0).Height(28).AlignItems(ui.Center).Children(func() {
+	btn := ui.ButtonBase(c.Key("toolbar-sidebar-toggle")).
+		Width(28).
+		Height(28).
+		Radius(6).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Shrink(0).
+		Cursor(ui.CursorPointer).
+		Label(i18n.T(lang, i18n.ToggleSidebar)).
+		Tooltip(i18n.T(lang, i18n.ToggleSidebar))
+	iconColor := pal.TextSecondary
+	if v.sidebarCollapsed {
+		btn.Background(pal.AccentSoft).Border(1, pal.AccentBorder)
+		iconColor = pal.Accent
+	} else if btn.Pressed() {
+		btn.Background(pal.SurfaceActive)
+	} else if btn.Hovered() {
+		btn.Background(pal.SurfaceHover)
+	}
+	btn.Children(func() {
+		ui.Icon(c, icons.Get(icons.LayoutSidebar)).FontSize(14).TextColor(iconColor).Shrink(0)
+	})
+	if btn.Clicked() {
+		v.sidebarCollapsed = !v.sidebarCollapsed
+	}
+}
+
+func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *core.PaneState, slotIdx int, compact, isActive bool) {
+	lang := v.state.Lang
+	rowH := float32(28)
+	itemH := float32(26)
+	maxVisibleCrumbs := 5
+	if compact {
+		rowH = 26
+		itemH = 24
+		maxVisibleCrumbs = 4
+	}
+
+	ui.Row(c).Grow(1).MinWidth(0).Height(rowH).AlignItems(ui.Center).Children(func() {
 		if pane.IsTrash() {
 			// 废纸篓/回收站直接展示语义化图标与名称，避免暴露 ~/.Trash 或虚拟协议路径
 			ui.Row(c).
-				Height(26).
+				Height(itemH).
 				Padding(0, 6).
 				Gap(5).
 				Radius(5).
 				AlignItems(ui.Center).
 				Shrink(0).
 				Children(func() {
-					ui.Icon(c, icons.Get(icons.Trash)).FontSize(12).TextColor(pal.Accent).Shrink(0)
+					trashColor := pal.Accent
+					textColor := pal.TextPrimary
+					if !isActive {
+						trashColor = pal.TextMuted
+						textColor = pal.TextSecondary
+					}
+					ui.Icon(c, icons.Get(icons.Trash)).FontSize(12).TextColor(trashColor).Shrink(0)
 					ui.Text(c, i18n.T(lang, i18n.Trash)).
 						FontSize(12).
 						FontWeight(500).
-						TextColor(pal.TextPrimary).
+						TextColor(textColor).
 						SingleLine()
 				})
 		} else {
-			ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Children(func() {
+			ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Scrollbars(false).Children(func() {
 				crumbs := pane.Breadcrumbs()
-				// 深层路径超过 5 级时用栈数组折叠中间段为 "…"，零堆分配且始终展示末级与近期父目录
-				const maxVisibleCrumbs = 5
+				// 深层路径超出展示阈值时用栈数组折叠中间段为 "…"：
+				// 单栏保留根 + 末 3 级；双栏紧凑头仅保留末 2 级并限制父级段宽，确保当前目录名始终完整可见。
 				var collapsedBuf [4]core.Breadcrumb
 				collapsed := false
-				if len(crumbs) > maxVisibleCrumbs {
+				if compact {
+					if len(crumbs) > 3 {
+						copy(collapsedBuf[:2], crumbs[len(crumbs)-2:])
+						crumbs = collapsedBuf[:2]
+						collapsed = true
+					}
+				} else if len(crumbs) > maxVisibleCrumbs {
 					collapsedBuf[0] = crumbs[0]
 					copy(collapsedBuf[1:], crumbs[len(crumbs)-3:])
 					crumbs = collapsedBuf[:]
 					collapsed = true
 				}
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+					if compact && collapsed {
+						ui.Text(c, "…").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+						ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+					}
 					for i, crumb := range crumbs {
 						// 根路径本身就是 "/" 时，紧随其后的首级目录不再重复绘制 "/" 分隔符
 						if i > 0 && !(i == 1 && crumbs[0].Label == "/") {
 							ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
 						}
-						if collapsed && i == 1 {
+						if !compact && collapsed && i == 1 {
 							ui.Text(c, "…").FontSize(12).TextColor(pal.TextMuted).SingleLine()
 							ui.Text(c, "/").FontSize(12).TextColor(pal.TextMuted).SingleLine()
 						}
 						isLast := i == len(crumbs)-1
 						btn := ui.ButtonBase(c.Key(crumb.Path)).
-							Height(26).
-							Padding(0, 6).
+							Height(itemH).
+							Padding(0, 5).
 							Radius(5).
 							AlignItems(ui.Center).
 							Cursor(ui.CursorPointer).
@@ -228,14 +384,26 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 							txt := ui.Text(c, crumb.Label).
 								FontSize(12).
 								SingleLine()
-							if isLast {
+							if compact && !isLast {
+								txt.MaxWidth(120).TruncateMiddle()
+							}
+							switch {
+							case isLast && isActive:
 								txt.TextColor(pal.TextPrimary).FontWeight(500)
-							} else {
+							case isLast:
+								txt.TextColor(pal.TextSecondary).FontWeight(500)
+							case isActive:
 								txt.TextColor(pal.TextSecondary)
+							default:
+								txt.TextColor(pal.TextMuted)
 							}
 						})
-						if btn.Clicked() && !isLast {
-							v.state.NavigateCurrent(crumb.Path)
+						if btn.Clicked() {
+							if !isLast {
+								v.state.NavigatePane(slotIdx, crumb.Path)
+							} else {
+								v.activatePane(slotIdx)
+							}
 						}
 					}
 				})
@@ -245,8 +413,8 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 		// 面包屑末尾空白区域：直接点击即可进入手动路径编辑模式（无需独立编辑图标按钮，也可按 Cmd/Ctrl+L）
 		editArea := ui.ButtonBase(c.Key("edit-path-area")).
 			Grow(1).
-			MinWidth(28).
-			Height(28).
+			MinWidth(20).
+			Height(rowH).
 			Radius(6).
 			Cursor(ui.CursorText).
 			Label(i18n.T(lang, i18n.EditPath)).
@@ -255,7 +423,7 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 			editArea.Background(pal.SurfaceBg)
 		}
 		if editArea.Clicked() {
-			v.state.StartEditPath()
+			v.state.StartEditPathPane(slotIdx)
 		}
 	})
 }
@@ -263,17 +431,23 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 // renderPathEditor 渲染手动路径编辑框：输入时在下方展示当前目录的直属子目录候选
 // （基于 MyGo 的 ComboboxBase，自带 ↑↓ 选择、Enter/点击选中、Esc 关闭与无障碍语义），
 // 既避免手输错误，也能直接逐级选择。候选全部来自 core 的只读快照，本函数不读盘。
-func (v *AppView) renderPathEditor(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
+func (v *AppView) renderPathEditor(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState, slotIdx int, compact bool) {
 	lang := v.state.Lang
-	cb := ui.ComboboxBase(c, &pane.PathInput)
+	inputH := float32(28)
+	inputRadius := float32(7)
+	if compact {
+		inputH = 26
+		inputRadius = 6
+	}
+	cb := ui.ComboboxBase(c.Key(slotIdx), &pane.PathInput)
 	in := cb.Input.
 		Bind(&pv.pathHandle).
 		AutoComplete(ui.AutoCompleteList).
 		Placeholder(i18n.T(lang, i18n.PathPlaceholder)).
 		PlaceholderColor(pal.TextMuted).
-		Height(28).
+		Height(inputH).
 		Padding(0, 8).
-		Radius(7).
+		Radius(inputRadius).
 		Background(pal.SurfaceBg).
 		Border(1, pal.AccentBorder).
 		FontSize(12).

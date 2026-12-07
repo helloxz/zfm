@@ -64,6 +64,7 @@ const (
 	Executable
 	InfoCircle
 	LayoutSidebar
+	LayoutColumns
 	Copy
 	iconCount
 )
@@ -116,6 +117,7 @@ var fileNames = [iconCount]string{
 	Executable:    "executable.svg",
 	InfoCircle:    "info-circle.svg",
 	LayoutSidebar: "layout-sidebar.svg",
+	LayoutColumns: "layout-columns.svg",
 	Copy:          "copy.svg",
 }
 

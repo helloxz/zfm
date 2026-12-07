@@ -336,3 +336,29 @@ func TestListViewImageThumbnailsRendering(t *testing.T) {
 	tt.Frame()
 	saveSnapshot(t, tt, "list_image_thumbnails_dark.png")
 }
+
+func TestImageThumbCacheSetScopesStableAcrossDualPane(t *testing.T) {
+	c := newImageThumbCache(nil)
+	c.SetScopes("/tmp/left", "/tmp/right")
+	g1 := c.gen.Load()
+
+	// 同屏双栏每帧重复传入相同两目录，不应递增代际号导致互相取消解码
+	c.SetScopes("/tmp/left", "/tmp/right")
+	if g2 := c.gen.Load(); g2 != g1 {
+		t.Fatalf("expected stable gen for identical dual scopes, got %d -> %d", g1, g2)
+	}
+
+	// 两栏指向同一目录时去重，切换为单栏同目录同样不触发多余代际递增
+	c.SetScopes("/tmp/left", "/tmp/left")
+	g3 := c.gen.Load()
+	c.SetScopes("/tmp/left")
+	if g4 := c.gen.Load(); g4 != g3 {
+		t.Fatalf("expected deduplicated single scope to keep gen, got %d -> %d", g3, g4)
+	}
+
+	// 任一目录切换时应递增代际号跳过过期队列任务
+	c.SetScopes("/tmp/left", "/tmp/other")
+	if g5 := c.gen.Load(); g5 <= g3 {
+		t.Fatalf("expected gen increment when a pane directory changes, got %d -> %d", g3, g5)
+	}
+}

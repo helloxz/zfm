@@ -24,6 +24,10 @@ const (
 func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
 	lang := v.state.Lang
 	topH := max(bar.Height, headerHeight)
+	leftInset := float32(10)
+	if v.sidebarCollapsed {
+		leftInset = max(bar.Left+10, 10)
+	}
 	rightInset := bar.Right + 10
 
 	// 当新建标签页或从下拉列表切换标签页时，自动把当前激活 Tab 滚入可视区
@@ -35,7 +39,7 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 
 	ui.Row(c).
 		Height(topH).
-		Padding(0, rightInset, 0, 10).
+		Padding(0, rightInset, 0, leftInset).
 		Gap(4).
 		AlignItems(ui.Center).
 		Background(pal.ShellBg).
@@ -144,14 +148,24 @@ func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
 	}
 }
 
-func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {
-	if pane := tb.Active(); pane != nil {
-		if pane.IsTrash() {
-			return i18n.T(lang, i18n.Trash)
-		}
-		return pane.DisplayName()
+func paneDisplayTitle(pane *core.PaneState, lang i18n.Lang) string {
+	if pane == nil {
+		return i18n.T(lang, i18n.Home)
 	}
-	return i18n.T(lang, i18n.Home)
+	if pane.IsTrash() {
+		return i18n.T(lang, i18n.Trash)
+	}
+	return pane.DisplayName()
+}
+
+func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {
+	if tb == nil {
+		return i18n.T(lang, i18n.Home)
+	}
+	if tb.IsSplit() {
+		return paneDisplayTitle(tb.Panes[0], lang) + " | " + paneDisplayTitle(tb.Panes[1], lang)
+	}
+	return paneDisplayTitle(tb.Active(), lang)
 }
 
 func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) (tabAction, ui.Element) {
@@ -162,10 +176,15 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		isTrash = pane.IsTrash()
 	}
 
+	maxW := float32(176)
+	if tb.IsSplit() {
+		maxW = 228
+	}
+
 	tab := ui.Row(c.Key(tb.ID)).
 		Height(28).
 		MinWidth(96).
-		MaxWidth(176).
+		MaxWidth(maxW).
 		Padding(0, 8, 0, 10).
 		Gap(6).
 		Radius(7).

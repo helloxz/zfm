@@ -64,6 +64,9 @@ type paneViewState struct {
 	suggestScroll   ui.ScrollState
 	suggestScrollY  float32
 	suggestScrollAt time.Time // 最近一次滚动偏移变化的时间，用于覆盖滚轮/触控板的逐帧减速动画
+	// 拖拽投放悬停的文件夹路径（用于列表多列整行联动高亮）与网格多选拖拽复用路径缓冲。
+	dragHoverFolderPath string
+	dragPathsBuf        []string
 }
 
 // selectedStats 在 O(已选数量) 内计算当前可视列表中被选中条目的数量与文件总字节数。
@@ -227,6 +230,15 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 	}
 }
 
+// paneSlot 保存主工作区单个可见槽位（单栏=槽0；左右双栏=槽0/槽1）常驻复用的虚拟化控件句柄，
+// 切换 Tab 或开关分栏时复用已测量宽高，彻底消除首帧列数与滚动条跳闪。
+type paneSlot struct {
+	table      ui.ListState
+	grid       ui.GridState
+	gridScroll ui.ScrollState
+	paneID     uint64
+}
+
 // AppView 负责将纯业务状态（core.AppState）按方案 A 渲染为 MyGo 原生界面。
 // 不直接持有底层窗口句柄，便于单元测试（ui.NewTester）与跨平台复用。
 type AppView struct {
@@ -236,11 +248,10 @@ type AppView struct {
 	menuIcons        *menuIconCache
 	thumbs           *imageThumbCache
 	lastMenuAppsVer  uint64
-	slotTable        ui.ListState
-	slotGrid         ui.GridState
-	slotGridScroll   ui.ScrollState
-	activeSlotPaneID uint64
-	focusWorkspace   bool // 切 Tab 或切换视图后一次性将键盘焦点归还给当前文件视图
+	slots            [2]paneSlot
+	sidebarCollapsed bool
+	focusWorkspace   bool // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
+	activeDropHint   dropHint // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
 	tabScroll        ui.ScrollState
 	lastActiveTabID  int
 	windowActiveSet  bool
@@ -308,6 +319,10 @@ func (v *AppView) HandleCloseCommand() {
 	if v.state.DeleteConfirmOpen {
 		return
 	}
+	if v.state.TransferConflict.Open {
+		v.state.CancelTransferConflict()
+		return
+	}
 	if tb := v.state.ActiveTab(); tb != nil {
 		v.state.CloseTab(tb.ID)
 	}
@@ -358,31 +373,22 @@ func (v *AppView) View(c *ui.Context) {
 	v.prunePaneViews()
 
 	bar := c.TitleBar()
+	tb := v.state.ActiveTab()
 	pane := v.state.ActivePane()
 	pv := v.paneViewFor(pane)
 
-	// 若后台新建/重命名完成后定位了目标行，同步高亮到共享多选集并滚入视口
-	if pane != nil && pv != nil && pane.FocusRename && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
-		targetPath := pane.Visible[pane.SelectedRow].Path
-		pv.selection.Clear()
-		pv.selection.Add(targetPath)
-		if v.state.ViewMode == core.ViewGrid {
-			pv.grid.ScrollIntoView(pane.SelectedRow)
-		} else {
-			pv.table.ScrollIntoView(pane.SelectedRow)
-		}
-	}
-
-	// 处理全局导航、文件操作与标签页快捷键
+	// 处理全局导航、文件操作、分栏与标签页快捷键
 	v.handleGlobalShortcuts(c, pane, pv)
 
-	// 方案 A 顶层结构：左侧通栏边栏 + 右侧一体化主工作区（顶栏 Tab + 工具栏 + 内容区 + 状态栏）
+	// 方案 A 顶层结构：左侧通栏边栏（支持分栏时折叠）+ 右侧一体化主工作区（顶栏 Tab + 工具栏 + 单/双栏内容区 + 共享状态栏）
 	ui.Row(c).
 		Fill().
 		AlignItems(ui.Stretch).
 		Background(pal.CanvasBg).
 		Children(func() {
-			v.renderSidebar(c, pal, bar)
+			if !v.sidebarCollapsed {
+				v.renderSidebar(c, pal, bar)
+			}
 
 			ui.Column(c).
 				Grow(1).
@@ -391,38 +397,113 @@ func (v *AppView) View(c *ui.Context) {
 				Children(func() {
 					v.renderTabBar(c, pal, bar)
 					// 若 Tab 栏当帧触发了新建/切换/关闭标签页，立刻同步本帧的激活面板与复用槽位，避免错位半帧
+					tb = v.state.ActiveTab()
+					v.syncSlotsForTab(tb)
+					// 同步后台粘贴、跨栏复制/移动、新建/重命名或外部定位产生的一次性选中集与滚动定位
+					v.syncPendingSelections(tb)
 					pane = v.state.ActivePane()
 					pv = v.paneViewFor(pane)
-					v.syncSlotPane(pane, pv)
-					v.renderToolbar(c, pal, pane, pv)
-					v.renderWorkspace(c, pal, pane, pv)
-					v.renderStatusBar(c, pal, pane, pv)
+					v.renderToolbar(c, pal, tb, pane, pv)
+					v.activeDropHint = dropHint{}
+					v.renderWorkspaces(c, pal, tb)
+					v.renderStatusBar(c, pal, tb, pane, pv)
 				})
 		})
 
-	// 模态弹窗覆盖层：设置/关于弹窗 + 显示简介/属性弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗 + 内置图片查看器弹窗
+	// 模态弹窗覆盖层：设置/关于弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器
 	v.renderSettingsModal(c, pal)
 	v.renderAboutModal(c, pal)
 	v.renderPropertiesModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
+	v.renderConflictModal(c, pal)
 	v.renderTextEditorModal(c, pal)
 	v.renderImageViewerModal(c, pal)
 }
 
+// syncPendingSelections 将 core 层一次性下发的选中目标（粘贴、跨栏复制/移动、新建、重命名、外部定位）
+// 同步到各槽位的多选集 pv.selection 并滚入可视区域，确保目标文件立刻高亮可见。
+func (v *AppView) syncPendingSelections(tb *core.Tab) {
+	if tb == nil {
+		return
+	}
+	for slotIdx, p := range tb.Panes {
+		if slotIdx >= len(v.slots) || p == nil {
+			break
+		}
+		spv := v.paneViewForSlot(p, slotIdx)
+		if spv == nil {
+			continue
+		}
+		if len(p.SelectSyncPaths) > 0 {
+			spv.selection.Clear()
+			for _, targetPath := range p.SelectSyncPaths {
+				spv.selection.Add(targetPath)
+			}
+			p.SelectSyncPaths = nil
+			spv.pendingRestorePath = ""
+			if p.SelectedRow >= 0 && p.SelectedRow < len(p.Visible) {
+				if v.state.ViewMode == core.ViewGrid {
+					spv.grid.ScrollIntoView(p.SelectedRow)
+				} else {
+					spv.table.ScrollIntoView(p.SelectedRow)
+				}
+			}
+			continue
+		}
+		if p.FocusRename && p.SelectedRow >= 0 && p.SelectedRow < len(p.Visible) {
+			targetPath := p.Visible[p.SelectedRow].Path
+			spv.selection.Clear()
+			spv.selection.Add(targetPath)
+			if v.state.ViewMode == core.ViewGrid {
+				spv.grid.ScrollIntoView(p.SelectedRow)
+			} else {
+				spv.table.ScrollIntoView(p.SelectedRow)
+			}
+		}
+	}
+}
+
+func (v *AppView) slotIndexFor(pane *core.PaneState) int {
+	if pane == nil {
+		return 0
+	}
+	if tb := v.state.ActiveTab(); tb != nil {
+		for i, p := range tb.Panes {
+			if p == pane && i < len(v.slots) {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
 func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
+	return v.paneViewForSlot(pane, v.slotIndexFor(pane))
+}
+
+func (v *AppView) paneViewForSlot(pane *core.PaneState, slotIdx int) *paneViewState {
 	if pane == nil {
 		return nil
 	}
+	if slotIdx < 0 || slotIdx >= len(v.slots) {
+		slotIdx = 0
+	}
+	slot := &v.slots[slotIdx]
 	pv := v.paneViews[pane.ID]
 	if pv == nil {
 		pv = &paneViewState{
-			table:          &v.slotTable,
-			grid:           &v.slotGrid,
-			gridScroll:     &v.slotGridScroll,
+			table:          &slot.table,
+			grid:           &slot.grid,
+			gridScroll:     &slot.gridScroll,
 			lastNavVersion: pane.NavVersion,
 			lastViewMode:   v.state.ViewMode,
 		}
 		v.paneViews[pane.ID] = pv
+	} else {
+		// 面板在关闭左栏后可能从槽位 1 晋升到槽位 0，始终绑定到当前所属槽位的常驻控件句柄
+		pv.table = &slot.table
+		pv.grid = &slot.grid
+		pv.gridScroll = &slot.gridScroll
 	}
 	// 切换目录时清空旧目录的选中集合：若目标目录有历史滚动记忆则等待异步加载后恢复，否则回到顶部
 	if pv.lastNavVersion != pane.NavVersion {
@@ -444,39 +525,76 @@ func (v *AppView) paneViewFor(pane *core.PaneState) *paneViewState {
 	return pv
 }
 
-// syncSlotPane 在激活 Tab 切换时保存离开 Tab 的视口滚动位置，并为目标 Tab 恢复滚动位置；
-// 由于底层始终复用同一个 slotTable / slotGrid，切换或新建 Tab 时不会丢弃已测量的容器宽高，彻底消除首帧列数/滚动条跳闪。
-func (v *AppView) syncSlotPane(pane *core.PaneState, pv *paneViewState) {
-	if pane == nil || pv == nil || v.activeSlotPaneID == pane.ID {
-		return
-	}
-	prevPaneID := v.activeSlotPaneID
-	if prevPaneID != 0 {
-		if oldPV := v.paneViews[prevPaneID]; oldPV != nil {
-			first, _ := v.slotTable.Visible()
-			if first < 0 {
-				first = 0
-			}
-			oldPV.savedTableFirst = first
-			oldPV.savedGridScrollY = v.slotGridScroll.Y
-			oldPV.hasSavedTabScroll = true
-		}
-		// 切换/新建 Tab 后自动把键盘焦点交还给当前文件工作区（与 macOS Finder 一致）：
-		// 保持网格选中项为蓝色活跃高亮，并立即可用方向键/回车继续操作。
+// activatePane 将焦点切换到指定分栏（仅双栏模式下切换非激活栏时生效），并请求归还键盘焦点。
+func (v *AppView) activatePane(slotIdx int) {
+	if v.state.SetActivePane(slotIdx) {
 		v.focusWorkspace = true
 	}
-	v.activeSlotPaneID = pane.ID
-	if pv.hasSavedTabScroll {
-		v.slotTable.ScrollTo(pv.savedTableFirst, ui.Start)
-		v.slotGridScroll.Y = pv.savedGridScrollY
-	} else {
-		// 仅当当前视口未处于顶部时才归零，避免顶部新建 Tab 触发多余的滚动重排
-		if first, _ := v.slotTable.Visible(); first > 0 {
-			v.slotTable.ScrollTo(0, ui.Start)
+}
+
+// syncSlotsForTab 在切 Tab、开关分栏或关闭某侧分栏时同步槽位 0/1 的滚动位置：
+// 先统一保存即将离槽的旧面板滚动状态，再按新归属恢复，确保右栏晋升为单栏时滚动位置无缝衔接且无首帧跳闪。
+func (v *AppView) syncSlotsForTab(tb *core.Tab) {
+	var target [2]*core.PaneState
+	activeIdx := 0
+	if tb != nil {
+		for i := 0; i < len(tb.Panes) && i < len(target); i++ {
+			target[i] = tb.Panes[i]
 		}
-		if v.slotGridScroll.Y != 0 {
-			v.slotGrid.ScrollTo(0, ui.Start)
-			v.slotGridScroll.Y = 0
+		if tb.ActivePane >= 0 && tb.ActivePane < len(tb.Panes) {
+			activeIdx = tb.ActivePane
+		}
+	}
+
+	// 1. 先保存所有即将变更槽位的旧面板滚动位置（避免关闭左栏后右栏晋升槽位 0 时相互覆盖）
+	var hadPrev [2]bool
+	for i := range v.slots {
+		prevID := v.slots[i].paneID
+		var nextID uint64
+		if target[i] != nil {
+			nextID = target[i].ID
+		}
+		if prevID != 0 && prevID != nextID {
+			hadPrev[i] = true
+			if oldPV := v.paneViews[prevID]; oldPV != nil {
+				first, _ := v.slots[i].table.Visible()
+				if first < 0 {
+					first = 0
+				}
+				oldPV.savedTableFirst = first
+				oldPV.savedGridScrollY = v.slots[i].gridScroll.Y
+				oldPV.hasSavedTabScroll = true
+			}
+		}
+	}
+
+	// 2. 将新面板绑定进对应槽位并恢复其滚动偏移
+	for i := range v.slots {
+		p := target[i]
+		if p == nil {
+			v.slots[i].paneID = 0
+			continue
+		}
+		pv := v.paneViewForSlot(p, i)
+		if v.slots[i].paneID == p.ID {
+			continue
+		}
+		v.slots[i].paneID = p.ID
+		if i == activeIdx && hadPrev[i] {
+			// 切换/新建 Tab 或分栏变更后自动把键盘焦点交还给当前激活文件工作区
+			v.focusWorkspace = true
+		}
+		if pv != nil && pv.hasSavedTabScroll {
+			v.slots[i].table.ScrollTo(pv.savedTableFirst, ui.Start)
+			v.slots[i].gridScroll.Y = pv.savedGridScrollY
+		} else {
+			if first, _ := v.slots[i].table.Visible(); first > 0 {
+				v.slots[i].table.ScrollTo(0, ui.Start)
+			}
+			if v.slots[i].gridScroll.Y != 0 {
+				v.slots[i].grid.ScrollTo(0, ui.Start)
+				v.slots[i].gridScroll.Y = 0
+			}
 		}
 	}
 }
@@ -516,7 +634,7 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		v.state.ToggleSettings()
 	}
-	if v.state.SettingsOpen || v.state.AboutOpen || v.state.DeleteConfirmOpen {
+	if v.state.SettingsOpen || v.state.AboutOpen || v.state.DeleteConfirmOpen || v.state.TransferConflict.Open {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyT) {
@@ -544,6 +662,18 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	}
 	if c.Shortcut(ui.Cmd, ui.Key2) {
 		v.state.SetViewMode(core.ViewGrid)
+	}
+	// 先匹配带 Shift 的切换分栏焦点（Cmd/Ctrl+Shift+\），再匹配左右分栏开关（Cmd/Ctrl+\）
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyBackslash) {
+		if v.state.SwitchActivePane() {
+			v.focusWorkspace = true
+		}
+		return
+	}
+	if c.Shortcut(ui.Cmd, ui.KeyBackslash) {
+		v.state.ToggleSplit()
+		v.focusWorkspace = true
+		return
 	}
 
 	// 当焦点位于文本输入框（路径编辑 / 过滤框 / 行内重命名）时，避免劫持复制粘贴删除等文本快捷键

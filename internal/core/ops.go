@@ -32,12 +32,26 @@ type ToastNotice struct {
 	IsError bool
 }
 
+// TransferConflictState 保存跨目录复制/移动遇到同名项目时的汇总确认会话状态。
+type TransferConflictState struct {
+	Open       bool
+	DestPaneID uint64
+	DestDir    string
+	Sources    []string
+	Conflicts  []string // 目标目录中已存在的同名文件/文件夹基名（有序去重）
+	Move       bool
+	ClearClip  bool // 来源于剪贴板剪切粘贴时为 true
+	IsTransfer bool // true=跨栏复制/移动，false=剪贴板粘贴
+}
+
 type opResult struct {
 	paneID           uint64
 	refreshDirs      []string
 	selectPath       string
+	selectPaths      []string
 	renamePath       string
 	clearClip        bool
+	conflict         *TransferConflictState
 	volumes          *[]platform.Volume
 	openInTargets    *[]platform.OpenInTarget
 	openInIconPaths  map[platform.OpenInTarget]string
@@ -251,21 +265,113 @@ func (s *AppState) IsCutPath(path string) bool {
 	return ok
 }
 
-// PasteIntoCurrent 将剪贴板条目异步复制或移动到当前激活面板所在目录。
+// PasteIntoCurrent 将剪贴板条目异步复制或移动到当前激活面板所在目录：
+// 同目录原地复制直接自动追加编号生成副本；跨目录存在同名项目时先弹出一次汇总确认框。
 func (s *AppState) PasteIntoCurrent() {
 	p := s.ActivePane()
 	if p == nil || !s.Clipboard.HasItems() || p.IsVirtualTrash() {
 		return
 	}
-	paneID := p.ID
-	destDir := p.Path
-	sources := slices.Clone(s.Clipboard.Paths)
-	cut := s.Clipboard.Cut
-	lang := s.Lang
+	s.startTransferAsync(p.ID, p.Path, slices.Clone(s.Clipboard.Paths), s.Clipboard.Cut, s.Clipboard.Cut, false)
+}
 
-	// 收集需要同步刷新的目录（目标目录 + 剪切源目录）
+// TransferToOtherPane 在左右双栏模式下将选中条目直接异步复制或移动到对侧分栏所在目录，
+// 存在同名项目时先弹出汇总确认框，完成后自动刷新源/目标目录并在对侧栏高亮滚入新落地条目。
+func (s *AppState) TransferToOtherPane(paths []string, move bool) {
+	tb := s.ActiveTab()
+	if tb == nil || !tb.IsSplit() || len(paths) == 0 {
+		return
+	}
+	active := tb.Active()
+	other := tb.OtherPane()
+	if active == nil || other == nil || other.IsVirtualTrash() || other.Path == "" || other.Path == active.Path {
+		return
+	}
+	s.startTransferAsync(other.ID, other.Path, slices.Clone(paths), move, false, true)
+}
+
+// DropTransfer 处理应用内拖拽投放（跨栏拖拽或拖入子文件夹）：
+// 自动过滤同目录原地投放与拖入自身/子目录的非法项，并复用同名冲突汇总弹窗、安全替换、刷新与 Toast 链路。
+// 当 destPaneID > 0（投放到某分栏当前目录）时，完成后自动在该栏高亮并滚入新落地条目。
+func (s *AppState) DropTransfer(paths []string, destPaneID uint64, destDir string, move bool) {
+	if destDir == "" || platform.IsVirtualTrash(destDir) || len(paths) == 0 {
+		return
+	}
+	cleanDest := platform.CleanPath(destDir)
+	valid := make([]string, 0, len(paths))
+	for _, src := range paths {
+		cleanSrc := platform.CleanPath(src)
+		if cleanSrc == "" || filepath.Dir(cleanSrc) == cleanDest || isPathSameOrUnder(cleanDest, cleanSrc) {
+			continue
+		}
+		valid = append(valid, cleanSrc)
+	}
+	if len(valid) == 0 {
+		return
+	}
+	s.startTransferAsync(destPaneID, cleanDest, valid, move, false, true)
+}
+
+// ResolveTransferConflict 按用户在冲突汇总弹窗中选择的策略（替换 / 保留两者 / 跳过）继续执行异步复制或移动。
+func (s *AppState) ResolveTransferConflict(policy fsops.ConflictPolicy) {
+	if !s.TransferConflict.Open {
+		return
+	}
+	sess := s.TransferConflict
+	s.TransferConflict = TransferConflictState{}
+	s.executeTransferAsync(sess.DestPaneID, sess.DestDir, sess.Sources, sess.Move, sess.ClearClip, sess.IsTransfer, policy)
+}
+
+// CancelTransferConflict 取消当前待确认的同名冲突操作并关闭弹窗。
+func (s *AppState) CancelTransferConflict() {
+	s.TransferConflict = TransferConflictState{}
+}
+
+// startTransferAsync 在后台 goroutine 先做跨目录同名冲突预检：无冲突直接执行，有冲突则唤起汇总确认弹窗。
+func (s *AppState) startTransferAsync(destPaneID uint64, destDir string, sources []string, move, clearClip, isTransfer bool) {
+	if destDir == "" || len(sources) == 0 {
+		return
+	}
+	lang := s.Lang
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		if conflicts := fsops.DetectNameConflicts(sources, destDir); len(conflicts) > 0 {
+			s.enqueueOpResult(opResult{
+				conflict: &TransferConflictState{
+					Open:       true,
+					DestPaneID: destPaneID,
+					DestDir:    destDir,
+					Sources:    sources,
+					Conflicts:  conflicts,
+					Move:       move,
+					ClearClip:  clearClip,
+					IsTransfer: isTransfer,
+				},
+			})
+			return
+		}
+		s.runTransferWork(destPaneID, destDir, sources, move, clearClip, isTransfer, fsops.ConflictKeepBoth, lang)
+	}()
+}
+
+// executeTransferAsync 在后台 goroutine 按明确策略执行复制或移动。
+func (s *AppState) executeTransferAsync(destPaneID uint64, destDir string, sources []string, move, clearClip, isTransfer bool, policy fsops.ConflictPolicy) {
+	if destDir == "" || len(sources) == 0 {
+		return
+	}
+	lang := s.Lang
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		s.runTransferWork(destPaneID, destDir, sources, move, clearClip, isTransfer, policy, lang)
+	}()
+}
+
+func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []string, move, clearClip, isTransfer bool, policy fsops.ConflictPolicy, lang i18n.Lang) {
+	// 收集需要同步刷新的目录（目标目录 + 移动/剪切源目录）
 	dirs := []string{destDir}
-	if cut {
+	if move {
 		for _, src := range sources {
 			d := filepath.Dir(src)
 			if !slices.Contains(dirs, d) {
@@ -274,29 +380,41 @@ func (s *AppState) PasteIntoCurrent() {
 		}
 	}
 
-	s.loadGroup.Add(1)
-	go func() {
-		defer s.loadGroup.Done()
-		created, err := fsops.CopyOrMove(context.Background(), sources, destDir, cut)
-		if err != nil {
-			s.enqueueOpResult(opResult{
-				paneID:      paneID,
-				refreshDirs: dirs,
-				toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: err.Error(), IsError: true},
-			})
-			return
-		}
-		var first string
-		if len(created) > 0 {
-			first = created[0]
-		}
+	created, err := fsops.CopyOrMoveWithPolicy(context.Background(), sources, destDir, move, policy)
+	if err != nil {
 		s.enqueueOpResult(opResult{
-			paneID:      paneID,
+			paneID:      destPaneID,
 			refreshDirs: dirs,
-			selectPath:  first,
-			clearClip:   cut,
+			selectPaths: created,
+			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: err.Error(), IsError: true},
 		})
-	}()
+		return
+	}
+
+	if len(created) == 0 {
+		s.enqueueOpResult(opResult{
+			toast: &ToastNotice{Title: i18n.T(lang, i18n.ToastSkipped), Desc: formatCountDesc(lang, sources)},
+		})
+		return
+	}
+
+	var titleKey i18n.Key
+	switch {
+	case move:
+		titleKey = i18n.ToastMoved
+	case isTransfer:
+		titleKey = i18n.ToastCopied
+	default:
+		titleKey = i18n.ToastPasted
+	}
+
+	s.enqueueOpResult(opResult{
+		paneID:      destPaneID,
+		refreshDirs: dirs,
+		selectPaths: created,
+		clearClip:   clearClip,
+		toast:       &ToastNotice{Title: i18n.T(lang, titleKey), Desc: formatCountDesc(lang, created)},
+	})
 }
 
 // TrashPaths 默认删除动作：在后台将指定条目移入系统回收站并刷新目录。
@@ -554,14 +672,21 @@ func (s *AppState) applyOpResult(op opResult) {
 		s.applyExternalOpens(op.externalOpen.targets, false)
 		s.toastMissingExternalOpens(op.externalOpen.missing)
 	}
+	if op.conflict != nil {
+		s.TransferConflict = *op.conflict
+	}
 	if op.toast != nil {
 		s.asyncMu.Lock()
 		s.toasts = append(s.toasts, *op.toast)
 		s.asyncMu.Unlock()
 	}
 	if p := s.findPane(op.paneID); p != nil {
-		if op.selectPath != "" {
+		if len(op.selectPaths) > 0 {
+			p.PendingSelectPaths = op.selectPaths
+			p.PendingSelectPath = ""
+		} else if op.selectPath != "" {
 			p.PendingSelectPath = op.selectPath
+			p.PendingSelectPaths = nil
 		}
 		if op.renamePath != "" {
 			p.PendingRenamePath = op.renamePath
@@ -585,23 +710,57 @@ func (s *AppState) applyOpResult(op opResult) {
 
 func (s *AppState) applyPendingFocus(p *PaneState) {
 	targetSelect := p.PendingSelectPath
+	targetSelects := p.PendingSelectPaths
 	targetRename := p.PendingRenamePath
 	p.PendingSelectPath = ""
+	p.PendingSelectPaths = nil
 	p.PendingRenamePath = ""
 
-	if targetSelect == "" && targetRename == "" {
+	if targetSelect == "" && len(targetSelects) == 0 && targetRename == "" {
 		return
 	}
+
+	var wantSet map[string]struct{}
+	if len(targetSelects) > 0 {
+		wantSet = make(map[string]struct{}, len(targetSelects))
+		for _, tp := range targetSelects {
+			if tp != "" {
+				wantSet[tp] = struct{}{}
+			}
+		}
+	}
+
+	firstIdx := -1
+	var matched []string
 	for i, e := range p.Visible {
+		isMatch := false
 		if targetSelect != "" && e.Path == targetSelect {
-			p.SelectedRow = i
+			isMatch = true
+		}
+		if wantSet != nil {
+			if _, ok := wantSet[e.Path]; ok {
+				isMatch = true
+			}
+		}
+		if isMatch {
+			if firstIdx < 0 {
+				firstIdx = i
+			}
+			matched = append(matched, e.Path)
 		}
 		if targetRename != "" && e.Path == targetRename {
-			p.SelectedRow = i
+			firstIdx = i
 			p.RenamingPath = e.Path
 			p.RenameInput = e.Name
 			p.FocusRename = true
+			if !isMatch {
+				matched = append(matched, e.Path)
+			}
 		}
+	}
+	if firstIdx >= 0 {
+		p.SelectedRow = firstIdx
+		p.SelectSyncPaths = matched
 	}
 }
 

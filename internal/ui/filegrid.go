@@ -17,9 +17,16 @@ const (
 	gridIconBoxSize   float32 = 56
 )
 
+func gridSlotKey(slotIdx int) string {
+	if slotIdx == 1 {
+		return "workspace-grid-1"
+	}
+	return "workspace-grid"
+}
+
 // renderFileGrid 基于 MyGo 原生虚拟化 ui.GridView 渲染方案 A 的网格视图：
 // 按窗口宽度自动计算列数、仅构建可视区卡片，并与详细列表视图共享选中态（SelectedRow / selection）。
-func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
+func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState, slotIdx int, isSplit, isActive bool) {
 	lang := v.state.Lang
 	entries := pane.Visible
 
@@ -29,7 +36,21 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.grid.Label = func(i int) string { return entries[i].Name }
 	pv.gridCardHits = pv.gridCardHits[:0]
 
-	grid := ui.GridView(c.Key("workspace-grid"), pv.grid, len(entries), gridMinCardWidth, gridCardHeight, func(i int) {
+	// 多选超过 1 项时复用缓冲一次收集有序路径，单项拖拽走值字段避免每张网格卡片堆分配
+	var multiDragPaths []string
+	if !pane.IsVirtualTrash() && pane.RenamingPath == "" && pv.selection.Len() > 1 {
+		pv.dragPathsBuf = pv.dragPathsBuf[:0]
+		for _, e := range entries {
+			if pv.selection.Has(e.Path) {
+				pv.dragPathsBuf = append(pv.dragPathsBuf, e.Path)
+			}
+		}
+		if len(pv.dragPathsBuf) > 1 {
+			multiDragPaths = pv.dragPathsBuf
+		}
+	}
+
+	grid := ui.GridView(c.Key(gridSlotKey(slotIdx)), pv.grid, len(entries), gridMinCardWidth, gridCardHeight, func(i int) {
 		entry := entries[i]
 		card := ui.Column(c).
 			Fill().
@@ -40,6 +61,7 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 			AlignItems(ui.Center).
 			Justify(ui.Center).
 			ContextMenu(func(m *ui.Menu) {
+				v.activatePane(slotIdx)
 				if !pv.selection.Has(entry.Path) {
 					pv.selection.Clear()
 					pv.selection.Add(entry.Path)
@@ -47,6 +69,81 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 				v.buildEntryMenu(m, pane, pv, i)
 			})
+		if !pane.IsVirtualTrash() && pane.RenamingPath == "" {
+			payload := fileDragPayload{
+				SourcePaneID: pane.ID,
+				SourceDir:    pane.Path,
+				SourceVolKey: pane.VolumeKey,
+			}
+			if multiDragPaths != nil && pv.selection.Has(entry.Path) {
+				payload.Paths = multiDragPaths
+			} else {
+				payload.SinglePath = entry.Path
+			}
+			card.Drag(payload)
+			// card 启用 Drag 后会承接按下事件，因此直接在 card 上转发左键点选、多选、双击与右键选中，
+			// 同时保持「拖动不触发点击」的原生语义与 GridView 键盘导航焦点。
+			if card.Clicked() {
+				v.activatePane(slotIdx)
+				mods := card.ClickModifiers()
+				switch {
+				case mods&ui.Cmd != 0:
+					if pv.selection.Has(entry.Path) {
+						pv.selection.Remove(entry.Path)
+					} else {
+						pv.selection.Add(entry.Path)
+					}
+					pane.SelectedRow = i
+				case mods&ui.Shift != 0 && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries):
+					lo, hi := pane.SelectedRow, i
+					if lo > hi {
+						lo, hi = hi, lo
+					}
+					pv.selection.Clear()
+					for k := lo; k <= hi; k++ {
+						pv.selection.Add(entries[k].Path)
+					}
+					pane.SelectedRow = i
+				default:
+					pv.selection.Clear()
+					pv.selection.Add(entry.Path)
+					pane.SelectedRow = i
+				}
+				pv.grid.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
+			}
+			if card.DoubleClicked() {
+				_ = v.state.OpenEntryInPane(slotIdx, entry)
+			}
+			card.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+					if isSplit && !isActive {
+						v.activatePane(slotIdx)
+					}
+					if !pv.selection.Has(entry.Path) {
+						pv.selection.Clear()
+						pv.selection.Add(entry.Path)
+						pane.SelectedRow = i
+						v.focusWorkspace = true
+					}
+				}
+				return false
+			})
+		}
+		if entry.IsDir && !pane.IsVirtualTrash() {
+			if payload, ok := ui.DragOver[fileDragPayload](card); ok && canDropIntoDir(payload, entry.Path) {
+				card.Background(pal.AccentSoft).Border(1, pal.AccentBorder).Radius(8)
+				v.activeDropHint = dropHint{
+					Active:   true,
+					DestName: entry.Name,
+					Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
+					SameVol:  isSameVolume(payload.SourceVolKey, pane.VolumeKey),
+				}
+			}
+			if payload, ok := ui.Drop[fileDragPayload](card); ok && canDropIntoDir(payload, entry.Path) {
+				move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
+				v.state.DropTransfer(payload.paths(), 0, entry.Path, move)
+			}
+		}
 		if r := card.Bounds(); r.W > 0 && r.H > 0 {
 			pv.gridCardHits = append(pv.gridCardHits, gridCardHit{index: i, path: entry.Path, rect: r})
 		}
@@ -101,9 +198,12 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				SingleLine()
 		})
 	}).Padding(10, 14).Grow(1).MinHeight(0).TrackScroll(pv.gridScroll).
-		// 网格右键按下时在弹出原生菜单前先将未选中的目标卡片切为当前选中态（若已在多选集中则保持多选），
+		// 网格右键按下时在弹出原生菜单前先激活该栏并将未选中的目标卡片切为当前选中态（若已在多选集中则保持多选），
 		// 挂在外层网格容器且始终返回 false，不干扰单个卡片的左键点击、双击与拖拽命中。
 		HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && isSplit && !isActive {
+				v.activatePane(slotIdx)
+			}
 			if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
 				wx := pv.gridRect.X + ev.X
 				wy := pv.gridRect.Y + ev.Y
@@ -123,12 +223,15 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 			}
 			return false
-		}).ContextMenu(v.buildBackgroundMenu)
+		}).ContextMenu(func(m *ui.Menu) {
+		v.activatePane(slotIdx)
+		v.buildBackgroundMenu(m)
+	})
 	pv.gridRect = grid.Bounds()
 
 	// 双击或按回车打开当前卡片（行内重命名中不触发打开）
 	if pane.RenamingPath == "" && grid.Submitted() && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries) {
-		_ = v.state.OpenEntry(entries[pane.SelectedRow])
+		_ = v.state.OpenEntryInPane(slotIdx, entries[pane.SelectedRow])
 	}
 }
 

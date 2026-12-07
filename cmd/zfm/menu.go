@@ -29,7 +29,7 @@ func buildAppMenu(appName string, state *core.AppState, appView *zfmui.AppView) 
 	}
 
 	canActOnWorkspace := func() bool {
-		return !state.SettingsOpen && !state.AboutOpen && !state.DeleteConfirmOpen && !state.Editor.Open
+		return !state.SettingsOpen && !state.AboutOpen && !state.DeleteConfirmOpen && !state.TransferConflict.Open && !state.Editor.Open
 	}
 
 	withAppName := func(k i18n.Key) string {
@@ -145,6 +145,19 @@ func buildAppMenu(appName string, state *core.AppState, appView *zfmui.AppView) 
 							return
 						}
 						state.SetViewMode(core.ViewGrid)
+						state.Wake()
+					},
+				},
+				mygo.Separator(),
+				{
+					ID:          "menu-split-view",
+					Label:       i18n.T(lang, i18n.SplitView),
+					Accelerator: "CmdOrCtrl+\\",
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						if !canActOnWorkspace() {
+							return
+						}
+						state.ToggleSplit()
 						state.Wake()
 					},
 				},

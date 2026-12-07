@@ -128,11 +128,49 @@ func DeletePermanent(ctx context.Context, paths []string) error {
 	return nil
 }
 
-// CopyOrMove 将 sources 复制或移动到 destDir：
-// 1. 剪切（cut=true）同卷优先 O(1) os.Rename，跨卷自动降级为流式复制 + 删除源；
-// 2. 自动防同名覆盖（UniquePath），并拦截把目录复制/移动到自身子目录的非法操作；
-// 3. 复用单块 64KB 缓冲区执行大文件流式拷贝，严格控制峰值内存占用。
+// ConflictPolicy 指定跨目录复制/移动遇到同名目标时的处理策略。
+type ConflictPolicy uint8
+
+const (
+	ConflictKeepBoth ConflictPolicy = iota // 自动在文件名末尾追加编号保留两者（默认）
+	ConflictReplace                        // 安全替换目标目录中的已有同名项目
+	ConflictSkip                           // 跳过已存在同名项的源文件
+)
+
+// DetectNameConflicts 检查跨目录复制/移动中目标目录已存在同名项的源文件基名列表（保持源顺序去重）。
+// 同目录内操作（原地复制建副本 / 原地剪切无操作）不视为冲突。
+func DetectNameConflicts(sources []string, destDir string) []string {
+	cleanDest := filepath.Clean(destDir)
+	var conflicts []string
+	seen := make(map[string]struct{}, len(sources))
+	for _, src := range sources {
+		cleanSrc := filepath.Clean(src)
+		if filepath.Dir(cleanSrc) == cleanDest {
+			continue
+		}
+		base := filepath.Base(cleanSrc)
+		if _, dup := seen[base]; dup {
+			continue
+		}
+		target := filepath.Join(cleanDest, base)
+		if _, err := os.Lstat(target); err == nil {
+			seen[base] = struct{}{}
+			conflicts = append(conflicts, base)
+		}
+	}
+	return conflicts
+}
+
+// CopyOrMove 将 sources 复制或移动到 destDir（默认保留两者自动避让同名）。
 func CopyOrMove(ctx context.Context, sources []string, destDir string, cut bool) ([]string, error) {
+	return CopyOrMoveWithPolicy(ctx, sources, destDir, cut, ConflictKeepBoth)
+}
+
+// CopyOrMoveWithPolicy 按指定同名冲突策略将 sources 复制或移动到 destDir：
+// 1. 同目录原地复制始终自动追加编号生成副本，同目录剪切直接跳过；
+// 2. 跨目录冲突支持保留两者（UniquePath）、跳过或安全替换（先备后换，避免中途失败损坏原文件）；
+// 3. 拦截把目录复制/移动到自身子目录的非法操作，复用单块 64KB 缓冲区流式拷贝控制峰值内存。
+func CopyOrMoveWithPolicy(ctx context.Context, sources []string, destDir string, cut bool, policy ConflictPolicy) ([]string, error) {
 	cleanDest := filepath.Clean(destDir)
 	created := make([]string, 0, len(sources))
 	buf := make([]byte, 64*1024)
@@ -153,13 +191,40 @@ func CopyOrMove(ctx context.Context, sources []string, destDir string, cut bool)
 		}
 
 		base := filepath.Base(cleanSrc)
+		sameDir := filepath.Dir(cleanSrc) == cleanDest
 		// 剪切到同一目录属于无操作，直接跳过
-		if cut && filepath.Dir(cleanSrc) == cleanDest {
+		if cut && sameDir {
 			created = append(created, cleanSrc)
 			continue
 		}
 
-		target := UniquePath(cleanDest, base)
+		exactTarget := filepath.Join(cleanDest, base)
+		var target string
+		if sameDir {
+			// 同目录原地复制明确用于创建副本，始终生成不重名路径
+			target = UniquePath(cleanDest, base)
+		} else {
+			_, statErr := os.Lstat(exactTarget)
+			exists := statErr == nil
+			if statErr != nil && !os.IsNotExist(statErr) {
+				return created, statErr
+			}
+			switch {
+			case !exists:
+				target = exactTarget
+			case policy == ConflictSkip:
+				continue
+			case policy == ConflictReplace:
+				if err := replaceEntrySafe(ctx, cleanSrc, exactTarget, cleanDest, base, info, cut, buf); err != nil {
+					return created, err
+				}
+				created = append(created, exactTarget)
+				continue
+			default:
+				target = UniquePath(cleanDest, base)
+			}
+		}
+
 		if cut {
 			if err := os.Rename(cleanSrc, target); err == nil {
 				created = append(created, target)
@@ -180,6 +245,58 @@ func CopyOrMove(ctx context.Context, sources []string, destDir string, cut bool)
 		created = append(created, target)
 	}
 	return created, nil
+}
+
+// replaceEntrySafe 采用“先准备/暂存备份 -> 原子切换 -> 清理备份”的安全流程替换已有同名项目，
+// 确保拷贝中途出错或空间不足时不会破坏或丢失目标位置原有文件。
+func replaceEntrySafe(ctx context.Context, cleanSrc, exactTarget, cleanDest, base string, info os.FileInfo, cut bool, buf []byte) error {
+	if cleanSrc == exactTarget {
+		return nil
+	}
+	backup := UniquePath(cleanDest, ".zfm-replace-"+base)
+
+	if cut {
+		if err := os.Rename(exactTarget, backup); err != nil {
+			return err
+		}
+		if err := os.Rename(cleanSrc, exactTarget); err == nil {
+			_ = os.RemoveAll(backup)
+			return nil
+		} else if !isCrossDeviceErr(err) {
+			_ = os.Rename(backup, exactTarget)
+			return err
+		}
+		// 跨卷移动：拷贝到目标位置后再删除源与备份；失败时还原备份
+		if err := copyPathRecursive(ctx, cleanSrc, exactTarget, info, buf); err != nil {
+			_ = os.RemoveAll(exactTarget)
+			_ = os.Rename(backup, exactTarget)
+			return err
+		}
+		if err := os.RemoveAll(cleanSrc); err != nil {
+			_ = os.RemoveAll(backup)
+			return err
+		}
+		_ = os.RemoveAll(backup)
+		return nil
+	}
+
+	// 复制替换：先完整拷贝到同目录临时路径，再交换备份与新文件
+	staging := UniquePath(cleanDest, ".zfm-copy-"+base)
+	if err := copyPathRecursive(ctx, cleanSrc, staging, info, buf); err != nil {
+		_ = os.RemoveAll(staging)
+		return err
+	}
+	if err := os.Rename(exactTarget, backup); err != nil {
+		_ = os.RemoveAll(staging)
+		return err
+	}
+	if err := os.Rename(staging, exactTarget); err != nil {
+		_ = os.Rename(backup, exactTarget)
+		_ = os.RemoveAll(staging)
+		return err
+	}
+	_ = os.RemoveAll(backup)
+	return nil
 }
 
 func copyPathRecursive(ctx context.Context, src, dst string, info os.FileInfo, buf []byte) error {

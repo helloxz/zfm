@@ -27,9 +27,16 @@ const (
 	listIconSize float32 = 18
 )
 
+func tableSlotKey(slotIdx int) string {
+	if slotIdx == 1 {
+		return "workspace-table-1"
+	}
+	return "workspace-table"
+}
+
 // renderFileList 基于 MyGo 原生虚拟化 ui.Table 渲染方案 A 的详细列表视图：
 // 仅构建当前视口可见行，支持点击表头排序、拖拽调整列宽、单/多选、键盘上下选择与回车/双击打开。
-func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
+func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState, slotIdx int, isSplit, isActive bool) {
 	lang := v.state.Lang
 	entries := pane.Visible
 
@@ -41,7 +48,12 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	prevSort := pv.sort
 
 	pv.table.RowHeight = 36
-	pv.table.SelectionColor = pal.AccentSoft
+	if isActive {
+		pv.table.SelectionColor = pal.AccentSoft
+	} else {
+		// 非激活栏使用柔和中性灰高亮选中行（与原生 Finder 失焦窗口一致），一眼区分当前操作焦点
+		pv.table.SelectionColor = pal.SurfaceHover
+	}
 	pv.table.SelectionTextColor = pal.TextPrimary
 	pv.table.KeepAccent = true
 	pv.table.Selected = &pane.SelectedRow
@@ -49,7 +61,38 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.table.Sort = &pv.sort
 	pv.table.Key = func(row int) any { return entries[row].Path }
 	pv.table.Label = func(row int) string { return entries[row].Name }
+	pv.table.DragRows = func(rows []int) any {
+		if pane.IsVirtualTrash() || pane.RenamingPath != "" || len(rows) == 0 {
+			return nil
+		}
+		paths := make([]string, 0, len(rows))
+		for _, r := range rows {
+			if r >= 0 && r < len(entries) {
+				paths = append(paths, entries[r].Path)
+			}
+		}
+		if len(paths) == 0 {
+			return nil
+		}
+		return fileDragPayload{
+			SourcePaneID: pane.ID,
+			SourceDir:    pane.Path,
+			SourceVolKey: pane.VolumeKey,
+			Paths:        paths,
+		}
+	}
+	pv.table.DragLabel = func(rows []int) string {
+		if len(rows) == 0 {
+			return ""
+		}
+		first := ""
+		if rows[0] >= 0 && rows[0] < len(entries) {
+			first = entries[rows[0]].Name
+		}
+		return formatDragLabel(lang, first, len(rows))
+	}
 	pv.table.CellMenu = func(m *ui.Menu, row, col int) {
+		v.activatePane(slotIdx)
 		if row >= 0 && row < len(entries) && !pv.selection.Has(entries[row].Path) {
 			pv.selection.Clear()
 			pv.selection.Add(entries[row].Path)
@@ -57,26 +100,44 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 		v.buildEntryMenu(m, pane, pv, row)
 	}
+
+	var cols []ui.TableColumn
+	if isSplit {
+		// 左右双栏下横向空间减半，收起低优先级「类型」列，为文件名与修改日期保留充裕展示宽度
+		cols = []ui.TableColumn{
+			{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 140, Sortable: true},
+			{ID: colIDModified, Title: i18n.T(lang, i18n.ColModified), Width: 124, MinWidth: 96, Sortable: true},
+			{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 86, MinWidth: 68, Align: ui.End, Sortable: true},
+		}
+	} else {
+		cols = []ui.TableColumn{
+			{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 200, Sortable: true},
+			{ID: colIDModified, Title: i18n.T(lang, i18n.ColModified), Width: 152, MinWidth: 120, Sortable: true},
+			{ID: colIDKind, Title: i18n.T(lang, i18n.ColKind), Width: 108, MinWidth: 80, Sortable: true},
+			{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 112, MinWidth: 84, Align: ui.End, Sortable: true},
+		}
+	}
+	lastCol := len(cols) - 1
 	// 为最末列（大小）的表头增加右侧留白，与下方单元格右对齐且避开滚动条
 	pv.table.HeaderCell = func(_ ui.Element, col int) {
-		if col == 3 {
+		if col == lastCol {
 			ui.Box(c).Width(12).Shrink(0)
 		}
 	}
 
-	cols := []ui.TableColumn{
-		{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 200, Sortable: true},
-		{ID: colIDModified, Title: i18n.T(lang, i18n.ColModified), Width: 152, MinWidth: 120, Sortable: true},
-		{ID: colIDKind, Title: i18n.T(lang, i18n.ColKind), Width: 108, MinWidth: 80, Sortable: true},
-		{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 112, MinWidth: 84, Align: ui.End, Sortable: true},
-	}
-
-	tbl := ui.Table(c.Key("workspace-table"), pv.table, cols, len(entries), func(row, col int) {
+	nextHoverFolder := ""
+	tbl := ui.Table(c.Key(tableSlotKey(slotIdx)), pv.table, cols, len(entries), func(row, col int) {
 		entry := entries[row]
 		isCut := v.state.IsCutPath(entry.Path)
-		switch col {
-		case 0:
-			rowBox := ui.Row(c).Gap(8).AlignItems(ui.Center).FillWidth().MinWidth(0).Clip()
+		canFolderDrop := entry.IsDir && !pane.IsVirtualTrash()
+		var cellEl ui.Element
+
+		switch cols[col].ID {
+		case colIDName:
+			rowBox := ui.Row(c).Gap(8).AlignItems(ui.Center).Fill().MinWidth(0).Clip()
+			if canFolderDrop && pv.dragHoverFolderPath == entry.Path {
+				rowBox.Background(pal.AccentSoft).Border(1, pal.AccentBorder).Radius(6).Padding(0, 6)
+			}
 			if isCut {
 				rowBox.Opacity(0.48)
 			} else if entry.Hidden {
@@ -135,43 +196,72 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 					}
 				}
 			})
-		case 1:
-			txt := ui.Text(c, entry.ModTimeText).
-				FontSize(12).
-				TextColor(pal.TextSecondary).
-				SingleLine()
-			if isCut {
-				txt.Opacity(0.48)
-			}
-		case 2:
-			txt := ui.Text(c, entryKindLabel(lang, entry.Kind)).
-				FontSize(12).
-				TextColor(pal.TextMuted).
-				SingleLine()
-			if isCut {
-				txt.Opacity(0.48)
-			}
-		case 3:
-			txt := ui.Text(c, entry.SizeText).
-				FontSize(12).
-				TextColor(pal.TextSecondary).
-				SingleLine()
-			if isCut {
-				txt.Opacity(0.48)
-			}
-			// 与表头保持一致的右侧留白，避免滚动条出现时紧贴文件大小文字
-			ui.Box(c).Width(12).Shrink(0)
+			cellEl = rowBox
+		case colIDModified:
+			cellEl = ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
+				txt := ui.Text(c, entry.ModTimeText).
+					FontSize(12).
+					TextColor(pal.TextSecondary).
+					SingleLine()
+				if isCut {
+					txt.Opacity(0.48)
+				}
+			})
+		case colIDKind:
+			cellEl = ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
+				txt := ui.Text(c, entryKindLabel(lang, entry.Kind)).
+					FontSize(12).
+					TextColor(pal.TextMuted).
+					SingleLine()
+				if isCut {
+					txt.Opacity(0.48)
+				}
+			})
+		case colIDSize:
+			cellEl = ui.Row(c).Fill().AlignItems(ui.Center).Justify(ui.End).Children(func() {
+				txt := ui.Text(c, entry.SizeText).
+					FontSize(12).
+					TextColor(pal.TextSecondary).
+					SingleLine()
+				if isCut {
+					txt.Opacity(0.48)
+				}
+				// 与表头保持一致的右侧留白，避免滚动条出现时紧贴文件大小文字
+				ui.Box(c).Width(12).Shrink(0)
+			})
 		}
-	}).Grow(1).MinHeight(0).ContextMenu(v.buildBackgroundMenu)
 
-	// 点击表头排序变化时，交回 core 层统一重建排序快照
+		// 文件夹行支持作为拖拽落点：悬停高亮该行并在底栏提示「移动/复制到 <文件夹>」，松手直接投递
+		if canFolderDrop {
+			if payload, ok := ui.DragOver[fileDragPayload](cellEl); ok && canDropIntoDir(payload, entry.Path) {
+				nextHoverFolder = entry.Path
+				sameVol := isSameVolume(payload.SourceVolKey, pane.VolumeKey)
+				v.activeDropHint = dropHint{
+					Active:   true,
+					DestName: entry.Name,
+					Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
+					SameVol:  sameVol,
+				}
+			}
+			if payload, ok := ui.Drop[fileDragPayload](cellEl); ok && canDropIntoDir(payload, entry.Path) {
+				move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
+				v.state.DropTransfer(payload.paths(), 0, entry.Path, move)
+			}
+		}
+	}).Grow(1).MinHeight(0).ContextMenu(func(m *ui.Menu) {
+		v.activatePane(slotIdx)
+		v.buildBackgroundMenu(m)
+	})
+	pv.dragHoverFolderPath = nextHoverFolder
+
+	// 点击表头排序变化时，激活该栏并交回 core 层统一重建排序快照
 	if pv.sort != prevSort {
-		v.state.SetSort(sortFieldFromColID(pv.sort.Column), !pv.sort.Descending)
+		v.state.SetSortPane(slotIdx, sortFieldFromColID(pv.sort.Column), !pv.sort.Descending)
 	}
 
 	// 双击或按回车打开当前行（行内重命名中不触发打开）
 	if pane.RenamingPath == "" && tbl.Submitted() && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries) {
-		_ = v.state.OpenEntry(entries[pane.SelectedRow])
+		_ = v.state.OpenEntryInPane(slotIdx, entries[pane.SelectedRow])
 	}
 }
 

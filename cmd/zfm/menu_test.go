@@ -46,6 +46,18 @@ func TestBuildAppMenuBilingualAndChecks(t *testing.T) {
 	if it := zhMenu.ItemByID("menu-settings"); it == nil || it.Label != "设置…" {
 		t.Fatalf("unexpected zh settings item: %+v", it)
 	}
+	if it := zhMenu.ItemByID("menu-split-view"); it == nil || it.Label != "左右分栏" {
+		t.Fatalf("unexpected zh split-view item: %+v", it)
+	} else {
+		it.Click(nil, nil)
+		if !st.IsSplit() {
+			t.Fatalf("expected menu-split-view to toggle split view on")
+		}
+		it.Click(nil, nil)
+		if st.IsSplit() {
+			t.Fatalf("expected menu-split-view to toggle split view off")
+		}
+	}
 
 	// 勾选态同步校验
 	st.SetViewMode(core.ViewGrid)

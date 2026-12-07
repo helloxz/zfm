@@ -264,3 +264,11 @@ func moveToTrashFallback(path string) error {
 	}
 	return nil
 }
+
+// VolumeKey 返回 path 所在磁盘卷的规范化标识（盘符或 UNC 共享前缀，大写），用于判断拖拽是否同卷。
+func VolumeKey(path string) string {
+	if path == "" || IsVirtualTrash(path) {
+		return ""
+	}
+	return strings.ToUpper(filepath.VolumeName(filepath.Clean(path)))
+}

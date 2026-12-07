@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -155,4 +157,19 @@ func moveToTrashFallback(path string) error {
 		dst = filepath.Join(trashDir, fmt.Sprintf("%s_%d%s", stem, time.Now().UnixNano(), ext))
 	}
 	return os.Rename(path, dst)
+}
+
+// VolumeKey 返回 path 所在挂载卷的稳定标识（macOS 使用内核设备号 st_dev），用于零猜测判断拖拽是否同卷。
+func VolumeKey(path string) string {
+	if path == "" || IsVirtualTrash(path) {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return ""
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return strconv.FormatInt(int64(st.Dev), 10)
+	}
+	return ""
 }

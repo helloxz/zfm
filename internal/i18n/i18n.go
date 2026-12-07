@@ -232,6 +232,35 @@ const (
 	ToastTakeOverRestored
 	ToastTakeOverRestoredDesc
 	ToastOpenFailed
+	SplitView
+	CloseSplit
+	ClosePane
+	LeftPane
+	RightPane
+	SwitchPane
+	ToggleSidebar
+	SearchLeftPlaceholder
+	SearchRightPlaceholder
+	MenuCopyToOtherPane
+	MenuMoveToOtherPane
+	MenuOpenInOtherPane
+	ToastMoved
+	ToastSkipped
+	ConflictTitle
+	ConflictDescSingle
+	ConflictDescMulti
+	ConflictSkip
+	ConflictKeepBoth
+	ConflictReplace
+	ConflictReplaceAll
+	DragActionMove
+	DragActionCopy
+	DragMoveTo
+	DragCopyTo
+	DragHintCopyMac
+	DragHintMoveMac
+	DragHintCopyWin
+	DragHintMoveWin
 	keyCount
 )
 
@@ -454,6 +483,35 @@ var zhTable = [keyCount]string{
 	ToastTakeOverRestored:       "已还原为访达",
 	ToastTakeOverRestoredDesc:   "文件夹默认打开方式已恢复为访达",
 	ToastOpenFailed:             "无法打开该位置",
+	SplitView:                   "左右分栏",
+	CloseSplit:                  "关闭分栏",
+	ClosePane:                   "关闭此栏",
+	LeftPane:                    "左栏",
+	RightPane:                   "右栏",
+	SwitchPane:                  "切换分栏焦点",
+	ToggleSidebar:               "隐藏/显示侧边栏",
+	SearchLeftPlaceholder:       "过滤左栏...",
+	SearchRightPlaceholder:      "过滤右栏...",
+	MenuCopyToOtherPane:         "复制到另一栏",
+	MenuMoveToOtherPane:         "移动到另一栏",
+	MenuOpenInOtherPane:         "在另一栏打开",
+	ToastMoved:                  "已移动",
+	ToastSkipped:                "已跳过同名项目",
+	ConflictTitle:               "存在同名项目",
+	ConflictDescSingle:          "目标位置已存在“%s”。替换将覆盖原有内容。",
+	ConflictDescMulti:           "目标位置已存在 %d 个同名项目（含“%s”）。替换将覆盖原有内容。",
+	ConflictSkip:                "跳过冲突",
+	ConflictKeepBoth:            "保留两者",
+	ConflictReplace:             "替换",
+	ConflictReplaceAll:          "全部替换",
+	DragActionMove:              "移动",
+	DragActionCopy:              "复制",
+	DragMoveTo:                  "松手移动到“%s”",
+	DragCopyTo:                  "松手复制到“%s”",
+	DragHintCopyMac:             "按住 Option 改为复制",
+	DragHintMoveMac:             "按住 Cmd 改为移动",
+	DragHintCopyWin:             "按住 Ctrl 改为复制",
+	DragHintMoveWin:             "按住 Shift 改为移动",
 }
 
 var enTable = [keyCount]string{
@@ -675,6 +733,35 @@ var enTable = [keyCount]string{
 	ToastTakeOverRestored:       "Restored to Finder",
 	ToastTakeOverRestoredDesc:   "Folders open in Finder again",
 	ToastOpenFailed:             "Cannot open that location",
+	SplitView:                   "Split View",
+	CloseSplit:                  "Close Split",
+	ClosePane:                   "Close Pane",
+	LeftPane:                    "Left",
+	RightPane:                   "Right",
+	SwitchPane:                  "Switch Active Pane",
+	ToggleSidebar:               "Toggle Sidebar",
+	SearchLeftPlaceholder:       "Filter left pane...",
+	SearchRightPlaceholder:      "Filter right pane...",
+	MenuCopyToOtherPane:         "Copy to Other Pane",
+	MenuMoveToOtherPane:         "Move to Other Pane",
+	MenuOpenInOtherPane:         "Open in Other Pane",
+	ToastMoved:                  "Moved",
+	ToastSkipped:                "Skipped existing items",
+	ConflictTitle:               "Item Already Exists",
+	ConflictDescSingle:          "“%s” already exists in this location. Replacing will overwrite its contents.",
+	ConflictDescMulti:           "%d items including “%s” already exist in this location. Replacing will overwrite their contents.",
+	ConflictSkip:                "Skip",
+	ConflictKeepBoth:            "Keep Both",
+	ConflictReplace:             "Replace",
+	ConflictReplaceAll:          "Replace All",
+	DragActionMove:              "Move",
+	DragActionCopy:              "Copy",
+	DragMoveTo:                  "Drop to move into “%s”",
+	DragCopyTo:                  "Drop to copy into “%s”",
+	DragHintCopyMac:             "Hold Option to copy",
+	DragHintMoveMac:             "Hold Cmd to move",
+	DragHintCopyWin:             "Hold Ctrl to copy",
+	DragHintMoveWin:             "Hold Shift to move",
 }
 
 func init() {

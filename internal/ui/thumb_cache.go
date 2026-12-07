@@ -57,9 +57,9 @@ type imageThumbCache struct {
 	wg        sync.WaitGroup
 	gen       atomic.Uint64
 
-	mu       sync.Mutex
-	scopeDir string
-	items    map[thumbKey]*cachedThumb
+	mu        sync.Mutex
+	scopeDirs []string
+	items     map[thumbKey]*cachedThumb
 	inflight map[thumbKey]struct{}
 	tick     uint64
 }
@@ -75,12 +75,54 @@ func newImageThumbCache(onReady func()) *imageThumbCache {
 
 // SetScope 在当前浏览目录变化时递增代际号，让队列中尚未开始解码的旧目录任务立即跳过。
 func (c *imageThumbCache) SetScope(dir string) {
-	if c == nil || dir == "" {
+	if dir == "" {
 		return
 	}
+	c.SetScopes(dir)
+}
+
+// SetScopes 更新当前同屏可见的所有目录集合（单栏 1 个，左右双栏最多 2 个）；
+// 仅当去重后的目录集合实际发生变化时才递增代际号，避免双栏并排浏览不同目录时互相取消解码任务。
+func (c *imageThumbCache) SetScopes(dirs ...string) {
+	if c == nil || len(dirs) == 0 {
+		return
+	}
+	var uniq [2]string
+	n := 0
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		dup := false
+		for i := 0; i < n; i++ {
+			if uniq[i] == d {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			if n < len(uniq) {
+				uniq[n] = d
+				n++
+			}
+		}
+	}
+	if n == 0 {
+		return
+	}
+
 	c.mu.Lock()
-	if c.scopeDir != dir {
-		c.scopeDir = dir
+	same := len(c.scopeDirs) == n
+	if same {
+		for i := 0; i < n; i++ {
+			if c.scopeDirs[i] != uniq[i] {
+				same = false
+				break
+			}
+		}
+	}
+	if !same {
+		c.scopeDirs = append(c.scopeDirs[:0], uniq[:n]...)
 		c.gen.Add(1)
 	}
 	c.mu.Unlock()

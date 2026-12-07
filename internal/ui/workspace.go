@@ -31,22 +31,123 @@ func shouldShowLoading(pane *core.PaneState) (show bool, remaining time.Duration
 	return true, 0
 }
 
-// renderWorkspace 渲染方案 A 的主内容区：
-// 统一处理加载中、权限错误与空目录状态，并按 ViewMode 无缝切换虚拟化详细列表视图或网格视图。
-func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
-	if pane == nil {
+const paneHeaderHeight float32 = 36
+
+func paneSlotKey(slotIdx int) string {
+	if slotIdx == 1 {
+		return "workspace-pane-1"
+	}
+	return "workspace-pane-0"
+}
+
+// renderWorkspaces 渲染主工作区：单栏时直接占满内容区；左右双栏时以 1px 分隔线并排渲染两栏并共享缩略图作用域。
+func (v *AppView) renderWorkspaces(c *ui.Context, pal *theme.Palette, tb *core.Tab) {
+	if tb == nil || len(tb.Panes) == 0 {
 		return
 	}
-	// 切目录时通知缩略图缓存推进代际，立即跳过队列中旧目录的待解码任务。
-	// 列表与网格视图共用同一缩略图缓存，故不按 ViewMode 区分，保证两种视图下缩略图都能按需加载。
-	v.thumbs.SetScope(pane.Path)
+	// 通知缩略图缓存当前同屏可见的所有目录集合（单栏 1 个，双栏最多 2 个），避免双栏网格/列表互相取消解码
+	if tb.IsSplit() {
+		v.thumbs.SetScopes(tb.Panes[0].Path, tb.Panes[1].Path)
+	} else {
+		v.thumbs.SetScopes(tb.Panes[0].Path)
+	}
 
-	ui.Column(c).
+	if !tb.IsSplit() {
+		p := tb.Panes[0]
+		pv := v.paneViewForSlot(p, 0)
+		v.renderPaneWorkspace(c, pal, p, pv, 0, false, true)
+		return
+	}
+
+	left := tb.Panes[0]
+	right := tb.Panes[1]
+	leftPV := v.paneViewForSlot(left, 0)
+	rightPV := v.paneViewForSlot(right, 1)
+	activeIdx := tb.ActivePane
+	if activeIdx < 0 || activeIdx > 1 {
+		activeIdx = 0
+	}
+
+	closePaneIdx := -1
+	ui.Row(c).
 		Grow(1).
 		MinHeight(0).
+		MinWidth(0).
 		AlignItems(ui.Stretch).
 		Background(pal.CanvasBg).
 		Children(func() {
+			if v.renderPaneWorkspace(c, pal, left, leftPV, 0, true, activeIdx == 0) {
+				closePaneIdx = 0
+			}
+			ui.Box(c).
+				Width(1).
+				FillHeight().
+				Background(pal.BorderStrong).
+				Shrink(0)
+			if v.renderPaneWorkspace(c, pal, right, rightPV, 1, true, activeIdx == 1) {
+				closePaneIdx = 1
+			}
+		})
+
+	// 在两栏都完成当帧渲染后再执行关闭，避免渲染过程中修改 tb.Panes 切片长度
+	if closePaneIdx >= 0 {
+		v.state.ClosePane(closePaneIdx)
+		v.focusWorkspace = true
+	}
+}
+
+// renderPaneWorkspace 渲染单个面板的内容区（分栏时顶部附带紧凑路径头）：
+// 统一处理加载中、权限错误与空目录状态，并按 ViewMode 无缝切换虚拟化详细列表视图或网格视图。
+// 返回 true 表示用户点击了该栏的关闭按钮。
+func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState, slotIdx int, isSplit, isActive bool) bool {
+	if pane == nil || pv == nil {
+		return false
+	}
+
+	wantClose := false
+	col := ui.Column(c.Key(paneSlotKey(slotIdx))).
+		Grow(1).
+		MinWidth(0).
+		MinHeight(0).
+		AlignItems(ui.Stretch).
+		Background(pal.CanvasBg)
+	if isSplit {
+		// 点击非激活栏任意区域（条目、空白区或表头）立即切换焦点，且返回 false 不拦截子控件自身点击
+		col.HandleInput(func(ev ui.InputEvent) bool {
+			if !isActive && ev.Kind == ui.InputPointerDown {
+				v.activatePane(slotIdx)
+			}
+			return false
+		})
+	}
+	col.Children(func() {
+		if isSplit {
+			wantClose = v.renderPaneHeader(c, pal, pane, pv, slotIdx, isActive)
+		}
+
+		// 内容容器承接跨栏拖拽投放（悬停非文件夹行或空白区时触发整栏落点高亮；子文件夹行作为内层落点优先命中）
+		contentBox := ui.Column(c).
+			Grow(1).
+			MinHeight(0).
+			MinWidth(0).
+			AlignItems(ui.Stretch)
+		if !pane.IsVirtualTrash() {
+			if payload, ok := ui.DragOver[fileDragPayload](contentBox); ok && canDropIntoDir(payload, pane.Path) {
+				contentBox.Border(2, pal.AccentBorder)
+				v.activeDropHint = dropHint{
+					Active:   true,
+					DestName: paneDisplayTitle(pane, v.state.Lang),
+					Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
+					SameVol:  isSameVolume(payload.SourceVolKey, pane.VolumeKey),
+				}
+			}
+			if payload, ok := ui.Drop[fileDragPayload](contentBox); ok && canDropIntoDir(payload, pane.Path) {
+				move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
+				v.state.DropTransfer(payload.paths(), pane.ID, pane.Path, move)
+			}
+		}
+
+		contentBox.Children(func() {
 			if v.renderWorkspaceEmptyOrError(c, pal, pane) {
 				return
 			}
@@ -57,7 +158,9 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 			// 切换列表 / 网格视图时，自动将当前选中条目滚入新视图可视区域并交还键盘焦点
 			if pv.lastViewMode != v.state.ViewMode {
 				pv.lastViewMode = v.state.ViewMode
-				v.focusWorkspace = true
+				if isActive {
+					v.focusWorkspace = true
+				}
 				if pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
 					if v.state.ViewMode == core.ViewGrid {
 						pv.grid.ScrollIntoView(pane.SelectedRow)
@@ -75,23 +178,29 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 				AlignItems(ui.Stretch).
 				Children(func() {
 					if v.state.ViewMode == core.ViewGrid {
-						v.renderFileGrid(c, pal, pane, pv)
+						v.renderFileGrid(c, pal, pane, pv, slotIdx, isSplit, isActive)
 					} else {
-						v.renderFileList(c, pal, pane, pv)
+						v.renderFileList(c, pal, pane, pv, slotIdx, isSplit, isActive)
 					}
 				})
 
-			// 切 Tab 或切换视图后，若当前没有打开输入框或模态弹窗，将焦点交还给当前活跃的文件视图
-			if v.focusWorkspace &&
+			// 切 Tab、切分栏或切换视图后，若当前没有打开输入框或模态弹窗，将焦点交还给当前激活面板的文件视图
+			if isActive &&
+				v.focusWorkspace &&
 				!pane.EditingPath &&
 				pane.RenamingPath == "" &&
 				!v.state.SettingsOpen &&
-				!v.state.DeleteConfirmOpen {
+				!v.state.AboutOpen &&
+				!v.state.Properties.Open &&
+				!v.state.DeleteConfirmOpen &&
+				!v.state.TransferConflict.Open &&
+				!v.state.Editor.Open &&
+				!v.state.ImageViewer.Open {
 				v.focusWorkspace = false
 				if v.state.ViewMode == core.ViewGrid {
-					v.slotGrid.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
+					pv.grid.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
 				} else {
-					v.slotTable.Focus(c)
+					pv.table.Focus(c)
 				}
 			}
 
@@ -100,6 +209,113 @@ func (v *AppView) renderWorkspace(c *ui.Context, pal *theme.Palette, pane *core.
 				pv.recordScroll(pane, v.state.ViewMode)
 			}
 		})
+	})
+	return wantClose
+}
+
+// renderPaneHeader 渲染左右双栏模式下每栏顶部的紧凑路径与导航条（34px）：
+// 顶部 2px 强调色细条明确标识焦点归属，内置后退/前进/上级按钮、可编辑面包屑路径、非激活栏过滤提示与关闭此栏按钮。
+func (v *AppView) renderPaneHeader(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState, slotIdx int, isActive bool) bool {
+	lang := v.state.Lang
+	wantClose := false
+
+	headerBg := pal.SidebarBg
+	if isActive {
+		headerBg = pal.CanvasBg
+	}
+
+	ui.Column(c.Key("pane-header")).
+		Height(paneHeaderHeight).
+		AlignItems(ui.Stretch).
+		Background(headerBg).
+		BorderWidth(0, 0, 1, 0).
+		BorderColor(pal.Border).
+		Shrink(0).
+		Children(func() {
+			// 顶部 2px 焦点指示线：仅激活栏点亮强调色，零视觉噪音
+			barColor := ui.Transparent
+			if isActive {
+				barColor = pal.Accent
+			}
+			ui.Box(c).FillWidth().Height(2).Background(barColor).Shrink(0)
+
+			ui.Row(c).
+				Grow(1).
+				Padding(0, 8).
+				Gap(4).
+				AlignItems(ui.Center).
+				MinWidth(0).
+				Children(func() {
+					// 紧凑导航按钮组（统一 26×26 与右侧路径框/关闭按钮等高对齐；点击非激活栏按钮时自动激活该栏并执行导航）
+					ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+						if iconButton(c.Key("pane-back"), pal, icons.ChevronLeft, i18n.T(lang, i18n.Back), 26, !pane.CanBack()) {
+							v.state.BackPane(slotIdx)
+						}
+						if iconButton(c.Key("pane-fwd"), pal, icons.ChevronRight, i18n.T(lang, i18n.Forward), 26, !pane.CanForward()) {
+							v.state.ForwardPane(slotIdx)
+						}
+						if iconButton(c.Key("pane-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 26, pane.IsVirtualTrash()) {
+							v.state.GoUpPane(slotIdx)
+						}
+					})
+
+					verticalDivider(c, pal, 16)
+
+					if pane.EditingPath {
+						v.renderPathEditor(c, pal, pane, pv, slotIdx, true)
+					} else {
+						v.renderBreadcrumbs(c, pal, pane, slotIdx, true, isActive)
+					}
+
+					// 非激活栏若正处于关键字过滤态，展示轻量过滤角标以免遗忘
+					if !isActive && strings.TrimSpace(pane.SearchQuery) != "" {
+						ui.Row(c).
+							Height(22).
+							Padding(0, 6).
+							Gap(3).
+							Radius(5).
+							AlignItems(ui.Center).
+							Background(pal.SurfaceBg).
+							Border(1, pal.Border).
+							MaxWidth(96).
+							Shrink(0).
+							Children(func() {
+								ui.Icon(c, icons.Get(icons.Search)).FontSize(10).TextColor(pal.Accent).Shrink(0)
+								ui.Text(c, pane.SearchQuery).
+									FontSize(11).
+									TextColor(pal.TextSecondary).
+									SingleLine().
+									TruncateMiddle().
+									MinWidth(0)
+							})
+					}
+
+					// 关闭此栏按钮（与左侧 26px 路径输入框及导航按钮保持统一高度与圆角，hover 背景齐平）
+					closeBtn := ui.ButtonBase(c.Key("pane-close")).
+						Width(26).
+						Height(26).
+						Radius(6).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Cursor(ui.CursorPointer).
+						Label(i18n.T(lang, i18n.ClosePane)).
+						Tooltip(i18n.T(lang, i18n.ClosePane))
+					if closeBtn.Pressed() {
+						closeBtn.Background(pal.SurfaceActive)
+					} else if closeBtn.Hovered() {
+						closeBtn.Background(pal.SurfaceHover)
+					}
+					closeBtn.Children(func() {
+						ui.Icon(c, icons.Get(icons.Close)).FontSize(12).TextColor(pal.TextMuted)
+					})
+					if closeBtn.Clicked() {
+						wantClose = true
+					}
+				})
+		})
+
+	return wantClose
 }
 
 // renderWorkspaceEmptyOrError 统一渲染加载中、错误提示与空目录占位，返回 true 表示无需继续渲染列表/网格。
@@ -258,9 +474,10 @@ func (v *AppView) renderTrashPermissionGuide(c *ui.Context, pal *theme.Palette) 
 }
 
 // renderStatusBar 渲染方案 A 底部的状态栏（与左侧底栏统一 36px 高度对齐分割线）：
-// 左侧显示当前目录项目数（过滤时展示匹配数/总数）与 O(已选) 统计的选中项总大小，右侧提供隐藏文件开关。
-func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.PaneState, pv *paneViewState) {
+// 左侧显示当前激活栏标识（分栏时）、目录项目数与 O(已选) 统计的选中项总大小，右侧提供排序与隐藏文件开关。
+func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Tab, pane *core.PaneState, pv *paneViewState) {
 	lang := v.state.Lang
+	isSplit := tb != nil && tb.IsSplit()
 	itemCount := 0
 	unfiltered := 0
 	filtering := false
@@ -286,7 +503,60 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, pane *core.
 		BorderColor(pal.Border).
 		Shrink(0).
 		Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				// 拖拽悬停在有效投放目标上时，临时在底栏清晰提示当前是「移动」还是「复制」以及修饰键切换提示（零布局抖动）
+				if v.activeDropHint.Active {
+					actionKey := i18n.DragActionMove
+					descTpl := i18n.DragMoveTo
+					if !v.activeDropHint.Move {
+						actionKey = i18n.DragActionCopy
+						descTpl = i18n.DragCopyTo
+					}
+					ui.Row(c).
+						Height(20).
+						Padding(0, 6).
+						Radius(4).
+						AlignItems(ui.Center).
+						Background(pal.AccentSoft).
+						Shrink(0).
+						Children(func() {
+							ui.Text(c, i18n.T(lang, actionKey)).
+								FontSize(11).
+								FontWeight(500).
+								TextColor(pal.Accent).
+								SingleLine()
+						})
+					ui.Text(c, fmt.Sprintf(i18n.T(lang, descTpl), v.activeDropHint.DestName)).
+						FontSize(12).
+						TextColor(pal.TextPrimary).
+						SingleLine()
+					ui.Text(c, "·").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+					ui.Text(c, dragModifierHint(lang, v.activeDropHint.Move)).
+						FontSize(12).
+						TextColor(pal.TextMuted).
+						SingleLine()
+					return
+				}
+				if isSplit {
+					roleKey := i18n.LeftPane
+					if tb.ActivePane == 1 {
+						roleKey = i18n.RightPane
+					}
+					ui.Row(c).
+						Height(20).
+						Padding(0, 6).
+						Radius(4).
+						AlignItems(ui.Center).
+						Background(pal.AccentSoft).
+						Shrink(0).
+						Children(func() {
+							ui.Text(c, i18n.T(lang, roleKey)).
+								FontSize(11).
+								FontWeight(500).
+								TextColor(pal.Accent).
+								SingleLine()
+						})
+				}
 				showLoading, _ := shouldShowLoading(pane)
 				switch {
 				case showLoading:

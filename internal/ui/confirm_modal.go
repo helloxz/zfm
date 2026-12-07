@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"zfm/assets/icons"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
@@ -88,4 +89,103 @@ func (v *AppView) renderDeleteConfirmModal(c *ui.Context, pal *theme.Palette) {
 				})
 			})
 	})
+}
+
+// renderConflictModal 渲染跨目录复制/移动遇到同名项目时的汇总确认弹窗：
+// 单文件提供「取消 / 保留两者 / 替换」，多文件批量操作额外提供「跳过冲突」与「全部替换」。
+func (v *AppView) renderConflictModal(c *ui.Context, pal *theme.Palette) {
+	lang := v.state.Lang
+	sess := &v.state.TransferConflict
+	wasOpen := sess.Open
+
+	ui.Modal(c, &sess.Open, func() {
+		conflicts := sess.Conflicts
+		if len(conflicts) == 0 {
+			return
+		}
+		var desc string
+		if len(conflicts) == 1 {
+			desc = fmt.Sprintf(i18n.T(lang, i18n.ConflictDescSingle), conflicts[0])
+		} else {
+			desc = fmt.Sprintf(i18n.T(lang, i18n.ConflictDescMulti), len(conflicts), conflicts[0])
+		}
+		multiSource := len(sess.Sources) > 1
+		replaceKey := i18n.ConflictReplace
+		if len(conflicts) > 1 {
+			replaceKey = i18n.ConflictReplaceAll
+		}
+
+		ui.Column(c).
+			Width(420).
+			Gap(14).
+			AlignItems(ui.Stretch).
+			Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).
+						Width(32).
+						Height(32).
+						Radius(8).
+						Background(pal.AccentSoft).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Children(func() {
+							ui.Icon(c, icons.Get(icons.Copy)).FontSize(16).TextColor(pal.Accent)
+						})
+
+					ui.Text(c, i18n.T(lang, i18n.ConflictTitle)).
+						FontSize(14).
+						Bold().
+						TextColor(pal.TextPrimary).
+						SingleLine()
+				})
+
+				ui.Text(c, desc).
+					FontSize(12).
+					TextColor(pal.TextSecondary)
+
+				ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
+					if ui.Button(c.Key("conflict-cancel"), i18n.T(lang, i18n.Cancel)).Clicked() {
+						v.state.CancelTransferConflict()
+					}
+					if multiSource {
+						if ui.Button(c.Key("conflict-skip"), i18n.T(lang, i18n.ConflictSkip)).Clicked() {
+							v.state.ResolveTransferConflict(fsops.ConflictSkip)
+						}
+					}
+					if ui.Button(c.Key("conflict-keep-both"), i18n.T(lang, i18n.ConflictKeepBoth)).Clicked() {
+						v.state.ResolveTransferConflict(fsops.ConflictKeepBoth)
+					}
+
+					repLabel := i18n.T(lang, replaceKey)
+					repBtn := ui.ButtonBase(c.Key("conflict-replace")).
+						Height(30).
+						Padding(0, 14).
+						Radius(7).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Cursor(ui.CursorPointer).
+						Background(pal.Danger).
+						Label(repLabel)
+					if repBtn.Hovered() {
+						repBtn.Opacity(0.9)
+					}
+					repBtn.Children(func() {
+						ui.Text(c, repLabel).
+							FontSize(12).
+							FontWeight(500).
+							TextColor(pal.AccentText).
+							SingleLine()
+					})
+					if repBtn.Clicked() {
+						v.state.ResolveTransferConflict(fsops.ConflictReplace)
+					}
+				})
+			})
+	})
+
+	// 若用户通过 Esc 或点击遮罩关闭了弹窗，顺手释放会话切片引用
+	if wasOpen && !sess.Open {
+		v.state.CancelTransferConflict()
+	}
 }
