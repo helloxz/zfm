@@ -242,6 +242,27 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 	}
 }
 
+// HandleCloseCommand 响应原生菜单栏「关闭标签页 (Cmd+W)」：
+// 若内置文本编辑器或设置弹窗处于打开态则优先安全关闭弹窗，否则关闭当前激活标签页。
+func (v *AppView) HandleCloseCommand() {
+	if v.state.Editor.Open {
+		if !v.editorView.unsavedConfirm {
+			v.requestCloseEditor()
+		}
+		return
+	}
+	if v.state.SettingsOpen {
+		v.state.SettingsOpen = false
+		return
+	}
+	if v.state.DeleteConfirmOpen {
+		return
+	}
+	if tb := v.state.ActiveTab(); tb != nil {
+		v.state.CloseTab(tb.ID)
+	}
+}
+
 // View 是 MyGo 每帧调用的声明式渲染入口。
 // 注意：渲染帧内仅读取内存状态与静态缓存，严禁执行阻塞磁盘 I/O 或高频大对象分配。
 func (v *AppView) View(c *ui.Context) {

@@ -140,6 +140,24 @@ const (
 	ToastPathCopied
 	PickAppTitle
 	SortFoldersFirst
+	SysMenuAbout
+	SysMenuSettings
+	SysMenuServices
+	SysMenuHide
+	SysMenuHideOthers
+	SysMenuShowAll
+	SysMenuQuit
+	SysMenuFile
+	SysMenuEdit
+	SysMenuUndo
+	SysMenuRedo
+	SysMenuSelectAll
+	SysMenuView
+	SysMenuFullScreen
+	SysMenuWindow
+	SysMenuMinimize
+	SysMenuZoom
+	SysMenuFront
 	keyCount
 )
 
@@ -270,6 +288,24 @@ var zhTable = [keyCount]string{
 	ToastPathCopied:      "已复制路径",
 	PickAppTitle:         "选择应用程序",
 	SortFoldersFirst:     "文件夹置顶",
+	SysMenuAbout:         "关于",
+	SysMenuSettings:      "设置…",
+	SysMenuServices:      "服务",
+	SysMenuHide:          "隐藏",
+	SysMenuHideOthers:    "隐藏其他",
+	SysMenuShowAll:       "全部显示",
+	SysMenuQuit:          "退出",
+	SysMenuFile:          "文件",
+	SysMenuEdit:          "编辑",
+	SysMenuUndo:          "撤销",
+	SysMenuRedo:          "重做",
+	SysMenuSelectAll:     "全选",
+	SysMenuView:          "显示",
+	SysMenuFullScreen:    "进入全屏幕",
+	SysMenuWindow:        "窗口",
+	SysMenuMinimize:      "最小化",
+	SysMenuZoom:          "缩放",
+	SysMenuFront:         "前置全部窗口",
 }
 
 var enTable = [keyCount]string{
@@ -399,6 +435,24 @@ var enTable = [keyCount]string{
 	ToastPathCopied:      "Path copied",
 	PickAppTitle:         "Choose Application",
 	SortFoldersFirst:     "Keep Folders on Top",
+	SysMenuAbout:         "About",
+	SysMenuSettings:      "Settings…",
+	SysMenuServices:      "Services",
+	SysMenuHide:          "Hide",
+	SysMenuHideOthers:    "Hide Others",
+	SysMenuShowAll:       "Show All",
+	SysMenuQuit:          "Quit",
+	SysMenuFile:          "File",
+	SysMenuEdit:          "Edit",
+	SysMenuUndo:          "Undo",
+	SysMenuRedo:          "Redo",
+	SysMenuSelectAll:     "Select All",
+	SysMenuView:          "View",
+	SysMenuFullScreen:    "Toggle Full Screen",
+	SysMenuWindow:        "Window",
+	SysMenuMinimize:      "Minimize",
+	SysMenuZoom:          "Zoom",
+	SysMenuFront:         "Bring All to Front",
 }
 
 func init() {
