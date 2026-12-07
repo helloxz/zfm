@@ -22,6 +22,10 @@ const (
 // renderTabBar 渲染方案 A 的顶部一体化多标签栏：
 // 隐藏横向滚动条，将 "+" 新建按钮与溢出时的 "⌄" 标签页下拉列表永远固定在末尾；空白区支持窗口拖拽。
 func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
+	// 先执行上一帧标签右键菜单产生的延迟操作：PopoverMenu 的 build 回调
+	// 可能在标签 range 渲染期间触发，若当场插入/缩容 Tabs 会让后续迭代读到错误或已置空的元素。
+	v.applyPendingTabMenuAction()
+
 	lang := v.state.Lang
 	topH := max(bar.Height, headerHeight)
 	leftInset := float32(10)
@@ -191,7 +195,15 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		AlignItems(ui.Center).
 		Cursor(ui.CursorPointer).
 		Shrink(0).
-		Label(title)
+		Label(title).
+		PopoverMenu(func(m *ui.Menu) {
+			v.buildTabContextMenu(m, tb)
+		})
+
+	// 中键按下即关闭该标签页；仅剩一个标签页时 CloseTab 内部会拒绝，保持不变量。
+	bindMiddleClick(tab, func() {
+		v.state.CloseTab(tb.ID)
+	})
 
 	iconName := icons.Folder
 	if isTrash {
@@ -254,4 +266,73 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		return tabActionSwitch, tab
 	}
 	return tabActionNone, tab
+}
+
+// tabMenuActionKind 标识标签页右键菜单触发的延迟操作。
+type tabMenuActionKind uint8
+
+const (
+	tabMenuNone tabMenuActionKind = iota
+	tabMenuDuplicate
+	tabMenuClose
+	tabMenuCloseLeft
+	tabMenuCloseRight
+)
+
+// tabMenuAction 记录菜单选中后待执行的操作与目标标签，延迟到下一帧帧首统一应用。
+type tabMenuAction struct {
+	kind  tabMenuActionKind
+	tabID int
+}
+
+// applyPendingTabMenuAction 在标签栏渲染前统一执行右键菜单选中的操作。
+func (v *AppView) applyPendingTabMenuAction() {
+	act := v.pendingTabMenu
+	if act.kind == tabMenuNone {
+		return
+	}
+	v.pendingTabMenu = tabMenuAction{}
+	switch act.kind {
+	case tabMenuDuplicate:
+		v.state.DuplicateTab(act.tabID)
+	case tabMenuClose:
+		v.state.CloseTab(act.tabID)
+	case tabMenuCloseLeft:
+		v.state.CloseTabsLeftOf(act.tabID)
+	case tabMenuCloseRight:
+		v.state.CloseTabsRightOf(act.tabID)
+	}
+}
+
+// buildTabContextMenu 构建标签页右键菜单：
+// 支持复制标签页、关闭自身与批量关闭左右两侧标签；右键命中的标签始终保留，
+// 因此“关闭左侧/右侧”不会把标签栏清空，边界侧自动置灰。
+// 右键不切换激活标签，菜单只作用于被右键的那个标签。
+//
+// 菜单操作只登记到 pendingTabMenu，由 applyPendingTabMenuAction 在帧首执行，
+// 避免 Chosen 回调在标签遍历渲染期间修改 Tabs 切片。
+func (v *AppView) buildTabContextMenu(m *ui.Menu, tb *core.Tab) {
+	if tb == nil {
+		return
+	}
+	lang := v.state.Lang
+	idx := v.state.TabIndex(tb.ID)
+	if idx < 0 {
+		return
+	}
+
+	if m.Item(i18n.T(lang, i18n.DuplicateTab)).Chosen() {
+		v.pendingTabMenu = tabMenuAction{kind: tabMenuDuplicate, tabID: tb.ID}
+	}
+	m.Separator()
+	if m.Item(i18n.T(lang, i18n.CloseTab)).Disabled(len(v.state.Tabs) <= 1).Chosen() {
+		v.pendingTabMenu = tabMenuAction{kind: tabMenuClose, tabID: tb.ID}
+	}
+	m.Separator()
+	if m.Item(i18n.T(lang, i18n.CloseLeftTabs)).Disabled(idx <= 0).Chosen() {
+		v.pendingTabMenu = tabMenuAction{kind: tabMenuCloseLeft, tabID: tb.ID}
+	}
+	if m.Item(i18n.T(lang, i18n.CloseRightTabs)).Disabled(idx >= len(v.state.Tabs)-1).Chosen() {
+		v.pendingTabMenu = tabMenuAction{kind: tabMenuCloseRight, tabID: tb.ID}
+	}
 }

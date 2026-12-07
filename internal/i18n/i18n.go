@@ -28,6 +28,9 @@ const (
 	LocalDisk
 	NewTab
 	CloseTab
+	DuplicateTab
+	CloseLeftTabs
+	CloseRightTabs
 	AllTabs
 	Back
 	Forward
@@ -286,6 +289,9 @@ var zhTable = [keyCount]string{
 	LocalDisk:                   "本地磁盘",
 	NewTab:                      "新建标签页",
 	CloseTab:                    "关闭标签页",
+	DuplicateTab:                "复制标签页",
+	CloseLeftTabs:               "关闭左侧标签页",
+	CloseRightTabs:              "关闭右侧标签页",
 	AllTabs:                     "所有标签页",
 	Back:                        "后退",
 	Forward:                     "前进",
@@ -543,6 +549,9 @@ var enTable = [keyCount]string{
 	LocalDisk:                   "Local Disk",
 	NewTab:                      "New Tab",
 	CloseTab:                    "Close Tab",
+	DuplicateTab:                "Duplicate Tab",
+	CloseLeftTabs:               "Close Tabs to the Left",
+	CloseRightTabs:              "Close Tabs to the Right",
 	AllTabs:                     "All Tabs",
 	Back:                        "Back",
 	Forward:                     "Forward",

@@ -1097,6 +1097,150 @@ func TestTabBarCloseNonLastTabNoPanic(t *testing.T) {
 	}
 }
 
+func TestTabMiddleClickAndContextMenu(t *testing.T) {
+	root := t.TempDir()
+	dirs := make([]string, 0, 3)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+
+	state := core.NewAppStateWithPath(dirs[0])
+	state.WaitAllAsync()
+	state.NewTab(dirs[1])
+	state.WaitAllAsync()
+	state.NewTab(dirs[2])
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 1. 中键关闭非激活标签 beta（按下即触发，与侧边栏手势一致）
+	rect, ok := tt.Find("beta")
+	if !ok {
+		t.Fatalf("find beta tab")
+	}
+	cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+	tt.PressButton(2, cx, cy)
+	tt.ReleaseButton(2, cx, cy)
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.Tabs) != 2 {
+		t.Fatalf("middle click should close beta, got %d tabs", len(state.Tabs))
+	}
+	if got := tabDisplayTitle(state.Tabs[0], i18n.LangZH); got != "alpha" {
+		t.Fatalf("expected first remaining tab alpha, got %q", got)
+	}
+	if got := tabDisplayTitle(state.Tabs[1], i18n.LangZH); got != "gamma" {
+		t.Fatalf("expected second remaining tab gamma, got %q", got)
+	}
+
+	// 2. 右键 alpha 弹出标签菜单，包含关闭自身/左侧/右侧三项
+	if err := tt.RightClick("alpha"); err != nil {
+		t.Fatalf("right click alpha tab: %v", err)
+	}
+	lang := i18n.LangZH
+	wantItems := []string{
+		i18n.T(lang, i18n.CloseTab),
+		i18n.T(lang, i18n.CloseLeftTabs),
+		i18n.T(lang, i18n.CloseRightTabs),
+	}
+	menu := tt.Menu()
+	for _, want := range wantItems {
+		found := false
+		for _, got := range menu {
+			if got == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("tab context menu missing %q, got %v", want, menu)
+		}
+	}
+
+	// 3. 关闭 alpha 右侧的 gamma（当前激活页），激活权应回退到 alpha
+	if err := tt.ChooseMenuItem(i18n.T(lang, i18n.CloseRightTabs)); err != nil {
+		t.Fatalf("choose close right tabs: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.Tabs) != 1 || state.Tabs[0].ID != state.ActiveTabID {
+		t.Fatalf("expected only anchor tab left active, got %d tabs", len(state.Tabs))
+	}
+	if got := tabDisplayTitle(state.ActiveTab(), i18n.LangZH); got != "alpha" {
+		t.Fatalf("expected active tab alpha, got %q", got)
+	}
+
+	// 4. 最后一个标签页中键不关闭，保持至少 1 个标签页
+	rect, ok = tt.Find("alpha")
+	if !ok {
+		t.Fatalf("find alpha tab after closing siblings")
+	}
+	cx, cy = rect.X+rect.W/2, rect.Y+rect.H/2
+	tt.PressButton(2, cx, cy)
+	tt.ReleaseButton(2, cx, cy)
+	tt.Frame()
+	if len(state.Tabs) != 1 {
+		t.Fatalf("middle click must not close the last tab, got %d tabs", len(state.Tabs))
+	}
+}
+
+func TestTabContextMenuDuplicate(t *testing.T) {
+	root := t.TempDir()
+	alpha := filepath.Join(root, "alpha")
+	beta := filepath.Join(root, "beta")
+	for _, d := range []string{alpha, beta} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	state := core.NewAppStateWithPath(alpha)
+	state.WaitAllAsync()
+	state.NewTab(beta)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 右键 alpha（非激活标签）→ 复制标签页：新标签应紧邻源标签右侧并激活
+	if err := tt.RightClick("alpha"); err != nil {
+		t.Fatalf("right click alpha tab: %v", err)
+	}
+	lang := i18n.LangZH
+	// 标签菜单应由 MyGo 在窗口内绘制，而不是交给系统原生菜单
+	if !tt.HasText(i18n.T(lang, i18n.DuplicateTab)) {
+		t.Fatalf("expected tab context menu drawn in the window")
+	}
+	if err := tt.ChooseMenuItem(i18n.T(lang, i18n.DuplicateTab)); err != nil {
+		t.Fatalf("choose duplicate tab: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if len(state.Tabs) != 3 {
+		t.Fatalf("expected 3 tabs after duplicate, got %d", len(state.Tabs))
+	}
+	dup := state.Tabs[1]
+	if dup.ID != state.ActiveTabID {
+		t.Fatalf("expected duplicated tab active, got %d", state.ActiveTabID)
+	}
+	if got := dup.Active().Path; got != alpha {
+		t.Fatalf("duplicated tab path = %q, want %q", got, alpha)
+	}
+	if got := tabDisplayTitle(dup, lang); got != "alpha" {
+		t.Fatalf("duplicated tab title = %q, want alpha", got)
+	}
+}
+
 func TestTrashTabDisplayPermissionGuideAndVirtualRecycleBin(t *testing.T) {
 	root, _ := makeSampleDir(t)
 

@@ -185,6 +185,136 @@ func TestAppStateTabsAndToggles(t *testing.T) {
 	}
 }
 
+func TestCloseTabsLeftRight(t *testing.T) {
+	root := t.TempDir()
+	dirs := make([]string, 0, 3)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+
+	s := NewAppStateWithPath(dirs[0])
+	s.WaitAllAsync()
+	tb2 := s.NewTab(dirs[1])
+	s.WaitAllAsync()
+	tb3 := s.NewTab(dirs[2])
+	s.WaitAllAsync()
+
+	if got := s.TabIndex(tb2.ID); got != 1 {
+		t.Fatalf("TabIndex(tb2) = %d, want 1", got)
+	}
+	if got := s.TabIndex(-1); got != -1 {
+		t.Fatalf("TabIndex(-1) = %d, want -1", got)
+	}
+
+	// 激活的是最右 Tab，关闭其左侧应保留 anchor 并将激活权回退到 anchor
+	closedPane := tb3.Panes[0]
+	if got := s.CloseTabsLeftOf(tb3.ID); got != 2 {
+		t.Fatalf("CloseTabsLeftOf closed %d tabs, want 2", got)
+	}
+	if len(s.Tabs) != 1 || s.Tabs[0].ID != tb3.ID {
+		t.Fatalf("expected only anchor tab %d, got %+v", tb3.ID, s.Tabs)
+	}
+	if s.ActiveTabID != tb3.ID {
+		t.Fatalf("expected active tab to fall back to anchor %d, got %d", tb3.ID, s.ActiveTabID)
+	}
+	if closedPane.Entries != nil || closedPane.Visible != nil {
+		t.Fatalf("expected closed pane buffers released")
+	}
+
+	// 边界侧无标签可关时返回 0；最后一个标签页始终不可关闭
+	if got := s.CloseTabsLeftOf(tb3.ID); got != 0 {
+		t.Fatalf("CloseTabsLeftOf at left edge = %d, want 0", got)
+	}
+	if got := s.CloseTabsRightOf(tb3.ID); got != 0 {
+		t.Fatalf("CloseTabsRightOf at right edge = %d, want 0", got)
+	}
+	if got := s.CloseTabsLeftOf(99999); got != 0 {
+		t.Fatalf("CloseTabsLeftOf unknown id = %d, want 0", got)
+	}
+	if s.CloseTab(tb3.ID) {
+		t.Fatalf("closing the last tab should fail")
+	}
+}
+
+func TestDuplicateTabCopiesSingleAndSplit(t *testing.T) {
+	root := t.TempDir()
+	dirs := make([]string, 0, 3)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+
+	s := NewAppStateWithPath(dirs[0])
+	s.WaitAllAsync()
+	src := s.ActiveTab()
+
+	// 1. 单栏标签复制：插入源标签右侧、继承路径并激活
+	dup := s.DuplicateTab(src.ID)
+	if dup == nil {
+		t.Fatalf("DuplicateTab returned nil")
+	}
+	if s.ActiveTabID != dup.ID {
+		t.Fatalf("expected duplicated tab active, got %d", s.ActiveTabID)
+	}
+	if got, want := s.TabIndex(dup.ID), s.TabIndex(src.ID)+1; got != want {
+		t.Fatalf("duplicated tab index = %d, want %d", got, want)
+	}
+	if len(dup.Panes) != 1 || dup.Panes[0].Path != dirs[0] {
+		t.Fatalf("duplicated panes = %+v, want single pane at %q", dup.Panes, dirs[0])
+	}
+	if dup.Panes[0].ID == src.Panes[0].ID {
+		t.Fatalf("duplicated tab must own fresh PaneState")
+	}
+	s.WaitAllAsync()
+
+	// 2. 双栏标签复制：保留左右路径与激活栏位置
+	if !s.ToggleSplit() {
+		t.Fatalf("expected ToggleSplit to open right pane")
+	}
+	s.NavigatePane(1, dirs[2])
+	s.WaitAllAsync()
+	split := s.ActiveTab()
+	if !split.IsSplit() || split.ActivePane != 1 {
+		t.Fatalf("expected split tab with right pane active, got %+v", split)
+	}
+
+	dupSplit := s.DuplicateTab(split.ID)
+	if dupSplit == nil {
+		t.Fatalf("DuplicateTab on split tab returned nil")
+	}
+	if len(dupSplit.Panes) != 2 || dupSplit.ActivePane != 1 {
+		t.Fatalf("duplicated split = %d panes active %d, want 2/1", len(dupSplit.Panes), dupSplit.ActivePane)
+	}
+	if got := dupSplit.Panes[0].Path; got != dirs[0] {
+		t.Fatalf("left pane path = %q, want %q", got, dirs[0])
+	}
+	if got := dupSplit.Panes[1].Path; got != dirs[2] {
+		t.Fatalf("right pane path = %q, want %q", got, dirs[2])
+	}
+	if dupSplit.Panes[0].ID == split.Panes[0].ID || dupSplit.Panes[1].ID == split.Panes[1].ID {
+		t.Fatalf("duplicated split must own fresh PaneStates")
+	}
+	if s.Tabs[s.TabIndex(split.ID)+1].ID != dupSplit.ID {
+		t.Fatalf("duplicated split should sit right after its source")
+	}
+	if s.ActiveTabID != dupSplit.ID {
+		t.Fatalf("expected duplicated split active, got %d", s.ActiveTabID)
+	}
+	s.WaitAllAsync()
+
+	// 不存在的标签页不做任何事
+	if got := s.DuplicateTab(99999); got != nil {
+		t.Fatalf("DuplicateTab unknown id returned %+v", got)
+	}
+}
+
 func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	root := t.TempDir()
 	srcFile := filepath.Join(root, "alpha.txt")

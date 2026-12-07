@@ -756,6 +756,57 @@ func (s *AppState) NewTab(path string) *Tab {
 	return tb
 }
 
+// DuplicateTab 复制指定标签页为一个内容相同的标签页（含左右分栏）：
+// 复制各面板目录路径、分栏布局与激活栏位置，插入到源标签右侧并激活。
+// 不复制前进/后退历史与选中项；同路径可复用源面板的只读快照，避免新标签白屏。
+func (s *AppState) DuplicateTab(id int) *Tab {
+	idx := s.TabIndex(id)
+	if idx < 0 {
+		return nil
+	}
+	src := s.Tabs[idx]
+	if src == nil || len(src.Panes) == 0 {
+		return nil
+	}
+
+	panes := make([]*PaneState, 0, len(src.Panes))
+	for _, sp := range src.Panes {
+		if sp == nil {
+			continue
+		}
+		p := s.newPaneFromBase(sp.Path, sp)
+		// newPaneFromBase 默认继承全局最近排序；复制标签应忠实保留源面板各自的排序偏好。
+		if p.SortBy != sp.SortBy || p.SortAsc != sp.SortAsc {
+			p.SortBy, p.SortAsc = sp.SortBy, sp.SortAsc
+			p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
+		}
+		panes = append(panes, p)
+	}
+	if len(panes) == 0 {
+		return nil
+	}
+
+	active := src.ActivePane
+	if active < 0 || active >= len(panes) {
+		active = 0
+	}
+	tb := &Tab{
+		ID:         s.nextTabID,
+		Panes:      panes,
+		ActivePane: active,
+	}
+	s.nextTabID++
+
+	// 紧贴源标签右侧插入并激活，符合主流浏览器/文件管理器的复制标签位置直觉。
+	s.Tabs = slices.Insert(s.Tabs, idx+1, tb)
+	s.ActiveTabID = tb.ID
+	s.syncSidebarHighlight()
+	for _, p := range panes {
+		s.triggerLoad(p)
+	}
+	return tb
+}
+
 // SwitchTab 切换到指定 ID 的标签页。
 func (s *AppState) SwitchTab(id int) {
 	for _, tb := range s.Tabs {
@@ -795,6 +846,67 @@ func (s *AppState) CloseTab(id int) bool {
 		return true
 	}
 	return false
+}
+
+// TabIndex 返回指定 ID 的标签页在标签栏中的位置；不存在时返回 -1。
+func (s *AppState) TabIndex(id int) int {
+	for i, tb := range s.Tabs {
+		if tb.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// CloseTabsLeftOf 关闭指定标签左侧的全部标签页，anchor 自身始终保留；返回实际关闭数量。
+func (s *AppState) CloseTabsLeftOf(id int) int {
+	return s.closeTabsOnSide(id, true)
+}
+
+// CloseTabsRightOf 关闭指定标签右侧的全部标签页，anchor 自身始终保留；返回实际关闭数量。
+func (s *AppState) CloseTabsRightOf(id int) int {
+	return s.closeTabsOnSide(id, false)
+}
+
+// closeTabsOnSide 批量关闭 anchor 某一侧的全部标签页。
+// anchor 本身永不进入删除范围，因此天然满足“至少保留 1 个标签页”的不变量；
+// 若当前激活标签位于被关闭的一侧，激活权回退到 anchor，避免 ActiveTabID 悬空。
+func (s *AppState) closeTabsOnSide(anchorID int, left bool) int {
+	anchor := s.TabIndex(anchorID)
+	if anchor < 0 {
+		return 0
+	}
+	from, to := 0, anchor
+	if !left {
+		from, to = anchor+1, len(s.Tabs)
+	}
+	if from >= to {
+		return 0
+	}
+
+	activeClosed := false
+	for _, tb := range s.Tabs[from:to] {
+		if tb.ID == s.ActiveTabID {
+			activeClosed = true
+		}
+		for _, p := range tb.Panes {
+			p.dispose()
+		}
+	}
+
+	// 原地把保留区前移覆盖被关闭区间，再显式清空旧尾部引用，
+	// 避免底层切片继续持有已关闭 Tab 的内存；copy 自身可安全处理重叠区间。
+	n := copy(s.Tabs[from:], s.Tabs[to:])
+	for i := from + n; i < len(s.Tabs); i++ {
+		s.Tabs[i] = nil
+	}
+	s.Tabs = s.Tabs[:from+n]
+
+	if activeClosed {
+		s.ActiveTabID = anchorID
+	}
+	s.syncSidebarHighlight()
+	return to - from
 }
 
 // NavigateCurrent 导航当前激活面板到目标路径并触发异步加载。

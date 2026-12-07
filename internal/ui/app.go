@@ -250,10 +250,11 @@ type AppView struct {
 	lastMenuAppsVer  uint64
 	slots            [2]paneSlot
 	sidebarCollapsed bool
-	focusWorkspace   bool // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
+	focusWorkspace   bool     // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
 	activeDropHint   dropHint // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
 	tabScroll        ui.ScrollState
 	lastActiveTabID  int
+	pendingTabMenu   tabMenuAction // 标签右键菜单的延迟操作，避免在 Tab 遍历渲染期间原地缩容
 	windowActiveSet  bool
 	lastWindowActive bool
 	lastAppProbeAt   time.Time
