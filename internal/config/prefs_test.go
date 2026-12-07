@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
@@ -25,6 +26,8 @@ func TestPrefsLoadSaveRoundTrip(t *testing.T) {
 		ViewMode:     "grid",
 		ShowHidden:   true,
 		FoldersFirst: true,
+		SortBy:       "size",
+		SortAsc:      true,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -42,6 +45,12 @@ func TestPrefsLoadSaveRoundTrip(t *testing.T) {
 	if st.ThemeMode != theme.ModeDark || st.Lang != i18n.LangEN || st.ViewMode != core.ViewGrid || !st.ShowHidden || !st.FoldersFirst {
 		t.Fatalf("Apply state mismatch: %+v", st)
 	}
+	if st.SortBy != fsops.SortSize || !st.SortAsc {
+		t.Fatalf("Apply sort mismatch: by=%v asc=%v", st.SortBy, st.SortAsc)
+	}
+	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
+		t.Fatalf("Apply sort not propagated to pane: %+v", pane)
+	}
 	if snap := Snapshot(st); snap != want {
 		t.Fatalf("Snapshot mismatch: got %+v, want %+v", snap, want)
 	}
@@ -52,6 +61,28 @@ func TestPrefsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if fallback := LoadFrom(path); fallback != DefaultPrefs() {
 		t.Fatalf("expected fallback to defaults on corrupt JSON, got %+v", fallback)
+	}
+}
+
+func TestPrefsLegacySortMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "prefs.json")
+	// 模拟旧版配置文件：完全没有 sort_by / sort_asc 字段
+	legacy := `{"theme":"dark","lang":"en","view_mode":"list","show_hidden":false,"folders_first":false}`
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := LoadFrom(path)
+	if got.SortBy != "modified" || got.SortAsc {
+		t.Fatalf("expected legacy prefs migrated to modified desc, got by=%q asc=%v", got.SortBy, got.SortAsc)
+	}
+	if got.Theme != "dark" || got.Lang != "en" {
+		t.Fatalf("legacy fields should be preserved, got %+v", got)
+	}
+
+	// 未知排序标识回退名称排序，不 panic
+	if f := fsops.ParseSortField("bogus"); f != fsops.SortName {
+		t.Fatalf("expected unknown sort field to fall back to name, got %v", f)
 	}
 }
 

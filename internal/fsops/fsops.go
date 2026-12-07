@@ -47,6 +47,34 @@ const (
 	SortSize
 )
 
+// String 返回排序字段的稳定持久化标识（写入 prefs.json 时使用）。
+func (f SortField) String() string {
+	switch f {
+	case SortModTime:
+		return "modified"
+	case SortKind:
+		return "kind"
+	case SortSize:
+		return "size"
+	default:
+		return "name"
+	}
+}
+
+// ParseSortField 将持久化标识解析为排序字段；未知或空值回退名称排序，保证旧配置平滑迁移。
+func ParseSortField(s string) SortField {
+	switch s {
+	case "modified":
+		return SortModTime
+	case "kind":
+		return SortKind
+	case "size":
+		return SortSize
+	default:
+		return SortName
+	}
+}
+
 // Entry 保存单个目录项的只读展示快照。
 // 在后台扫描阶段一次性预计算 NameLower / Badge / SizeText / ModTimeText，避免渲染帧内重复分配与格式化。
 type Entry struct {

@@ -62,6 +62,9 @@ func TestImageViewerOpenNavigateAndClose(t *testing.T) {
 
 	s := NewAppStateWithPath(dir)
 	s.WaitAsync()
+	// 图片查看器按可见顺序收集可预览项，这里显式按名称升序，保证 01 → 02 → 03 的导航顺序
+	s.SetSort(fsops.SortName, true)
+	s.WaitAsync()
 
 	pane := s.ActivePane()
 	if pane == nil || len(pane.Visible) != 5 {

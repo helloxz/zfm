@@ -592,8 +592,9 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 	state.WaitAllAsync()
 	tt.Frame()
 
-	if !tt.HasText("名称 ↑") {
-		t.Fatalf("expected status bar sort button showing 名称 ↑, got texts: %v", tt.Texts())
+	// 默认按修改日期降序
+	if !tt.HasText("修改日期 ↓") {
+		t.Fatalf("expected status bar sort button showing 修改日期 ↓, got texts: %v", tt.Texts())
 	}
 	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
 		t.Fatalf("open status bar sort popover: %v", err)
@@ -602,15 +603,31 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.ColSize)); err != nil {
 		t.Fatalf("choose sort by size: %v", err)
 	}
-	if state.ActivePane().SortBy != fsops.SortSize || !state.ActivePane().SortAsc {
-		t.Fatalf("expected SortSize asc, got by=%v asc=%v", state.ActivePane().SortBy, state.ActivePane().SortAsc)
+	// 切换排序字段时保留当前方向（默认降序），因此直接得到「大小 ↓」
+	if state.ActivePane().SortBy != fsops.SortSize || state.ActivePane().SortAsc {
+		t.Fatalf("expected SortSize desc, got by=%v asc=%v", state.ActivePane().SortBy, state.ActivePane().SortAsc)
+	}
+	tt.Frame()
+	if !tt.HasText("大小 ↓") {
+		t.Fatalf("expected status bar sort button updated to 大小 ↓")
+	}
+
+	// 再次打开排序菜单切为升序，验证方向切换
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
+		t.Fatalf("reopen status bar sort popover: %v", err)
+	}
+	if err := tt.ChooseMenuItem(i18n.T(i18n.LangZH, i18n.SortAscending)); err != nil {
+		t.Fatalf("choose sort ascending: %v", err)
+	}
+	if !state.ActivePane().SortAsc {
+		t.Fatalf("expected SortAsc=true after choosing ascending")
 	}
 	tt.Frame()
 	if !tt.HasText("大小 ↑") {
 		t.Fatalf("expected status bar sort button updated to 大小 ↑")
 	}
 
-	// 再次打开排序菜单切为降序，并验证「文件夹置顶」与默认混合排序切换
+	// 再切回降序，用于后续混排与「文件夹置顶」断言
 	if err := tt.Click(i18n.T(i18n.LangZH, i18n.SortBy)); err != nil {
 		t.Fatalf("reopen status bar sort popover: %v", err)
 	}

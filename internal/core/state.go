@@ -84,7 +84,7 @@ type PaneState struct {
 	HistoryIdx  int
 	SearchQuery string
 
-	// 排序状态（默认按名称升序，文件夹始终置顶）
+	// 排序状态（默认按修改时间降序，文件夹与文件混合排列）
 	SortBy  fsops.SortField
 	SortAsc bool
 
@@ -131,8 +131,8 @@ func NewPaneState(id uint64, initialPath string) *PaneState {
 		Path:        clean,
 		History:     []string{clean},
 		HistoryIdx:  0,
-		SortBy:      fsops.SortName,
-		SortAsc:     true,
+		SortBy:      fsops.SortModTime,
+		SortAsc:     false,
 		SelectedRow: -1,
 	}
 }
@@ -279,6 +279,11 @@ type AppState struct {
 	ViewMode     ViewMode
 	ShowHidden   bool
 	FoldersFirst bool // false 表示文件夹与文件按排序字段混合排列（默认）；true 表示文件夹置顶
+
+	// 最近使用的排序（新 Tab 默认继承，并持久化到 prefs.json）
+	SortBy  fsops.SortField
+	SortAsc bool
+
 	ThemeMode    theme.Mode
 	Lang         i18n.Lang
 	SettingsOpen bool
@@ -328,6 +333,8 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		nextTabID:     1,
 		nextPaneID:    1,
 		ViewMode:      ViewList,
+		SortBy:        fsops.SortModTime,
+		SortAsc:       false,
 		ThemeMode:     theme.ModeSystem,
 		Lang:          i18n.LangZH,
 		HomeDir:       home,
@@ -492,13 +499,15 @@ func (s *AppState) NewTab(path string) *Tab {
 		}
 	}
 	p := NewPaneState(s.nextPaneID, path)
+	// 新 Tab 统一继承最近一次使用的排序（全局偏好），换目录浏览时无需重新设置
+	p.SortBy = s.SortBy
+	p.SortAsc = s.SortAsc
 	s.nextPaneID++
 
 	if cur != nil && !cur.Loading && cur.ErrMsg == "" && cur.Path == p.Path {
-		p.SortBy = cur.SortBy
-		p.SortAsc = cur.SortAsc
 		p.Entries = cur.Entries
-		if cur.SearchQuery == "" {
+		// 仅当过滤/排序条件完全一致时才直接复用已排好的快照，否则按新条件重建
+		if cur.SearchQuery == "" && cur.SortBy == p.SortBy && cur.SortAsc == p.SortAsc {
 			p.Visible = slices.Clone(cur.Visible)
 			p.UnfilteredCount = cur.UnfilteredCount
 			p.Version++
@@ -727,7 +736,8 @@ func (s *AppState) CommitEditPath() {
 	s.NavigateCurrent(raw)
 }
 
-// SetSort 更新当前激活面板的排序字段与顺序，并重建内存可视快照。
+// SetSort 更新当前激活面板的排序字段与顺序，并重建内存可视快照；
+// 同时记住为全局最近排序（新 Tab 继承）并异步持久化到 prefs.json。
 func (s *AppState) SetSort(field fsops.SortField, asc bool) {
 	p := s.ActivePane()
 	if p == nil {
@@ -739,6 +749,10 @@ func (s *AppState) SetSort(field fsops.SortField, asc bool) {
 	p.SortBy = field
 	p.SortAsc = asc
 	p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
+	// 排序可能由单个 Tab 触发，但作为「最近使用的排序」全局只在真正变化时落盘一次
+	s.SortBy = field
+	s.SortAsc = asc
+	s.notifyPrefsChange()
 }
 
 // FocusSearchBox 触发当前面板工具栏过滤框的一次性聚焦（Cmd/Ctrl+F）。

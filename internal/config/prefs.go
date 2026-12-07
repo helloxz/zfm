@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
@@ -29,6 +30,8 @@ type Prefs struct {
 	ViewMode     string `json:"view_mode"`     // "list" | "grid"
 	ShowHidden   bool   `json:"show_hidden"`   // 是否显示隐藏文件
 	FoldersFirst bool   `json:"folders_first"` // 是否保持文件夹置顶（默认 false：混合排序）
+	SortBy       string `json:"sort_by"`       // "name" | "modified" | "kind" | "size"
+	SortAsc      bool   `json:"sort_asc"`      // true 升序；false 降序
 }
 
 // DefaultPrefs 返回默认偏好配置。
@@ -39,6 +42,8 @@ func DefaultPrefs() Prefs {
 		ViewMode:     "list",
 		ShowHidden:   false,
 		FoldersFirst: false,
+		SortBy:       "modified",
+		SortAsc:      false,
 	}
 }
 
@@ -169,6 +174,11 @@ func LoadFrom(path string) Prefs {
 	if p.ViewMode == "" {
 		p.ViewMode = def.ViewMode
 	}
+	// 旧版 prefs.json 没有 sort_by 字段时迁移到新的默认排序（修改时间降序）；
+	// sort_asc 缺省为零值 false，恰好与降序默认一致。
+	if p.SortBy == "" {
+		p.SortBy = def.SortBy
+	}
 	return p
 }
 
@@ -224,6 +234,18 @@ func Apply(s *core.AppState, p Prefs) {
 
 	s.ShowHidden = p.ShowHidden
 	s.FoldersFirst = p.FoldersFirst
+
+	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
+	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
+	s.SortBy = fsops.ParseSortField(p.SortBy)
+	s.SortAsc = p.SortAsc
+	for _, tb := range s.Tabs {
+		for _, pane := range tb.Panes {
+			pane.SortBy = s.SortBy
+			pane.SortAsc = s.SortAsc
+			pane.RebuildVisible(s.ShowHidden, s.FoldersFirst)
+		}
+	}
 }
 
 // Snapshot 从 core.AppState 提取当前偏好快照用于持久化保存。
@@ -255,5 +277,7 @@ func Snapshot(s *core.AppState) Prefs {
 
 	p.ShowHidden = s.ShowHidden
 	p.FoldersFirst = s.FoldersFirst
+	p.SortBy = s.SortBy.String()
+	p.SortAsc = s.SortAsc
 	return p
 }

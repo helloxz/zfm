@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 )
 
@@ -41,6 +42,9 @@ func TestImageViewerModalNavigationInfoAndMemoryRelease(t *testing.T) {
 	}
 
 	state := core.NewAppStateWithPath(dir)
+	state.WaitAllAsync()
+	// 图片查看器按可见顺序收集可预览项，这里显式按名称升序，保证 01 → 02 → 03 的导航顺序
+	state.SetSort(fsops.SortName, true)
 	state.WaitAllAsync()
 
 	v := NewAppView(state, nil)

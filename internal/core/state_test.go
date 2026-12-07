@@ -39,6 +39,10 @@ func TestAsyncNavigationHistoryAndFilters(t *testing.T) {
 	if len(p.Visible) != 2 {
 		t.Fatalf("expected 2 visible items, got %d", len(p.Visible))
 	}
+	// 默认排序：修改时间降序，文件夹与文件混排
+	if p.SortBy != fsops.SortModTime || p.SortAsc {
+		t.Fatalf("expected default sort modified desc, got by=%v asc=%v", p.SortBy, p.SortAsc)
+	}
 
 	// 开启隐藏文件：sub + a.go + .secret
 	s.ToggleHidden()
@@ -250,5 +254,44 @@ func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	toasts := s.DrainToasts()
 	if len(toasts) != 1 || !toasts[0].IsError {
 		t.Fatalf("expected 1 error toast on eject failure, got %+v", toasts)
+	}
+}
+
+func TestSortRememberedAndInheritedByNewTabs(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(root)
+	s.WaitAsync()
+
+	var changes int
+	s.SetOnPrefsChange(func() { changes++ })
+
+	// 变更排序应记住为全局最近排序，并触发一次持久化回调
+	s.SetSort(fsops.SortSize, true)
+	if s.SortBy != fsops.SortSize || !s.SortAsc {
+		t.Fatalf("expected global sort remembered as size asc, got by=%v asc=%v", s.SortBy, s.SortAsc)
+	}
+	if changes != 1 {
+		t.Fatalf("expected 1 prefs change notification, got %d", changes)
+	}
+	// 重复设置相同排序不应重复触发落盘
+	s.SetSort(fsops.SortSize, true)
+	if changes != 1 {
+		t.Fatalf("expected no extra notification for unchanged sort, got %d", changes)
+	}
+
+	// 新 Tab（不同目录）应继承最近排序，而不是回到硬编码默认值
+	tb := s.NewTab(sub)
+	s.WaitAsync()
+	pane := tb.Active()
+	if pane.SortBy != fsops.SortSize || !pane.SortAsc {
+		t.Fatalf("expected new tab inherited size asc, got by=%v asc=%v", pane.SortBy, pane.SortAsc)
 	}
 }
