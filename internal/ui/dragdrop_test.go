@@ -4,8 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/core"
@@ -111,6 +113,7 @@ func TestDragDropCrossPaneMoveCopyAndConflict(t *testing.T) {
 	state.SetActivePane(0)
 
 	v := NewAppView(state, nil)
+	v.disableNativeDrag = true
 	tt := ui.NewTester(v.View, 1240, 760)
 	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
 	tt.SetDark(true)
@@ -239,6 +242,7 @@ func TestDragDropIntoSubfolderListGridAndIgnoreSidebar(t *testing.T) {
 	state.WaitAllAsync()
 
 	v := NewAppView(state, nil)
+	v.disableNativeDrag = true
 	tt := ui.NewTester(v.View, 1120, 720)
 	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
 	tt.SetDark(false)
@@ -303,5 +307,282 @@ func TestDragDropIntoSubfolderListGridAndIgnoreSidebar(t *testing.T) {
 	tt.Frame()
 	if _, err := os.Stat(filepath.Join(cmdDir, "architecture.png")); err != nil {
 		t.Fatalf("expected architecture.png moved into cmd/ in grid view: %v", err)
+	}
+}
+
+func TestBuildFileDragDataAndPreview(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "测试 图片 01.png")
+	pdfPath := filepath.Join(dir, "report final.pdf")
+	if err := os.WriteFile(imgPath, []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdfPath, []byte("pdf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := buildFileDragData([]string{
+		"",
+		"relative/file.txt",
+		platform.VirtualTrashPath,
+		imgPath,
+		imgPath, // 重复路径应自动去重
+		pdfPath,
+	})
+	if err != nil {
+		t.Fatalf("buildFileDragData failed: %v", err)
+	}
+	formats := data.Formats()
+	if !slices.Contains(formats, transfer.FileList) || !slices.Contains(formats, transfer.URIList) {
+		t.Fatalf("expected FileList and URIList formats, got %v", formats)
+	}
+	got, err := data.Files()
+	if err != nil {
+		t.Fatalf("data.Files() failed: %v", err)
+	}
+	want := []string{platform.CleanPath(imgPath), platform.CleanPath(pdfPath)}
+	if !slices.Equal(got, want) {
+		t.Fatalf("data.Files() = %q, want %q", got, want)
+	}
+
+	emptyData, err := buildFileDragData([]string{"", "rel.txt", platform.VirtualTrashPath})
+	if err != nil || len(emptyData.Formats()) != 0 {
+		t.Fatalf("expected empty transfer data for invalid paths, got formats=%v err=%v", emptyData.Formats(), err)
+	}
+
+	p1 := fallbackDragPreviewImage()
+	p2 := fallbackDragPreviewImage()
+	if p1 == nil || p1.Bounds().Dx() != 36 || p1.Bounds().Dy() != 36 {
+		t.Fatalf("unexpected fallback preview image: %v", p1)
+	}
+	if p1 != p2 {
+		t.Fatalf("expected fallback preview image to be cached singleton")
+	}
+}
+
+func TestDragShouldMoveForNativeOfferAndExternal(t *testing.T) {
+	if dragShouldMoveForNativeOffer(true, transfer.Copy, 0) {
+		t.Fatalf("expected explicit Copy suggestion to force copy on same volume")
+	}
+	if !dragShouldMoveForNativeOffer(false, transfer.Move, 0) {
+		t.Fatalf("expected explicit Move suggestion to force move across volumes")
+	}
+	if !dragShouldMoveForNativeOffer(true, transfer.None, 0) {
+		t.Fatalf("expected same volume with no suggestion to default to move")
+	}
+	if dragShouldMoveForNativeOffer(false, transfer.None, 0) {
+		t.Fatalf("expected cross volume with no suggestion to default to copy")
+	}
+	if externalDropShouldMove(transfer.None) || externalDropShouldMove(transfer.Copy) {
+		t.Fatalf("expected external drop without Move modifier to default to copy")
+	}
+	if !externalDropShouldMove(transfer.Move) {
+		t.Fatalf("expected external drop with Move modifier to move")
+	}
+}
+
+func TestNativeDragStartInListAndGridViews(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	// 默认生产配置：disableNativeDrag == false，拖起时应通过 DragDataFrom 初始化 activeNativeDrag
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 1. 列表视图起拖单个文件（从文件名列）
+	imgRect, ok := tt.Find("architecture.png")
+	if !ok {
+		t.Fatalf("architecture.png not found in list view")
+	}
+	tt.Press(imgRect.X+12, imgRect.Y+imgRect.H/2)
+	tt.Move(imgRect.X+28, imgRect.Y+imgRect.H/2+8)
+	tt.Frame()
+
+	if v.activeNativeDrag == nil {
+		t.Fatalf("expected native drag started from list row")
+	}
+	wantImg := platform.CleanPath(filepath.Join(root, "architecture.png"))
+	if got := v.activeNativeDrag.paths(); !slices.Equal(got, []string{wantImg}) {
+		t.Fatalf("list native drag paths = %q, want [%q]", got, wantImg)
+	}
+
+	// 模拟外部应用以 Move 完成拖拽：Done 先于下一渲染帧执行，渲染帧末自动刷新源目录并清空瞬态
+	if err := os.Remove(filepath.Join(root, "architecture.png")); err != nil {
+		t.Fatal(err)
+	}
+	v.nativeDragEnded = true
+	v.nativeDragEndedOp = transfer.Move
+	tt.Release(imgRect.X+28, imgRect.Y+imgRect.H/2+8)
+	tt.Frame()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if v.activeNativeDrag != nil || v.nativeDragEnded {
+		t.Fatalf("expected native drag state cleared after frame end")
+	}
+	if tt.HasText("architecture.png") {
+		t.Fatalf("expected source directory refreshed after external move")
+	}
+
+	// 2. 网格视图多选后起拖：应携带全部多选路径
+	state.SetViewMode(core.ViewGrid)
+	tt.Frame()
+	pv := v.paneViewFor(state.ActivePane())
+	mainPath := filepath.Join(root, "main.go")
+	readmePath := filepath.Join(root, "README.md")
+	pv.selection.Clear()
+	pv.selection.Add(mainPath)
+	pv.selection.Add(readmePath)
+	tt.Frame()
+
+	mainRect, ok := tt.Find("main.go")
+	if !ok {
+		t.Fatalf("main.go not found in grid view")
+	}
+	tt.Press(mainRect.X+10, mainRect.Y+10)
+	tt.Move(mainRect.X+26, mainRect.Y+20)
+	tt.Frame()
+
+	if v.activeNativeDrag == nil {
+		t.Fatalf("expected native drag started from grid card")
+	}
+	gotMulti := v.activeNativeDrag.paths()
+	if len(gotMulti) != 2 || !slices.Contains(gotMulti, mainPath) || !slices.Contains(gotMulti, readmePath) {
+		t.Fatalf("grid multi-select native drag paths = %q, want both main.go and README.md", gotMulti)
+	}
+	v.nativeDragEnded = true
+	v.nativeDragEndedOp = transfer.Copy
+	tt.Release(mainRect.X+26, mainRect.Y+20)
+	tt.Frame()
+	if v.activeNativeDrag != nil {
+		t.Fatalf("expected grid native drag state cleared after copy")
+	}
+}
+
+func TestExternalFileDropIntoWorkspaceSubfolderAndGuards(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	cmdDir := filepath.Join(root, "cmd")
+	emptyDir := filepath.Join(root, "empty")
+	if err := os.MkdirAll(emptyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 外部临时目录（模拟访达/桌面拖入的外部文件）
+	extDir := t.TempDir()
+	ext1 := filepath.Join(extDir, "外部图片 1.png")
+	ext2 := filepath.Join(extDir, "sub_doc.txt")
+	ext3 := filepath.Join(extDir, "grid_pic.png")
+	ext4 := filepath.Join(extDir, "empty_drop.txt")
+	for _, f := range []string{ext1, ext2, ext3, ext4} {
+		if err := os.WriteFile(f, []byte("external-content"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 1. 拖到左侧边栏应被拒绝
+	if homeRect, ok := tt.Find(i18n.T(i18n.LangZH, i18n.Home)); ok {
+		if tt.DragFiles(homeRect.X+12, homeRect.Y+homeRect.H/2) {
+			t.Fatalf("sidebar must not accept external file drops")
+		}
+		tt.DragFilesOut()
+	}
+
+	// 2. 外部文件拖入列表工作区空白处：悬停展示复制提示，松手复制进当前目录且保留源文件
+	mainRect, ok := tt.Find("main.go")
+	if !ok {
+		t.Fatalf("main.go not found")
+	}
+	dropX := mainRect.X + 40
+	dropY := mainRect.Y + 260
+	if !tt.DragFiles(dropX, dropY) {
+		t.Fatalf("expected workspace pane to accept external file drag")
+	}
+	if !tt.HasText("复制") {
+		t.Fatalf("expected copy hint in status bar on external drag over, texts=%v", tt.Texts())
+	}
+	if !tt.DropFiles(dropX, dropY, ext1) {
+		t.Fatalf("expected workspace pane to take dropped external file")
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(ext1); err != nil {
+		t.Fatalf("expected external source file preserved after default copy: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "外部图片 1.png")); err != nil {
+		t.Fatalf("expected external file copied into workspace dir: %v", err)
+	}
+
+	// 3. 再次拖入同名外部文件应触发冲突汇总确认弹窗
+	if !tt.DropFiles(dropX, dropY, ext1) {
+		t.Fatalf("expected conflict drop accepted for conflict resolution")
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if !state.TransferConflict.Open || len(state.TransferConflict.Conflicts) != 1 || state.TransferConflict.Conflicts[0] != "外部图片 1.png" {
+		t.Fatalf("expected conflict modal for external duplicate file, got %+v", state.TransferConflict)
+	}
+	state.CancelTransferConflict()
+	tt.Frame()
+
+	// 4. 列表视图外部文件拖入子文件夹 cmd 行
+	cmdRect, ok := tt.Find("cmd")
+	if !ok {
+		t.Fatalf("cmd folder row not found")
+	}
+	if !tt.DropFiles(cmdRect.X+16, cmdRect.Y+cmdRect.H/2, ext2) {
+		t.Fatalf("expected subfolder row in list view to accept external file drop")
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(cmdDir, "sub_doc.txt")); err != nil {
+		t.Fatalf("expected external file copied into cmd/ via list view: %v", err)
+	}
+
+	// 5. 网格视图外部文件拖入子文件夹 cmd 卡片
+	state.SetViewMode(core.ViewGrid)
+	tt.Frame()
+	cmdCardRect, ok := tt.Find("cmd")
+	if !ok {
+		t.Fatalf("cmd folder card not found in grid view")
+	}
+	if !tt.DropFiles(cmdCardRect.X+10, cmdCardRect.Y+10, ext3) {
+		t.Fatalf("expected subfolder card in grid view to accept external file drop")
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(cmdDir, "grid_pic.png")); err != nil {
+		t.Fatalf("expected external file copied into cmd/ via grid view: %v", err)
+	}
+
+	// 6. 空目录也应支持外部文件拖入
+	state.NavigateCurrent(emptyDir)
+	state.WaitAllAsync()
+	tt.Frame()
+	if !tt.DropFiles(600, 360, ext4) {
+		t.Fatalf("expected empty directory workspace to accept external file drop")
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, err := os.Stat(filepath.Join(emptyDir, "empty_drop.txt")); err != nil {
+		t.Fatalf("expected external file copied into empty directory: %v", err)
+	}
+
+	// 7. 虚拟回收站拒绝外部文件拖入
+	state.NavigateCurrent(platform.VirtualTrashPath)
+	state.WaitAllAsync()
+	tt.Frame()
+	if tt.DragFiles(600, 360) {
+		t.Fatalf("virtual trash must reject external file drops")
 	}
 }

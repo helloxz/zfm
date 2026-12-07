@@ -80,68 +80,14 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 			} else {
 				payload.SinglePath = entry.Path
 			}
-			card.Drag(payload)
-			// card 启用 Drag 后会承接按下事件，因此直接在 card 上转发左键点选、多选、双击与右键选中，
+			v.attachFileDragSource(card, payload, false)
+			// card 启用拖拽后会承接按下事件，统一转发左键点选、多选、双击与右键选中，
 			// 同时保持「拖动不触发点击」的原生语义与 GridView 键盘导航焦点。
-			if card.Clicked() {
-				v.activatePane(slotIdx)
-				mods := card.ClickModifiers()
-				switch {
-				case mods&ui.Cmd != 0:
-					if pv.selection.Has(entry.Path) {
-						pv.selection.Remove(entry.Path)
-					} else {
-						pv.selection.Add(entry.Path)
-					}
-					pane.SelectedRow = i
-				case mods&ui.Shift != 0 && pane.SelectedRow >= 0 && pane.SelectedRow < len(entries):
-					lo, hi := pane.SelectedRow, i
-					if lo > hi {
-						lo, hi = hi, lo
-					}
-					pv.selection.Clear()
-					for k := lo; k <= hi; k++ {
-						pv.selection.Add(entries[k].Path)
-					}
-					pane.SelectedRow = i
-				default:
-					pv.selection.Clear()
-					pv.selection.Add(entry.Path)
-					pane.SelectedRow = i
-				}
-				pv.grid.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
-			}
-			if card.DoubleClicked() {
-				_ = v.state.OpenEntryInPane(slotIdx, entry)
-			}
-			card.HandleInput(func(ev ui.InputEvent) bool {
-				if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
-					if isSplit && !isActive {
-						v.activatePane(slotIdx)
-					}
-					if !pv.selection.Has(entry.Path) {
-						pv.selection.Clear()
-						pv.selection.Add(entry.Path)
-						pane.SelectedRow = i
-						v.focusWorkspace = true
-					}
-				}
-				return false
-			})
+			v.bindEntryPointerInteractions(c, card, pane, pv, slotIdx, i, entry, isSplit, isActive, false)
 		}
 		if entry.IsDir && !pane.IsVirtualTrash() {
-			if payload, ok := ui.DragOver[fileDragPayload](card); ok && canDropIntoDir(payload, entry.Path) {
+			if v.bindDirDropTarget(c, card, pane, 0, entry.Path, entry.Name) {
 				card.Background(pal.AccentSoft).Border(1, pal.AccentBorder).Radius(8)
-				v.activeDropHint = dropHint{
-					Active:   true,
-					DestName: entry.Name,
-					Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
-					SameVol:  isSameVolume(payload.SourceVolKey, pane.VolumeKey),
-				}
-			}
-			if payload, ok := ui.Drop[fileDragPayload](card); ok && canDropIntoDir(payload, entry.Path) {
-				move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
-				v.state.DropTransfer(payload.paths(), 0, entry.Path, move)
 			}
 		}
 		if r := card.Bounds(); r.W > 0 && r.H > 0 {

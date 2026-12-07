@@ -1067,6 +1067,21 @@ func (s *AppState) RefreshCurrent() {
 	s.RefreshVolumesAsync()
 }
 
+// RefreshDir 重新异步读取所有正停留在 dir 目录的面板（用于外部应用移走文件后同步视图）。
+func (s *AppState) RefreshDir(dir string) {
+	clean := platform.CleanPath(dir)
+	if clean == "" {
+		return
+	}
+	for _, tb := range s.Tabs {
+		for _, p := range tb.Panes {
+			if p != nil && platform.CleanPath(p.Path) == clean {
+				s.triggerLoad(p)
+			}
+		}
+	}
+}
+
 // OpenEntry 打开指定文件条目：目录则进入导航，支持内置预览的图片打开内置图片查看器，其余交由系统默认关联程序打开。
 func (s *AppState) OpenEntry(entry fsops.Entry) error {
 	if entry.IsDir {

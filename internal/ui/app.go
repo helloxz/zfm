@@ -3,6 +3,7 @@ package zfmui
 import (
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"zfm/internal/core"
@@ -250,8 +251,14 @@ type AppView struct {
 	lastMenuAppsVer  uint64
 	slots            [2]paneSlot
 	sidebarCollapsed bool
-	focusWorkspace   bool     // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
-	activeDropHint   dropHint // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
+	focusWorkspace          bool               // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
+	activeDropHint          dropHint           // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
+	activeNativeDrag        *fileDragPayload   // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
+	nativeDragEnded         bool               // 标记系统拖拽 Done 已触发（Done 早于消费 DropData 的渲染帧执行）
+	nativeDragEndedOp       transfer.Operation // Done 回调报告的最终原生操作结果
+	nativeDragDroppedInApp  bool               // 标记当前原生拖拽是否已在本应用内落盘，用于区分外部移动刷新
+	lastNativeDropSuggested transfer.Operation // 最近一帧原生拖拽悬停的修饰键建议（Option/Ctrl 复制、Cmd/Shift 移动）
+	disableNativeDrag       bool               // 仅用于无头测试器模拟窗口内 Press/Move/Release 拖拽，生产环境始终为 false
 	tabScroll        ui.ScrollState
 	lastActiveTabID  int
 	pendingTabMenu   tabMenuAction // 标签右键菜单的延迟操作，避免在 Tab 遍历渲染期间原地缩容
@@ -407,6 +414,7 @@ func (v *AppView) View(c *ui.Context) {
 					v.renderToolbar(c, pal, tb, pane, pv)
 					v.activeDropHint = dropHint{}
 					v.renderWorkspaces(c, pal, tb)
+					v.finalizeEndedNativeDrag()
 					v.renderStatusBar(c, pal, tb, pane, pv)
 				})
 		})

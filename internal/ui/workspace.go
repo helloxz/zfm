@@ -125,25 +125,15 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 			wantClose = v.renderPaneHeader(c, pal, pane, pv, slotIdx, isActive)
 		}
 
-		// 内容容器承接跨栏拖拽投放（悬停非文件夹行或空白区时触发整栏落点高亮；子文件夹行作为内层落点优先命中）
+		// 内容容器承接跨栏拖拽投放与外部应用拖入（悬停非文件夹行或空白区时触发整栏落点高亮；子文件夹行作为内层落点优先命中）
 		contentBox := ui.Column(c).
 			Grow(1).
 			MinHeight(0).
 			MinWidth(0).
 			AlignItems(ui.Stretch)
 		if !pane.IsVirtualTrash() {
-			if payload, ok := ui.DragOver[fileDragPayload](contentBox); ok && canDropIntoDir(payload, pane.Path) {
+			if v.bindDirDropTarget(c, contentBox, pane, pane.ID, pane.Path, paneDisplayTitle(pane, v.state.Lang)) {
 				contentBox.Border(2, pal.AccentBorder)
-				v.activeDropHint = dropHint{
-					Active:   true,
-					DestName: paneDisplayTitle(pane, v.state.Lang),
-					Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
-					SameVol:  isSameVolume(payload.SourceVolKey, pane.VolumeKey),
-				}
-			}
-			if payload, ok := ui.Drop[fileDragPayload](contentBox); ok && canDropIntoDir(payload, pane.Path) {
-				move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
-				v.state.DropTransfer(payload.paths(), pane.ID, pane.Path, move)
 			}
 		}
 

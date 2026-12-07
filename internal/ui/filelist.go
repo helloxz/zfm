@@ -61,36 +61,10 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.table.Sort = &pv.sort
 	pv.table.Key = func(row int) any { return entries[row].Path }
 	pv.table.Label = func(row int) string { return entries[row].Name }
-	pv.table.DragRows = func(rows []int) any {
-		if pane.IsVirtualTrash() || pane.RenamingPath != "" || len(rows) == 0 {
-			return nil
-		}
-		paths := make([]string, 0, len(rows))
-		for _, r := range rows {
-			if r >= 0 && r < len(entries) {
-				paths = append(paths, entries[r].Path)
-			}
-		}
-		if len(paths) == 0 {
-			return nil
-		}
-		return fileDragPayload{
-			SourcePaneID: pane.ID,
-			SourceDir:    pane.Path,
-			SourceVolKey: pane.VolumeKey,
-			Paths:        paths,
-		}
-	}
-	pv.table.DragLabel = func(rows []int) string {
-		if len(rows) == 0 {
-			return ""
-		}
-		first := ""
-		if rows[0] >= 0 && rows[0] < len(entries) {
-			first = entries[rows[0]].Name
-		}
-		return formatDragLabel(lang, first, len(rows))
-	}
+	// 列表行统一通过单元格挂接系统原生 DragDataFrom（ListState.DragRows 仅限窗口内拖拽），
+	// 因此显式清空 DragRows/DragLabel，避免复用槽位句柄残留旧回调。
+	pv.table.DragRows = nil
+	pv.table.DragLabel = nil
 	pv.table.CellMenu = func(m *ui.Menu, row, col int) {
 		v.activatePane(slotIdx)
 		if row >= 0 && row < len(entries) && !pv.selection.Has(entries[row].Path) {
@@ -99,6 +73,20 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 			pane.SelectedRow = row
 		}
 		v.buildEntryMenu(m, pane, pv, row)
+	}
+
+	// 多选超过 1 项时复用缓冲一次收集有序路径，单项拖拽走值字段避免每个表格单元堆分配
+	var multiDragPaths []string
+	if !pane.IsVirtualTrash() && pane.RenamingPath == "" && pv.selection.Len() > 1 {
+		pv.dragPathsBuf = pv.dragPathsBuf[:0]
+		for _, e := range entries {
+			if pv.selection.Has(e.Path) {
+				pv.dragPathsBuf = append(pv.dragPathsBuf, e.Path)
+			}
+		}
+		if len(pv.dragPathsBuf) > 1 {
+			multiDragPaths = pv.dragPathsBuf
+		}
 	}
 
 	var cols []ui.TableColumn
@@ -231,21 +219,27 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 			})
 		}
 
-		// 文件夹行支持作为拖拽落点：悬停高亮该行并在底栏提示「移动/复制到 <文件夹>」，松手直接投递
-		if canFolderDrop {
-			if payload, ok := ui.DragOver[fileDragPayload](cellEl); ok && canDropIntoDir(payload, entry.Path) {
-				nextHoverFolder = entry.Path
-				sameVol := isSameVolume(payload.SourceVolKey, pane.VolumeKey)
-				v.activeDropHint = dropHint{
-					Active:   true,
-					DestName: entry.Name,
-					Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
-					SameVol:  sameVol,
-				}
+		// 非回收站且非重命名态：每个单元格挂接原生跨应用拖出与点选/多选/双击交互；
+		// 文件名列直接复用元素快照作为拖拽预览，其余元信息列使用缓存的文件卡片图标避免只截出日期或大小文字。
+		if !pane.IsVirtualTrash() && pane.RenamingPath == "" {
+			payload := fileDragPayload{
+				SourcePaneID: pane.ID,
+				SourceDir:    pane.Path,
+				SourceVolKey: pane.VolumeKey,
 			}
-			if payload, ok := ui.Drop[fileDragPayload](cellEl); ok && canDropIntoDir(payload, entry.Path) {
-				move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
-				v.state.DropTransfer(payload.paths(), 0, entry.Path, move)
+			if multiDragPaths != nil && pv.selection.Has(entry.Path) {
+				payload.Paths = multiDragPaths
+			} else {
+				payload.SinglePath = entry.Path
+			}
+			v.attachFileDragSource(cellEl, payload, cols[col].ID != colIDName)
+			v.bindEntryPointerInteractions(c, cellEl, pane, pv, slotIdx, row, entry, isSplit, isActive, true)
+		}
+
+		// 文件夹行支持作为拖拽落点（含应用内跨栏/子目录与外部应用拖入）：悬停高亮该行并在底栏提示动作
+		if canFolderDrop {
+			if v.bindDirDropTarget(c, cellEl, pane, 0, entry.Path, entry.Name) {
+				nextHoverFolder = entry.Path
 			}
 		}
 	}).Grow(1).MinHeight(0).ContextMenu(func(m *ui.Menu) {
