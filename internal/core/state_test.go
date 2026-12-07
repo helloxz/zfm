@@ -103,6 +103,46 @@ func TestAsyncNavigationHistoryAndFilters(t *testing.T) {
 	}
 }
 
+// TestOpenSidebarInNewTab 验证侧边栏「中键 / Cmd(Ctrl)+点击」的核心动作：
+// 新标签页立即激活并落在目标目录，原标签页留在原目录，侧边栏高亮按路径同步。
+func TestOpenSidebarInNewTab(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(root)
+	entry := SidebarEntry{ID: "sub", Path: sub, LabelKey: i18n.Home, Group: GroupFavorites}
+	s.Favorites = append(s.Favorites, entry)
+	s.WaitAllAsync()
+
+	s.OpenSidebarInNewTab(entry)
+	s.WaitAllAsync()
+
+	if len(s.Tabs) != 2 {
+		t.Fatalf("expected 2 tabs after opening sidebar entry in new tab, got %d", len(s.Tabs))
+	}
+	if s.ActiveTabID != s.Tabs[1].ID {
+		t.Fatalf("expected the new tab to be active")
+	}
+	if got := s.ActiveTab().Active().Path; got != sub {
+		t.Fatalf("expected new tab at %q, got %q", sub, got)
+	}
+	if got := s.Tabs[0].Active().Path; got != root {
+		t.Fatalf("expected the original tab to stay at %q, got %q", root, got)
+	}
+	if s.SidebarSelected != "sub" {
+		t.Fatalf("expected sidebar highlight %q, got %q", "sub", s.SidebarSelected)
+	}
+
+	// 空路径条目必须忽略，避免 NewTab("") 退回当前目录误开标签页
+	s.OpenSidebarInNewTab(SidebarEntry{ID: "empty"})
+	if len(s.Tabs) != 2 {
+		t.Fatalf("empty path should not open a tab, got %d tabs", len(s.Tabs))
+	}
+}
+
 func TestAppStateTabsAndToggles(t *testing.T) {
 	root := t.TempDir()
 	s := NewAppStateWithPath(root)

@@ -678,6 +678,73 @@ func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {
 	}
 }
 
+// TestSidebarOpenInNewTabGestures 覆盖侧边栏「中键点击」与「Cmd/Ctrl+点击」：
+// 两者都新建标签页打开目标目录，左键仍保持当前标签页内的导航行为。
+func TestSidebarOpenInNewTabGestures(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	target := filepath.Join(root, "target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+	// 用受控条目替换真实个人收藏，避免依赖当前机器的 Home/桌面目录
+	state.Favorites = []core.SidebarEntry{
+		{ID: "home", Path: root, LabelKey: i18n.Home, Icon: icons.Home, Group: core.GroupFavorites},
+		{ID: "target", Path: target, LabelKey: i18n.Downloads, Icon: icons.Download, Group: core.GroupFavorites},
+	}
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	label := i18n.T(i18n.LangZH, i18n.Downloads)
+
+	// 左键：不新增标签页，只在当前标签页内导航
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("left click sidebar entry: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.Tabs) != 1 {
+		t.Fatalf("left click should stay in the current tab, got %d tabs", len(state.Tabs))
+	}
+	if got := state.ActivePane().Path; got != target {
+		t.Fatalf("expected active pane at %q, got %q", target, got)
+	}
+
+	// 中键：新建标签页（按下即触发，无需等待抬起）
+	r, ok := tt.Find(label)
+	if !ok {
+		t.Fatalf("find sidebar entry %q", label)
+	}
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	tt.PressButton(2, cx, cy)
+	tt.ReleaseButton(2, cx, cy)
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.Tabs) != 2 {
+		t.Fatalf("middle click should open a new tab, got %d tabs", len(state.Tabs))
+	}
+	if got := state.ActiveTab().Active().Path; got != target {
+		t.Fatalf("expected middle-click tab at %q, got %q", target, got)
+	}
+
+	// Cmd/Ctrl+点击：再新建一个标签页；ui.Cmd 在 macOS 为 Cmd，Windows 为 Ctrl
+	if err := tt.ClickWith(ui.Cmd, label); err != nil {
+		t.Fatalf("cmd/ctrl click sidebar entry: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if len(state.Tabs) != 3 {
+		t.Fatalf("cmd/ctrl click should open a new tab, got %d tabs", len(state.Tabs))
+	}
+	if got := state.ActiveTab().Active().Path; got != target {
+		t.Fatalf("expected cmd/ctrl-click tab at %q, got %q", target, got)
+	}
+}
+
 func TestTabOverflowFixedPlusAndNoNewTabFlicker(t *testing.T) {
 	root, _ := makeSampleDir(t)
 	var dirs []string

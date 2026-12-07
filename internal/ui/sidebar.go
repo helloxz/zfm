@@ -86,14 +86,36 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 						}
 					})
 					if trashBtn.Clicked() {
-						v.state.OpenTrash()
+						if trashBtn.ClickModifiers()&ui.Cmd != 0 {
+							v.state.OpenTrashInNewTab()
+						} else {
+							v.state.OpenTrash()
+						}
 					}
+					bindSidebarNewTabGesture(trashBtn, v.state.OpenTrashInNewTab)
 
 					if iconButton(c.Key("open-settings"), pal, icons.Settings, i18n.T(lang, i18n.Settings), 26, false) {
 						v.state.ToggleSettings()
 					}
 				})
 		})
+}
+
+// bindSidebarNewTabGesture 为非左键入口补充「在新标签页打开」手势：
+// 中键（Button==2）按下即触发，无需等待抬起；返回 false 保证不吞事件，
+// 从而保留按钮按下态高亮，以及可弹出卷已有的右键菜单。
+//
+// 注意：MyGo 未提供 MiddleClicked 查询，中键只能经 HandleInput 按原始
+// 指针事件识别；macOS 的 otherMouseDown 不区分具体附加键，鼠标侧键
+// 也会被归入 Button==2。Cmd/Ctrl+左键由调用方通过 Clicked() 与
+// ClickModifiers() 判定（macOS 为 Cmd，Windows/Linux 为 Ctrl）。
+func bindSidebarNewTabGesture(el ui.Element, open func()) {
+	el.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 2 {
+			open()
+		}
+		return false
+	})
 }
 
 func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title string, entries []core.SidebarEntry) {
@@ -148,8 +170,15 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title 
 				})
 
 				if item.Clicked() {
-					v.state.SelectSidebar(entry)
+					if item.ClickModifiers()&ui.Cmd != 0 {
+						v.state.OpenSidebarInNewTab(entry)
+					} else {
+						v.state.SelectSidebar(entry)
+					}
 				}
+				bindSidebarNewTabGesture(item, func() {
+					v.state.OpenSidebarInNewTab(entry)
+				})
 				continue
 			}
 
@@ -178,7 +207,7 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title 
 			}
 
 			row.Children(func() {
-				navBtn := ui.ButtonBase(c.Key(entry.ID + "-nav")).
+				navBtn := ui.ButtonBase(c.Key(entry.ID+"-nav")).
 					Grow(1).
 					MinWidth(0).
 					Height(30).
@@ -203,8 +232,15 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title 
 					}
 				})
 				if navBtn.Clicked() {
-					v.state.SelectSidebar(entry)
+					if navBtn.ClickModifiers()&ui.Cmd != 0 {
+						v.state.OpenSidebarInNewTab(entry)
+					} else {
+						v.state.SelectSidebar(entry)
+					}
 				}
+				bindSidebarNewTabGesture(navBtn, func() {
+					v.state.OpenSidebarInNewTab(entry)
+				})
 
 				ejectLabel := i18n.T(lang, i18n.EjectVolume) + " " + entry.Label(lang)
 				ejectBtn := ui.ButtonBase(c.Key(entry.ID + "-eject")).

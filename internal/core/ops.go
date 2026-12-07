@@ -671,6 +671,15 @@ func (s *AppState) OpenTrash() {
 	s.OpenTrashExternal()
 }
 
+// OpenTrashInNewTab 在新建标签页中打开系统废纸篓/回收站，语义与 OpenTrash 一致。
+func (s *AppState) OpenTrashInNewTab() {
+	if dir := platform.TrashDir(); dir != "" {
+		s.NewTab(dir)
+		return
+	}
+	s.OpenTrashExternal()
+}
+
 // OpenTrashExternal 调用系统自带文件管理器（macOS 访达 / Windows 资源管理器）打开废纸篓/回收站。
 func (s *AppState) OpenTrashExternal() {
 	lang := s.Lang

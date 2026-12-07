@@ -968,10 +968,20 @@ func (s *AppState) OpenEntry(entry fsops.Entry) error {
 	return platform.OpenDefault(entry.Path)
 }
 
-// SelectSidebar 处理侧边栏点击事件。
+// SelectSidebar 处理侧边栏左键点击事件：在当前激活标签页内导航。
 func (s *AppState) SelectSidebar(entry SidebarEntry) {
 	s.SidebarSelected = entry.ID
 	s.NavigateCurrent(entry.Path)
+}
+
+// OpenSidebarInNewTab 在新建标签页中打开侧边栏条目（中键或 Cmd/Ctrl+左键触发）；
+// 与 SelectSidebar 的差别仅在于落在新标签页，左键默认行为保持不变。
+// 一律新建、不查重：与浏览器“总是再开一个”的直觉一致。
+func (s *AppState) OpenSidebarInNewTab(entry SidebarEntry) {
+	if strings.TrimSpace(entry.Path) == "" {
+		return
+	}
+	s.NewTab(entry.Path)
 }
 
 // StartEditPath 进入当前面板的路径编辑模式。
