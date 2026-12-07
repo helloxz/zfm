@@ -236,8 +236,18 @@ type AppView struct {
 	lastWindowActive bool
 	editorView       editorViewState
 	imageViewerView  imageViewerViewState
+	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。
+	AppVersion string
 	// OnThemeChange 在用户手动切换暗/亮色时触发，供入口层同步系统窗口标题栏按钮外观。
 	OnThemeChange func(mode theme.Mode)
+}
+
+// versionText 返回带 v 前缀的版本号；开发版无版本信息时显示 dev。
+func (v *AppView) versionText() string {
+	if v.AppVersion == "" {
+		return "dev"
+	}
+	return "v" + v.AppVersion
 }
 
 // NewAppView 创建主界面渲染控制器。
@@ -253,7 +263,7 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 }
 
 // HandleCloseCommand 响应原生菜单栏「关闭标签页 (Cmd+W)」：
-// 若内置图片查看器、文本编辑器或设置弹窗处于打开态则优先安全关闭弹窗，否则关闭当前激活标签页。
+// 若内置图片查看器、文本编辑器、关于或设置弹窗处于打开态则优先安全关闭弹窗，否则关闭当前激活标签页。
 func (v *AppView) HandleCloseCommand() {
 	if v.state.ImageViewer.Open {
 		v.closeImageViewer()
@@ -263,6 +273,10 @@ func (v *AppView) HandleCloseCommand() {
 		if !v.editorView.unsavedConfirm {
 			v.requestCloseEditor()
 		}
+		return
+	}
+	if v.state.AboutOpen {
+		v.state.AboutOpen = false
 		return
 	}
 	if v.state.SettingsOpen {
@@ -360,8 +374,9 @@ func (v *AppView) View(c *ui.Context) {
 				})
 		})
 
-	// 模态弹窗覆盖层：设置弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗 + 内置图片查看器弹窗
+	// 模态弹窗覆盖层：设置/关于弹窗 + 永久删除二次确认弹窗 + 内置文本编辑器弹窗 + 内置图片查看器弹窗
 	v.renderSettingsModal(c, pal)
+	v.renderAboutModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
 	v.renderTextEditorModal(c, pal)
 	v.renderImageViewerModal(c, pal)
@@ -470,7 +485,7 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		v.state.ToggleSettings()
 	}
-	if v.state.SettingsOpen || v.state.DeleteConfirmOpen {
+	if v.state.SettingsOpen || v.state.AboutOpen || v.state.DeleteConfirmOpen {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyT) {

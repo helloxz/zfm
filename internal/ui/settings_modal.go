@@ -82,6 +82,44 @@ func (v *AppView) renderSettingsModal(c *ui.Context, pal *theme.Palette) {
 							})
 					})
 				})
+
+				// 底部关于入口：与设置内容用 1px 分割线隔开，点击打开关于弹窗
+				ui.Column(c).
+					Padding(12, 0, 0, 0).
+					BorderWidth(1, 0, 0, 0).
+					BorderColor(pal.Border).
+					Children(func() {
+						btn := ui.ButtonBase(c.Key("open-about")).
+							Height(32).
+							Padding(0, 8).
+							Gap(8).
+							Radius(6).
+							AlignItems(ui.Center).
+							Justify(ui.SpaceBetween).
+							Cursor(ui.CursorPointer).
+							Label(i18n.T(lang, i18n.About))
+
+						fg := pal.TextSecondary
+						if btn.Pressed() {
+							btn.Background(pal.SurfaceActive)
+						} else if btn.Hovered() {
+							btn.Background(pal.SurfaceHover)
+							fg = pal.TextPrimary
+						}
+
+						btn.Children(func() {
+							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+								ui.Icon(c, icons.Get(icons.InfoCircle)).FontSize(14).TextColor(fg)
+								ui.Text(c, i18n.T(lang, i18n.About)).FontSize(12).TextColor(fg).SingleLine()
+								ui.Text(c, v.versionText()).FontSize(11).TextColor(pal.TextMuted).SingleLine()
+							})
+							ui.Icon(c, icons.Get(icons.ChevronRight)).FontSize(13).TextColor(pal.TextMuted)
+						})
+
+						if btn.Clicked() {
+							v.state.OpenAbout()
+						}
+					})
 			})
 	})
 }

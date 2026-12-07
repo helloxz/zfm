@@ -34,6 +34,15 @@ func TestBuildAppMenuBilingualAndChecks(t *testing.T) {
 	if zhTop[0].Submenu[0].Label != "关于 ZFM Dev" {
 		t.Fatalf("zh about label = %q, want 关于 ZFM Dev", zhTop[0].Submenu[0].Label)
 	}
+	if it := zhMenu.ItemByID("menu-about"); it == nil || it.Label != "关于 ZFM Dev" {
+		t.Fatalf("unexpected zh about item: %+v", it)
+	} else {
+		it.Click(nil, nil)
+		if !st.AboutOpen {
+			t.Fatalf("expected menu-about to open the about modal")
+		}
+		st.AboutOpen = false
+	}
 	if it := zhMenu.ItemByID("menu-settings"); it == nil || it.Label != "设置…" {
 		t.Fatalf("unexpected zh settings item: %+v", it)
 	}
@@ -62,6 +71,9 @@ func TestBuildAppMenuBilingualAndChecks(t *testing.T) {
 	}
 	if enTop[0].Submenu[0].Label != "About ZFM Dev" {
 		t.Fatalf("en about label = %q, want About ZFM Dev", enTop[0].Submenu[0].Label)
+	}
+	if it := enMenu.ItemByID("menu-about"); it == nil || it.Label != "About ZFM Dev" {
+		t.Fatalf("unexpected en about item: %+v", it)
 	}
 	if it := enMenu.ItemByID("menu-settings"); it == nil || it.Label != "Settings…" {
 		t.Fatalf("unexpected en settings item: %+v", it)

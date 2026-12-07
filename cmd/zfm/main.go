@@ -31,6 +31,8 @@ func main() {
 	}
 
 	appView := zfmui.NewAppView(state, syncNativeTheme)
+	// 启动时缓存版本号，供设置/关于弹窗在渲染帧零 I/O 读取（打包版取 bundle 版本，开发版为空时显示 dev）
+	appView.AppVersion = mygo.App.Version()
 
 	// 声明本应用支持简体中文与英文，避免 MyGo 宿主默认仅按英文初始化系统菜单与原生对话框
 	mygo.App.SetLanguages("zh-Hans", "en")

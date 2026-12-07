@@ -282,6 +282,7 @@ type AppState struct {
 	ThemeMode    theme.Mode
 	Lang         i18n.Lang
 	SettingsOpen bool
+	AboutOpen    bool
 
 	// M4 文件操作状态：应用内剪贴板、永久删除二次确认弹窗与轻量 Toast 通知
 	Clipboard          ClipboardState
@@ -297,18 +298,18 @@ type AppState struct {
 	HomeDir string
 
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
-	asyncMu            sync.Mutex
-	pending            []loadResult
-	pendingOps         []opResult
-	pendingEditor      []editorAsyncResult
-	pendingImageViewer []imageViewerAsyncResult
+	asyncMu              sync.Mutex
+	pending              []loadResult
+	pendingOps           []opResult
+	pendingEditor        []editorAsyncResult
+	pendingImageViewer   []imageViewerAsyncResult
 	toasts               []ToastNotice
 	volumesLoading       bool
 	openInLoading        bool
 	installedAppsLoading bool
 	onWake               func()
-	onPrefsChange  func()
-	loadGroup      sync.WaitGroup
+	onPrefsChange        func()
+	loadGroup            sync.WaitGroup
 }
 
 // NewAppState 构建默认应用状态，自动探测当前用户主目录与系统卷/盘符。
@@ -865,9 +866,18 @@ func (s *AppState) ToggleTheme(curDark bool) {
 	s.notifyPrefsChange()
 }
 
-// ToggleSettings 打开或关闭设置弹窗。
+// ToggleSettings 打开或关闭设置弹窗；打开设置时关闭关于弹窗，避免两个模态叠加。
 func (s *AppState) ToggleSettings() {
 	s.SettingsOpen = !s.SettingsOpen
+	if s.SettingsOpen {
+		s.AboutOpen = false
+	}
+}
+
+// OpenAbout 打开关于弹窗，并关闭设置弹窗，保证同一时间只显示一个应用级模态。
+func (s *AppState) OpenAbout() {
+	s.SettingsOpen = false
+	s.AboutOpen = true
 }
 
 // triggerLoad 取消该面板上一次未完成的读取任务，并在后台 goroutine 异步扫描新目录。

@@ -27,7 +27,7 @@ func buildAppMenu(appName string, state *core.AppState, appView *zfmui.AppView) 
 	}
 
 	canActOnWorkspace := func() bool {
-		return !state.SettingsOpen && !state.DeleteConfirmOpen && !state.Editor.Open
+		return !state.SettingsOpen && !state.AboutOpen && !state.DeleteConfirmOpen && !state.Editor.Open
 	}
 
 	withAppName := func(k i18n.Key) string {
@@ -38,7 +38,18 @@ func buildAppMenu(appName string, state *core.AppState, appView *zfmui.AppView) 
 		{
 			Label: appName,
 			Submenu: []*mygo.MenuItem{
-				{Label: withAppName(i18n.SysMenuAbout), Role: mygo.RoleAbout},
+				{
+					ID:    "menu-about",
+					Label: withAppName(i18n.SysMenuAbout),
+					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
+						// 编辑器/图片查看器/删除确认优先；设置弹窗则让位给关于弹窗
+						if state.Editor.Open || state.ImageViewer.Open || state.DeleteConfirmOpen {
+							return
+						}
+						state.OpenAbout()
+						state.Wake()
+					},
+				},
 				{
 					ID:          "menu-settings",
 					Label:       i18n.T(lang, i18n.SysMenuSettings),
