@@ -23,10 +23,12 @@ const {
 <div class:list={['relative', className]}>
   <div class="window-shell overflow-hidden rounded-xl sm:rounded-2xl">
     <div class="relative">
-      <div class="pointer-events-none absolute top-3 left-4 z-10 flex gap-2">
-        <span class="size-2.5 rounded-full bg-[#ff5f57]"></span>
-        <span class="size-2.5 rounded-full bg-[#febc2e]"></span>
-        <span class="size-2.5 rounded-full bg-[#28c840]"></span>
+      <!-- 交通灯按截图逻辑坐标系（1120×720：从 14,14 起，直径 12px、间距 8px）以百分比定位，
+           随图片等比缩放；固定 px 会在窄屏偏大且向右下偏移。 -->
+      <div class="pointer-events-none absolute inset-0 z-10" aria-hidden="true">
+        <span class="window-dot window-dot-close"></span>
+        <span class="window-dot window-dot-min"></span>
+        <span class="window-dot window-dot-max"></span>
       </div>
       <div class="shot-dark">
         <Picture
@@ -55,3 +57,33 @@ const {
     </div>
   </div>
 </div>
+
+<style>
+  /*
+    三色点按截图像素坐标换算成百分比，保证任意显示宽度下都与真实 macOS 窗口一致：
+    截图 1120×720；cmd/zfm/main.go TrafficLightPosition = (14,14)；按钮直径 12px、间距 8px。
+    left / width 相对图片宽度，top 相对图片高度（图片本身等比缩放，百分比等价于等比缩放）。
+  */
+  .window-dot {
+    position: absolute;
+    top: 1.9444%; /* 14 / 720 */
+    width: 1.0714%; /* 12 / 1120 */
+    aspect-ratio: 1;
+    border-radius: 50%;
+  }
+
+  .window-dot-close {
+    left: 1.25%; /* 14 / 1120 */
+    background: #ff5f57;
+  }
+
+  .window-dot-min {
+    left: 3.0357%; /* 34 / 1120 */
+    background: #febc2e;
+  }
+
+  .window-dot-max {
+    left: 4.8214%; /* 54 / 1120 */
+    background: #28c840;
+  }
+</style>
