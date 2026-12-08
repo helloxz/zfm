@@ -16,10 +16,6 @@ func showSystemOpenWithDialogPlatform(_ string) error {
 	return fmt.Errorf("system open-with dialog is not supported on this platform")
 }
 
-func openWithAppPlatform(filePath, appPath string) error {
-	return exec.Command(appPath, filePath).Start()
-}
-
 func writeClipboardTextPlatform(text string) error {
 	for _, tool := range [][]string{{"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"}} {
 		if bin, err := exec.LookPath(tool[0]); err == nil {

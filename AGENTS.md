@@ -3,7 +3,7 @@
 ## 1. 项目定位与技术栈
 - **目标**：纯原生渲染的轻量级现代桌面文件管理器（零 WebView、无 CGO）。
 - **框架**：Go + [MyGo](https://mygo.run)（`github.com/egoist/mygo v0.11.0`，纯原生 GPU 渲染 `package ui`：macOS Metal / Windows D3D11）。
-- **平台优先级**：一期优先 macOS，同时保障 Windows 可编译可用；Linux 延后。
+- **平台优先级**：macOS 优先，Windows 与 Linux 同步保障可编译、可打包、可用；Linux 运行依赖 GTK 3（glibc），打包配置见 `mygo.json` 的 `linux` 段，适配计划见 [docs/linux-port-plan.md](docs/linux-port-plan.md)。
 - **详细迭代计划**：见 [docs/phase1-plan.md](docs/phase1-plan.md)。
 
 ## 2. 常用命令
@@ -12,6 +12,8 @@ go tool mygo dev                          # 热重载开发启动（推荐，自
 go tool mygo vet .                        # Go vet + MyGo 原生 UI 生命周期静态检查
 go test -count=1 ./...                    # 运行单测与无头 UI 测试（ui.NewTester）
 GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
+GOOS=linux GOARCH=amd64 go build ./cmd/zfm    # Linux 交叉编译校验（CI 两平台都会跑）
+go tool mygo build -platform linux/amd64     # 打包 deb / rpm / PKGBUILD / tar.gz
 cd website && pnpm dev                    # 官网本地开发（Node ≥22.23.4、pnpm 9.12.2）
 cd website && pnpm build                  # 官网构建，产物在 website/dist（部署到 CF Pages）
 ```
@@ -21,7 +23,7 @@ cd website && pnpm build                  # 官网构建，产物在 website/dis
 - `internal/config/`：配置与数据目录解析（`ResolvePaths`）及轻量用户设置持久化（主题、语言、视图模式、隐藏文件、文件夹置顶、排序，原子写入 `settings.json`）；个人收藏作为有序实体列表独立写入 `bookmarks.json`（带 `version`，损坏时备份为 `.bad`）。
 - `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState` / 异步操作队列），**禁止引入 UI 渲染依赖**。
 - `internal/fsops/`：分批可取消目录扫描、低分配排序过滤、文件增删改查与流式复制/移动。
-- `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、隐藏文件、默认打开）。
+- `internal/platform/`：按 `darwin`/`windows`/`linux` build tag 隔离平台能力（回收站、卷/盘符、目录监听、隐藏文件、默认打开）。新增平台文件时注意收窄 `_other.go` 的 tag，避免同包函数重复定义。
 - `internal/theme/`：暗色/亮色语义色板单例（零帧分配）。
 - `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
 - `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `filelist` / `filegrid` / `context_menu` / `settings_modal` / `confirm_modal` / `widgets` 拆分）。

@@ -338,6 +338,8 @@ const (
 	BookmarkMissing
 	BookmarkAdded
 	BookmarkRemoved
+	// 卷列表：Linux 根卷的展示名（macOS/Windows 由系统提供卷名，无需此键）。
+	RootVolume
 	keyCount
 )
 
@@ -354,6 +356,7 @@ var zhTable = [keyCount]string{
 	Movies:                      "影片",
 	Trash:                       "废纸篓",
 	LocalDisk:                   "本地磁盘",
+	RootVolume:                  "根目录",
 	NewTab:                      "新建标签页",
 	CloseTab:                    "关闭标签页",
 	DuplicateTab:                "复制标签页",
@@ -673,6 +676,7 @@ var enTable = [keyCount]string{
 	Movies:                      "Movies",
 	Trash:                       "Trash",
 	LocalDisk:                   "Local Disk",
+	RootVolume:                  "Root",
 	NewTab:                      "New Tab",
 	CloseTab:                    "Close Tab",
 	DuplicateTab:                "Duplicate Tab",
@@ -980,12 +984,16 @@ var enTable = [keyCount]string{
 }
 
 func init() {
-	applyPlatformStrings(runtime.GOOS == "windows")
+	applyPlatformStrings(runtime.GOOS)
 }
 
-// applyPlatformStrings 按操作系统术语在启动时一次性修正回收站/废纸篓词表，保持渲染帧 O(1) 零分配查表。
-func applyPlatformStrings(isWindows bool) {
-	if isWindows {
+// applyPlatformStrings 按操作系统术语在启动时一次性修正回收站/废纸篓与文件管理器词表，
+// 保持渲染帧 O(1) 零分配查表。
+// darwin 与 windows 两条分支的文案与历史行为逐字一致；linux 使用 freedesktop 通用术语，
+// 避免界面出现「访达」「废纸篓」这类其它平台的专有名词。
+func applyPlatformStrings(goos string) {
+	switch goos {
+	case "windows":
 		zhTable[Trash] = "回收站"
 		zhTable[MenuMoveToTrash] = "移入回收站"
 		zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从回收站恢复。"
@@ -1011,33 +1019,59 @@ func applyPlatformStrings(isWindows bool) {
 		zhTable[PropertiesTitle] = "属性"
 		enTable[MenuProperties] = "Properties"
 		enTable[PropertiesTitle] = "Properties"
-		return
+	case "linux":
+		// freedesktop 术语：Trash / File Manager；不出现 Finder、废纸篓。
+		zhTable[Trash] = "回收站"
+		zhTable[MenuMoveToTrash] = "移入回收站"
+		zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从回收站恢复。"
+		zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从回收站恢复。"
+		zhTable[ToastMovedTrash] = "已将 %s 移入回收站"
+		zhTable[OpenInSystemTrash] = "在文件管理器中打开"
+		zhTable[OpenInFileManager] = "在文件管理器中打开"
+		zhTable[AppFileManager] = "文件管理器"
+		zhTable[EmptyTrashDir] = "回收站为空"
+		zhTable[Movies] = "视频"
+
+		enTable[Trash] = "Trash"
+		enTable[MenuMoveToTrash] = "Move to Trash"
+		enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Trash."
+		enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Trash."
+		enTable[ToastMovedTrash] = "Moved %s to Trash"
+		enTable[OpenInSystemTrash] = "Open in File Manager"
+		enTable[OpenInFileManager] = "Open in File Manager"
+		enTable[AppFileManager] = "File Manager"
+		enTable[EmptyTrashDir] = "Trash is empty"
+		zhTable[MenuProperties] = "属性"
+		zhTable[PropertiesTitle] = "属性"
+		enTable[MenuProperties] = "Properties"
+		enTable[PropertiesTitle] = "Properties"
+	default:
+		// darwin 及其它类 Unix：沿用访达/废纸篓词表。
+		zhTable[Trash] = "废纸篓"
+		zhTable[MenuMoveToTrash] = "移入废纸篓"
+		zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从废纸篓恢复。"
+		zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从废纸篓恢复。"
+		zhTable[ToastMovedTrash] = "已将 %s 移入废纸篓"
+		zhTable[OpenInSystemTrash] = "在访达中打开"
+		zhTable[OpenInFileManager] = "在访达中打开"
+		zhTable[AppFileManager] = "访达"
+		zhTable[EmptyTrashDir] = "废纸篓为空"
+		zhTable[Movies] = "影片"
+
+		enTable[Trash] = "Trash"
+		enTable[MenuMoveToTrash] = "Move to Trash"
+		enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Trash."
+		enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Trash."
+		enTable[ToastMovedTrash] = "Moved %s to Trash"
+		enTable[OpenInSystemTrash] = "Open in Finder"
+		enTable[OpenInFileManager] = "Open in Finder"
+		enTable[AppFileManager] = "Finder"
+		enTable[EmptyTrashDir] = "Trash is empty"
+		zhTable[MenuProperties] = "显示简介"
+		zhTable[PropertiesTitle] = "显示简介"
+		enTable[MenuProperties] = "Get Info"
+		enTable[PropertiesTitle] = "Get Info"
 	}
-
-	zhTable[Trash] = "废纸篓"
-	zhTable[MenuMoveToTrash] = "移入废纸篓"
-	zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从废纸篓恢复。"
-	zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从废纸篓恢复。"
-	zhTable[ToastMovedTrash] = "已将 %s 移入废纸篓"
-	zhTable[OpenInSystemTrash] = "在访达中打开"
-	zhTable[OpenInFileManager] = "在访达中打开"
-	zhTable[AppFileManager] = "访达"
-	zhTable[EmptyTrashDir] = "废纸篓为空"
-	zhTable[Movies] = "影片"
-
-	enTable[Trash] = "Trash"
-	enTable[MenuMoveToTrash] = "Move to Trash"
-	enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Trash."
-	enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Trash."
-	enTable[ToastMovedTrash] = "Moved %s to Trash"
-	enTable[OpenInSystemTrash] = "Open in Finder"
-	enTable[OpenInFileManager] = "Open in Finder"
-	enTable[AppFileManager] = "Finder"
-	enTable[EmptyTrashDir] = "Trash is empty"
-	zhTable[MenuProperties] = "显示简介"
-	zhTable[PropertiesTitle] = "显示简介"
-	enTable[MenuProperties] = "Get Info"
-	enTable[PropertiesTitle] = "Get Info"
 }
 
 // T 返回指定语言和键对应的静态文案。

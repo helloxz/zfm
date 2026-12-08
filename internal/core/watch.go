@@ -66,7 +66,8 @@ type watchRefreshEvent struct {
 	removed bool
 }
 
-// StartDirWatch 启动当前可见面板的单层操作系统目录监听（macOS kqueue / Windows ReadDirectoryChangesW）。
+// StartDirWatch 启动当前可见面板的单层操作系统目录监听
+// （macOS kqueue / Windows ReadDirectoryChangesW / Linux inotify）。
 // 仅监听当前激活标签页的可见面板（单栏 1 个、双栏最多 2 个），绝不递归子目录；
 // 入口层在窗口挂载后调用，退出时调用 Close 释放句柄与 goroutine。
 func (s *AppState) StartDirWatch() error {

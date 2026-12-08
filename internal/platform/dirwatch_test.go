@@ -9,8 +9,8 @@ import (
 )
 
 func TestDirWatcherCreateDeleteRenameAndSwitch(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("directory watcher only active on darwin/windows")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("directory watcher only active on darwin/windows/linux")
 	}
 
 	dirA := t.TempDir()

@@ -627,10 +627,16 @@ func (s *AppState) RefreshOpenInTargetsAsync() {
 func (s *AppState) applyVolumes(vols []platform.Volume) {
 	locs := make([]SidebarEntry, 0, len(vols))
 	for _, v := range vols {
+		labelKey := i18n.LocalDisk
+		// Linux 根卷由平台留空 Name（无卷标），此处回退到本地化的「根目录 / Root」，
+		// 避免在英文界面里出现硬编码中文；macOS/Windows 的卷名由系统提供，不受影响。
+		if v.Name == "" && filepath.Clean(v.Path) == platform.RootDir() {
+			labelKey = i18n.RootVolume
+		}
 		locs = append(locs, SidebarEntry{
 			ID:          v.ID,
 			Path:        v.Path,
-			LabelKey:    i18n.LocalDisk,
+			LabelKey:    labelKey,
 			CustomLabel: v.Name,
 			Icon:        icons.HardDrive,
 			Group:       GroupLocations,

@@ -24,5 +24,12 @@
         }
       ]
     }
+  },
+  "linux": {
+    "maintainer": "xiaoz <xiaoz93@outlook.com>",
+    "comment": "轻量、原生、零 WebView 的桌面文件管理器",
+    "categories": ["FileManager", "Utility"],
+    "webview": false,
+    "command": "zfm"
   }
 }

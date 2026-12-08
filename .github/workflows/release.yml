@@ -31,6 +31,11 @@ jobs:
       - name: Vet
         run: go tool mygo vet .
 
+      # Linux 目录监听/卷枚举等平台实现按 build tag 隔离，macOS 上的 vet 看不到。
+      # 这里做一次交叉编译，避免 tag 写错只在 Linux 上炸。
+      - name: Cross-compile check (Linux)
+        run: GOOS=linux GOARCH=amd64 go build ./...
+
       - name: Check update signing key
         shell: bash
         env:
@@ -72,6 +77,11 @@ jobs:
 
       - name: Vet
         run: go tool mygo vet .
+
+      # 同上：在 Windows 上交叉编译一次 Linux，尽早发现 build tag 问题。
+      - name: Cross-compile check (Linux)
+        shell: bash
+        run: GOOS=linux GOARCH=amd64 go build ./...
 
       - name: Check update signing key
         shell: bash
@@ -116,9 +126,62 @@ jobs:
             dist/windows-amd64/install.ps1
           if-no-files-found: error
 
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet
+        run: go tool mygo vet .
+
+      - name: Check update signing key
+        shell: bash
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::缺少 MYGO_UPDATER_PRIVATE_KEY，无法生成自动更新文件"
+            exit 1
+          fi
+
+      - name: Build packages and update files
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          go tool mygo build -platform "linux/${{ matrix.arch }}" -version "${GITHUB_REF_NAME}"
+          dir="dist/linux-${{ matrix.arch }}"
+          test -f "$dir/update-linux-${{ matrix.arch }}.json"
+          # 发布任务会把各架构 artifact 合并到同一目录：PKGBUILD 内容随架构不同，
+          # 这里加架构后缀避免互相覆盖；install.sh 各架构完全一致，只保留 amd64 的一份。
+          mv "$dir/PKGBUILD" "$dir/PKGBUILD-${{ matrix.arch }}"
+          if [ "${{ matrix.arch }}" != "amd64" ]; then rm -f "$dir/install.sh"; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            dist/linux-${{ matrix.arch }}/*.deb
+            dist/linux-${{ matrix.arch }}/*.rpm
+            dist/linux-${{ matrix.arch }}/*.tar.gz
+            dist/linux-${{ matrix.arch }}/PKGBUILD-*
+            dist/linux-${{ matrix.arch }}/install.sh
+            dist/linux-${{ matrix.arch }}/update-*.json
+            dist/linux-${{ matrix.arch }}/*.delta
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [macos, windows]
+    needs: [macos, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write

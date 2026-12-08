@@ -2547,6 +2547,46 @@ func TestTabTitleIconAndTooltipForVolumeRoot(t *testing.T) {
 	}
 }
 
+// TestTabTitleForVolumeRootWithoutName 验证没有系统卷名的根卷（Linux "/"）在标签上
+// 显示本地化的「根目录 / Root」，而面包屑与 Tooltip 仍保留真实路径。
+func TestTabTitleForVolumeRootWithoutName(t *testing.T) {
+	root := platform.RootDir()
+	if filepath.VolumeName(root) != "" {
+		// Windows 的 C:\ 在没有卷名缓存时会回退成 "C:"，不属于本用例覆盖的「类 Unix 根」分支。
+		t.Skip("root volume has a drive letter on this platform")
+	}
+	platform.SetVolumesHandler(func() []platform.Volume {
+		return []platform.Volume{{ID: "vol-root", Path: root}}
+	})
+	platform.Volumes()
+	defer func() {
+		platform.SetVolumesHandler(nil)
+		// 刷新回真实卷名缓存，避免影响其它用例。
+		platform.Volumes()
+	}()
+
+	pane := core.NewPaneState(1, root)
+	for _, lang := range []i18n.Lang{i18n.LangZH, i18n.LangEN} {
+		want := i18n.T(lang, i18n.RootVolume)
+		if got := paneDisplayTitle(pane, lang); got != want {
+			t.Fatalf("root tab title (lang=%d) = %q, want %q", lang, got, want)
+		}
+	}
+	if got := paneDisplayTitle(pane, i18n.LangZH); got == string(filepath.Separator) {
+		t.Fatal("root tab title must not fall back to the bare separator")
+	}
+
+	// 面包屑与 Tooltip 不受影响，仍指向真实路径。
+	tb := &core.Tab{Panes: []*core.PaneState{pane}, ActivePane: 0}
+	if got := tabTooltip(tb); got != root {
+		t.Fatalf("tab tooltip = %q, want %q", got, root)
+	}
+	crumbs := pane.Breadcrumbs()
+	if len(crumbs) == 0 || crumbs[0].Path != root {
+		t.Fatalf("breadcrumb root = %#v, want path %q", crumbs, root)
+	}
+}
+
 // TestManualRefreshRendersSuccessToast 验证手动刷新结束后界面出现「刷新完成」轻量提示，
 // 与工具栏刷新按钮 / 右键菜单 / Cmd+R 共用的核心入口保持一致。
 func TestManualRefreshRendersSuccessToast(t *testing.T) {

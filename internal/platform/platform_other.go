@@ -3,7 +3,6 @@
 package platform
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,14 +16,9 @@ func RootDir() string {
 	return "/"
 }
 
-// listVolumesPlatform 返回基础根卷。
-func listVolumesPlatform() []Volume {
-	return []Volume{{ID: "vol-root", Name: "/", Path: "/"}}
-}
-
-func ejectVolumePlatform(path string) error {
-	return fmt.Errorf("eject volume is not supported on this platform: %s", path)
-}
+// listVolumesPlatform / ejectVolumePlatform 由各平台文件提供：
+// darwin 在 platform_darwin.go，windows 在 platform_windows.go，linux 在 volumes_linux.go，
+// 其它类 Unix 在 volumes_other.go。
 
 // IsHidden 判断是否以 "." 开头。
 func IsHidden(name, _ string) bool {

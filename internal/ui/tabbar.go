@@ -210,7 +210,14 @@ func paneDisplayTitle(pane *core.PaneState, lang i18n.Lang) string {
 	if pane.IsTrash() {
 		return i18n.T(lang, i18n.Trash)
 	}
-	return pane.DisplayName()
+	name := pane.DisplayName()
+	// Linux 根卷没有系统卷名，DisplayName 会退化成裸分隔符；这里统一显示本地化的
+	// 「根目录 / Root」，与侧边栏「位置与设备」保持同一口径。macOS/Windows 的卷根
+	// 总有卷名，不会走到这个分支；面包屑与 Tooltip 仍保留真实路径。
+	if isVolumeRoot(pane) && name == string(filepath.Separator) {
+		return i18n.T(lang, i18n.RootVolume)
+	}
+	return name
 }
 
 func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {

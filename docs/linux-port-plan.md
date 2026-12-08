@@ -1,6 +1,6 @@
 # ZFM Linux 适配实施计划
 
-> **状态**：计划稿（待评审，尚未改动代码）
+> **状态**：P0 与 P1-a~d 已实施并通过本机校验（编译、vet、单测、交叉编译、打包自检）；真机验收与官网下载页待完成，详见第十节实施记录
 > **目标平台**：Linux x86_64 / arm64（glibc），与现有 macOS / Windows 并存
 > **范围内**：P0 打包与发布；P1 四项能力（目录监听 / 打开方式 / 平台术语 / 卷枚举）
 > **范围外**：接管 `inode/directory`、回收站跨卷聚合、根目录用途文案、OCR 等（见「不做的事」）
@@ -72,9 +72,10 @@
 
 | 文件 | build tag | 职责 |
 | --- | --- | --- |
-| `internal/platform/dirwatch_linux.go` | `linux` | inotify 单层监听：`DirWatcher` / `NewDirWatcher` / `SetPaths` / `Close` |
-| `internal/platform/dirwatch_linux_test.go` | `linux` | 真跑创建/改名/删除与目录被删事件 |
+| `internal/platform/dirwatch_linux.go` | `linux` | inotify 单层监听：`DirWatcher` / `NewDirWatcher` / `SetPaths` / `Close`（既有 `dirwatch_test.go` 放开 Linux 后覆盖真跑用例） |
 | `internal/platform/openwith_open_linux.go` | `linux` | `.desktop` 启动：`gio launch`，回退纯 Go 解析 `Exec=` |
+| `internal/platform/desktop_entry.go` | 无 | **纯函数**：解析 desktop entry 的 `Exec=` 与字段码展开（任何平台可单测） |
+| `internal/platform/desktop_entry_test.go` | 无 | Exec 行解析、引号/转义、`%f/%F/%u/%U/%%` 展开用例 |
 | `internal/platform/openwith_open_other.go` | `!darwin && !windows && !linux` | 原 `openWithAppPlatform`（`exec.Command`） |
 | `internal/platform/volumes_other.go` | `!darwin && !windows && !linux` | 原实现：仅返回根卷 `/` |
 | `internal/platform/volumes_linux.go` | `linux` | 读 `/proc/self/mounts`、label 反查、`Ejectable` 判定、弹出 |
@@ -90,8 +91,9 @@
 | `internal/platform/dirwatch_test.go` | Skip 条件加入 `linux`，让既有用例在 Linux 真机跑 |
 | `internal/platform/openwith_other.go` | 只保留系统弹窗、剪贴板、应用枚举；`openWithAppPlatform` 移出 |
 | `internal/platform/platform_other.go` | 仅删除 `listVolumesPlatform` / `ejectVolumePlatform`，其余（含 `VolumeKey`）原样 |
-| `internal/i18n/i18n.go` | `applyPlatformStrings(goos string)` 三态；新增 Linux 分支 |
+| `internal/i18n/i18n.go` | `applyPlatformStrings(goos string)` 三态；新增 Linux 分支与 `RootVolume` 词条 |
 | `internal/i18n/i18n_test.go` | 更新调用签名；补 Linux 断言与「三平台互不影响」用例 |
+| `internal/core/state.go` | 根卷 `Name` 为空时回退到 `i18n.RootVolume`（仅 Linux 触发） |
 | `internal/ui/context_menu.go` | `buildOpenWithMenu` 的「其他…」在 Linux 隐藏 |
 
 ### 修改（配置 / CI / 文档）
@@ -120,7 +122,7 @@
 
 ```json
 "linux": {
-  "maintainer": "<发布者姓名> <发布者邮箱>",
+  "maintainer": "xiaoz <xiaoz93@outlook.com>",
   "comment": "轻量、原生、零 WebView 的桌面文件管理器",
   "categories": ["FileManager", "Utility"],
   "webview": false,
@@ -160,8 +162,8 @@
 
 **测试**
 
-- `dirwatch_test.go` 放开 Linux 后应直接通过（建/删/改名/切换目录/目录被删）。
-- `dirwatch_linux_test.go` 补充：inotify 实例创建失败时返回错误、`Close` 重复调用安全。
+- `dirwatch_test.go` 的跳过条件已放开 Linux，在 Linux 真机上会直接跑「建/删/改名/切换目录/目录被删」用例。
+- 该用例只依赖标准库与临时目录，不引入额外测试文件。
 
 **验收**
 
@@ -237,14 +239,14 @@
 3. `volumes_linux.go`：
    - 读 `/proc/self/mounts` → `parseProcMounts`；
    - 名称：`/dev/disk/by-label/*` 反查设备得到 label，失败回退挂载点 `filepath.Base`；
-   - `Ejectable`：挂载点在 `/media/$USER|/run/media/$USER|/mnt` 下，或 `/sys/class/block/<parent>/removable == 1`；
-   - `ejectVolumePlatform`：`udisksctl unmount -b <dev>`（必要时 `power-off`），回退 `gio mount -e <mountpoint>`；启动时探测 `udisksctl` 是否存在，不存在则对应卷 `Ejectable=false`（按钮不显示，而不是点了报错）。
+   - `Ejectable`：挂载点在 `/media/$USER|/run/media/$USER|/mnt` 下，且系统存在可用的卸载工具（`udisksctl` 或 `gio`）时才为 true；
+   - `ejectVolumePlatform`：`udisksctl unmount -b <dev>`，回退 `gio mount -e <mountpoint>`；两者都不存在时按钮不显示，而不是点了报错。
 4. 不改 `Volumes()`、`rememberVolumeNames`、`VolumeNameForPath`、`Volume` 结构体。
 
 **测试**
 
 - `volumes_parse_test.go`：固定 mounts 文本（含转义、伪 fs、bind mount 重复、无 label）→ 断言结果与顺序；该文件**无 tag**，macOS/Windows CI 也会跑。
-- `volumes_linux_test.go`：弹出命令选择（udisksctl 存在/不存在）、label 回退。
+- `volumes_linux_test.go`：根卷存在且绝对路径、无设备时弹出报错、`/proc/self/mounts` 可读时可找到根卷。
 
 **验收**
 
@@ -274,6 +276,8 @@ rpm -qip /tmp/zfm-dist/linux-amd64/zfm-*1.x86_64.rpm   # 有 rpm 时
 ```
 
 **Linux CI 环境**：`sudo apt-get update && sudo apt-get install -y libgtk-3-0 libgtk-3-0t64 fonts-noto-cjk`（`ui.NewTester` 需要 Pango/fontconfig，但不需要显示器；若遇到初始化失败再加 `xvfb-run`）。
+
+**当前 CI 的实际取舍**：`.github/workflows/release.yml` 的 Linux job 只做 `go tool mygo vet .` + 打包（以及 macOS/Windows job 上的 `GOOS=linux go build ./...` 交叉校验）。`go test ./...` 需要 GTK/Pango 运行库，首次接入有失败风险，建议在独立的 Linux CI 工作流里开启并稳定后再并回发布流水线。
 
 **真机验收清单**
 
@@ -331,10 +335,47 @@ rpm -qip /tmp/zfm-dist/linux-amd64/zfm-*1.x86_64.rpm   # 有 rpm 时
 
 ---
 
-## 九、待确认事项
+## 九、已确认决策
 
-1. **根卷显示名**：本期保持 `/`（与「不改变真实名称」原则一致），是否改为「系统盘 / System」？
-2. **弹出能力**：是否接受「探测不到 `udisksctl` 就隐藏按钮」的降级策略？
-3. **发布方式**：Linux 首版是随 `v0.4.0` 一起发，还是单独打 tag？
-4. **真机环境**：是否已有可用的 Linux 机器/虚拟机（发行版、桌面环境、X11/Wayland）？这决定联调排期。
-5. **官网改动**：与发版同 PR，还是独立 PR？
+1. **根卷显示名**：显示为「根目录」（英文 `Root`）。实现方式：Linux 的根卷 `Volume.Name` 留空，由 `core.applyVolumes` 在「名字为空且路径为根」时使用新增的 i18n 键 `RootVolume`，这样中英文界面都正确，不写入硬编码中文。
+2. **弹出降级**：接受「探测不到 `udisksctl` 就隐藏按钮」；不做事后报错提示。
+3. **发布节奏**：由发布流程决定，本文档只保证产物命名与官网契约一致（见第七节），不锁定版本号或 tag 策略。
+
+**剩余前置条件**
+
+- 真机环境：需要一台 Linux（发行版、桌面环境、X11/Wayland 任一组合）用于第六节的真机验收；没有真机时只能完成交叉编译与单测验证。
+- 工作区顺序：个人收藏相关改动当前未提交（`i18n.go`、`context_menu.go` 等），本计划在其之上实施，先落地收藏功能可减少合并冲突。
+
+---
+
+## 十、实施记录
+
+### 已完成的改动
+
+| 阶段 | 落地内容 |
+| --- | --- |
+| P0 | `mygo.json` 新增 `linux` 段（`webview:false`、`FileManager` 分类、`command:zfm`、维护者）；`release.yml` 新增 Linux 矩阵 job（amd64/arm64），macOS/Windows job 各加一步 `GOOS=linux go build ./...` 交叉校验 |
+| P1-a | `dirwatch_linux.go`（inotify + 唤醒管道 + `Poll`）；`dirwatch_other.go` tag 收窄；`dirwatch_test.go` 放开 Linux |
+| P1-b | `openwith_other.go` 拆分；`openwith_open_linux.go`（`gio launch` + `Exec=` 回退）；`desktop_entry.go` 纯解析；UI 在 Linux 隐藏「其他…」 |
+| P1-c | `applyPlatformStrings` 三态；Linux 词表；新增 `RootVolume` 键；`core.applyVolumes` 在根卷名称为空时回退本地化文案 |
+| P1-d | `volumes_parse.go`（纯函数，无 tag）；`volumes_linux.go`（挂载表 + by-label + 弹出）；`volumes_other.go` 承接其余类 Unix |
+| 文档 | `README.md`、`docs/phase1-plan.md`、`AGENTS.md`、本计划 |
+
+### 本机校验结果（macOS 主机）
+
+| 校验项 | 结果 |
+| --- | --- |
+| `go build ./...` | 通过 |
+| `go test -count=1 ./...` | 全绿（含 platform / i18n / core / ui） |
+| `go tool mygo vet .` | 通过 |
+| `GOOS=linux GOARCH=amd64/arm64 go build ./...` | 通过 |
+| `darwin/arm64`、`windows/amd64`、`freebsd/amd64` 交叉编译 | 通过（build tag 收窄未误伤其他平台） |
+| `GOOS=linux go vet ./...` 与 Linux 测试包编译 | 通过 |
+| `go tool mygo build -platform linux/amd64` | 产出 `.deb` / `.rpm` / `PKGBUILD` / `.tar.gz` / `install.sh`；deb `Depends` 仅剩 GTK；`.desktop` 含 `Comment`、`Categories=FileManager;Utility;`、`StartupWMClass=zfm`；`PKGBUILD` 为 `depends=('gtk3')`；`install.sh` 的 `command_names='zfm'` |
+
+### 仍需完成
+
+1. **Linux 真机验收**：第六节的 12 项检查（Wayland/X11、IME、HiDPI、插拔 U 盘、拖拽、打开方式等）必须在一台 Linux 机器上完成，本机无法替代。
+2. **官网下载页**：`release.ts` / `types.ts` / `DownloadDialog.astro` / `HomePage.astro` / `zh.ts` / `en.ts`。建议与首次 Linux 发布同一批提交，避免页面上出现指向不存在产物的链接。
+3. **Linux 单测 CI**（可选）：在独立工作流中安装 GTK/Pango 运行库后跑 `go test ./...`，稳定后再并入发布流水线。
+4. **Windows / macOS 回归冒烟**：目录自动刷新、卷/盘符列表、打开方式子菜单三项人工确认一次。

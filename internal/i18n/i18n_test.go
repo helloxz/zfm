@@ -6,9 +6,9 @@ import (
 )
 
 func TestPlatformTrashTerminology(t *testing.T) {
-	defer applyPlatformStrings(runtime.GOOS == "windows")
+	defer applyPlatformStrings(runtime.GOOS)
 
-	applyPlatformStrings(true)
+	applyPlatformStrings("windows")
 	if got := T(LangZH, Trash); got != "回收站" {
 		t.Fatalf("windows zh Trash = %q, want 回收站", got)
 	}
@@ -31,7 +31,7 @@ func TestPlatformTrashTerminology(t *testing.T) {
 		t.Fatalf("windows zh EmptyTrashDir = %q, want 回收站为空", got)
 	}
 
-	applyPlatformStrings(false)
+	applyPlatformStrings("darwin")
 	if got := T(LangZH, Trash); got != "废纸篓" {
 		t.Fatalf("darwin zh Trash = %q, want 废纸篓", got)
 	}
@@ -52,5 +52,60 @@ func TestPlatformTrashTerminology(t *testing.T) {
 	}
 	if got := T(LangZH, EmptyTrashDir); got != "废纸篓为空" {
 		t.Fatalf("darwin zh EmptyTrashDir = %q, want 废纸篓为空", got)
+	}
+}
+
+// TestPlatformLinuxTerminology 覆盖 Linux 的 freedesktop 术语，并确认不会串用 macOS 的「访达/废纸篓」。
+func TestPlatformLinuxTerminology(t *testing.T) {
+	defer applyPlatformStrings(runtime.GOOS)
+
+	// 先切成 macOS 词表，再切到 Linux，验证 Linux 分支会覆盖掉访达相关文案。
+	applyPlatformStrings("darwin")
+	applyPlatformStrings("linux")
+
+	cases := []struct {
+		lang Lang
+		key  Key
+		want string
+	}{
+		{LangZH, Trash, "回收站"},
+		{LangEN, Trash, "Trash"},
+		{LangZH, MenuMoveToTrash, "移入回收站"},
+		{LangEN, MenuMoveToTrash, "Move to Trash"},
+		{LangZH, ConfirmDeleteSingle, "将被彻底删除，且无法从回收站恢复。"},
+		{LangZH, ToastMovedTrash, "已将 %s 移入回收站"},
+		{LangZH, OpenInSystemTrash, "在文件管理器中打开"},
+		{LangEN, OpenInSystemTrash, "Open in File Manager"},
+		{LangZH, OpenInFileManager, "在文件管理器中打开"},
+		{LangZH, AppFileManager, "文件管理器"},
+		{LangEN, AppFileManager, "File Manager"},
+		{LangZH, EmptyTrashDir, "回收站为空"},
+		{LangZH, MenuProperties, "属性"},
+		{LangEN, MenuProperties, "Properties"},
+		{LangZH, Movies, "视频"},
+	}
+	for _, c := range cases {
+		if got := T(c.lang, c.key); got != c.want {
+			t.Fatalf("linux lang=%d key=%d = %q, want %q", c.lang, c.key, got, c.want)
+		}
+	}
+
+	// 再切回 macOS，确认 Linux 分支没有留下残留。
+	applyPlatformStrings("darwin")
+	if got := T(LangZH, Trash); got != "废纸篓" {
+		t.Fatalf("after switching back to darwin, zh Trash = %q, want 废纸篓", got)
+	}
+	if got := T(LangEN, Trash); got != "Trash" {
+		t.Fatalf("after switching back to darwin, en Trash = %q, want Trash", got)
+	}
+}
+
+// TestRootVolumeLabel 校验 Linux 根卷的展示名键在中英文下都存在。
+func TestRootVolumeLabel(t *testing.T) {
+	if got := T(LangZH, RootVolume); got != "根目录" {
+		t.Fatalf("zh RootVolume = %q, want 根目录", got)
+	}
+	if got := T(LangEN, RootVolume); got != "Root" {
+		t.Fatalf("en RootVolume = %q, want Root", got)
 	}
 }

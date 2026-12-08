@@ -2,6 +2,8 @@
 
 ZFM 是一款原生、简洁、零 WebView 的桌面文件管理器：基于 [MyGo](https://mygo.run) 框架编写，界面由原生 GPU 直接绘制，没有 Electron，也没有 WebView2，内置图片查看器和文本编辑功能。
 
+支持 macOS 13+、Windows 10/11 与 Linux（x64 / arm64，运行需要 GTK 3）。
+
 ## 功能特点
 
 - **零 WebView**：没有 Electron，也没有 WebView2，启动更快，使用更流畅。
@@ -35,11 +37,11 @@ macOS 支持 OCR 识别：
 
 ## 快捷键
 
-macOS 使用 `⌘`，Windows 使用 `Ctrl`。
+macOS 使用 `⌘`，Windows / Linux 使用 `Ctrl`。
 
 ### 文件浏览
 
-| 操作 | macOS | Windows |
+| 操作 | macOS | Windows / Linux |
 | --- | --- | --- |
 | 新建标签页 | `⌘ T` | `Ctrl T` |
 | 关闭标签页 | `⌘ W` | `Ctrl W` |
