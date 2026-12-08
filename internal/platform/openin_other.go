@@ -9,12 +9,11 @@ import (
 
 func detectOpenInTargetsPlatform() []OpenInTarget {
 	targets := DefaultOpenInTargets()
-	if _, err := exec.LookPath("code"); err == nil {
+	// 仅凭 PATH 命中不足以判定已安装：卸载后残留的软链会在 lookPathExecutable 内被过滤。
+	if lookPathExecutable("code") != "" {
 		targets = append(targets, OpenTargetVSCode)
 	}
-	if _, err := exec.LookPath("zed"); err == nil {
-		targets = append(targets, OpenTargetZed)
-	} else if _, err := exec.LookPath("zeditor"); err == nil {
+	if lookPathExecutable("zed", "zeditor") != "" {
 		targets = append(targets, OpenTargetZed)
 	}
 	return targets

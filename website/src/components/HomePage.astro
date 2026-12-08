@@ -1,0 +1,279 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import WindowShot from '../components/WindowShot.astro';
+import DownloadDialog from '../components/DownloadDialog.astro';
+import { RELEASE } from '../lib/release';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { SITE } from '../lib/site';
+
+import listDark from '../assets/shots/list-dark.png';
+import listLight from '../assets/shots/list-light.png';
+import gridDark from '../assets/shots/grid-dark.png';
+import gridLight from '../assets/shots/grid-light.png';
+import splitDark from '../assets/shots/split-dark.png';
+import splitLight from '../assets/shots/split-light.png';
+import editorDark from '../assets/shots/editor-dark.png';
+import editorLight from '../assets/shots/editor-light.png';
+import ocrDark from '../assets/shots/ocr-dark.png';
+import ocrLight from '../assets/shots/ocr-light.png';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const home = copy.home;
+
+const shots = [
+  { dark: gridDark, light: gridLight },
+  { dark: splitDark, light: splitLight },
+  { dark: editorDark, light: editorLight },
+  { dark: ocrDark, light: ocrLight },
+];
+
+const structuredData = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'SoftwareApplication',
+      name: 'ZFM',
+      applicationCategory: 'UtilitiesApplication',
+      operatingSystem: home.structured.os,
+      inLanguage: copy.htmlLang,
+      description: home.metaDescription,
+      url: SITE.url,
+      downloadUrl: SITE.releases,
+      softwareVersion: RELEASE.version,
+      license: SITE.licenseUrl,
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'CNY' },
+    },
+    {
+      '@type': 'FAQPage',
+      inLanguage: copy.htmlLang,
+      mainEntity: home.faq.items.map((item) => ({
+        '@type': 'Question',
+        name: item.q,
+        acceptedAnswer: { '@type': 'Answer', text: item.a },
+      })),
+    },
+  ],
+};
+---
+
+<BaseLayout lang={lang} title={home.metaTitle} description={home.metaDescription} structuredData={structuredData}>
+  <!-- 首屏 -->
+  <section class="relative overflow-hidden">
+    <div class="bg-grid pointer-events-none absolute inset-0 -top-24" aria-hidden="true"></div>
+    <div
+      class="pointer-events-none absolute top-0 left-1/2 -z-10 h-[420px] w-[820px] -translate-x-1/2 rounded-full bg-[var(--hero-glow)] blur-[120px]"
+      aria-hidden="true"
+    >
+    </div>
+
+    <div class="relative mx-auto max-w-6xl px-5 pt-16 pb-8 sm:pt-24">
+      <div class="mx-auto max-w-4xl text-center">
+        <h1 class="mt-2 text-[40px] leading-[1.1] font-semibold tracking-[-0.035em] sm:text-[56px] lg:text-[68px]">
+          {home.hero.title1}<br />
+          <span class="hero-gradient">
+            {home.hero.title2a}{lang === 'en' ? ' ' : ''}<br class="sm:hidden" />{home.hero.title2b}
+          </span>
+        </h1>
+
+        <p class="mx-auto mt-6 max-w-3xl text-[15px] leading-7 text-muted sm:text-lg sm:leading-8">
+          {home.hero.subtitle1}<br />
+          {home.hero.subtitle2}
+        </p>
+
+        <div id="download" class="mt-9 flex scroll-mt-28 flex-col gap-3 sm:flex-row sm:justify-center">
+          <button type="button" data-download-trigger="windows" class="btn btn-primary sm:min-w-[200px]">
+            <Icon name="brand-windows" class="size-[18px]" />
+            {home.hero.downloadWindows}
+          </button>
+          <button type="button" data-download-trigger="macos" class="btn btn-secondary sm:min-w-[200px]">
+            <Icon name="brand-apple" class="size-[18px]" />
+            {home.hero.downloadMacos}
+          </button>
+          <span class="btn btn-disabled sm:min-w-[170px]" aria-disabled="true" title={home.hero.linuxSoon}>
+            <Icon name="brand-ubuntu" class="size-[18px]" />
+            {home.hero.linux}
+            <span class="rounded-md bg-surface-3 px-1.5 py-0.5 text-[10px] text-subtle">
+              {home.hero.linuxSoon}
+            </span>
+          </span>
+        </div>
+
+        <p class="mt-5 text-xs text-subtle">
+          <span class="whitespace-nowrap">v{RELEASE.version}</span>{' · '}
+          <span class="whitespace-nowrap">{home.hero.size}</span>{' · '}
+          <span class="whitespace-nowrap">{home.hero.platforms}</span>{' · '}
+          <span class="whitespace-nowrap">{home.hero.free}</span>
+        </p>
+
+        <noscript>
+          <p class="mt-3 text-xs text-subtle">
+            {home.hero.noscriptBefore}
+            <a
+              href={SITE.releases}
+              target="_blank"
+              rel="noopener nofollow"
+              class="text-accent-soft underline decoration-line-strong underline-offset-4"
+            >
+              {home.hero.noscriptLink}
+            </a>
+            {home.hero.noscriptAfter}
+          </p>
+        </noscript>
+      </div>
+
+      <div class="relative mx-auto mt-14 max-w-5xl sm:mt-16">
+        <WindowShot
+          dark={listDark}
+          light={listLight}
+          alt={home.hero.screenshotAlt}
+          loading="eager"
+          sizes="(min-width: 1024px) 1024px, 100vw"
+        />
+      </div>
+    </div>
+  </section>
+
+  <!-- 核心能力 -->
+  <section id="features" class="mx-auto max-w-6xl scroll-mt-20 px-5 py-20 sm:py-28">
+    <h2 class="max-w-2xl text-3xl leading-tight font-semibold tracking-tight sm:text-[40px]">
+      {home.features.title}
+    </h2>
+    <p class="mt-5 max-w-3xl text-[15px] leading-7 text-balance text-muted">
+      {home.features.intro}
+    </p>
+
+    <div class="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {
+        home.features.cards.map((item) => (
+          <article class="card p-6">
+            <div class="flex size-10 items-center justify-center rounded-xl border border-line bg-surface-3 text-accent-soft">
+              <Icon name={item.icon} class="size-5" />
+            </div>
+            <h3 class="mt-5 text-base font-medium">{item.title}</h3>
+            <p class="mt-2 text-sm leading-6 text-muted">{item.body}</p>
+          </article>
+        ))
+      }
+    </div>
+
+    <p class="mt-6 text-[13px] text-subtle">{home.features.more}</p>
+  </section>
+
+  <!-- 截图与细节 -->
+  <section id="screenshots" class="scroll-mt-20 border-t border-line">
+    <div class="mx-auto max-w-6xl space-y-24 px-5 py-20 sm:space-y-32 sm:py-28">
+      {
+        home.screens.blocks.map((block, index) => {
+          const shot = shots[index];
+          const imageRight = index % 2 === 1;
+          return (
+            <div
+              class:list={[
+                'grid items-center gap-10 lg:gap-16',
+                imageRight ? 'lg:grid-cols-[0.9fr_1.1fr]' : 'lg:grid-cols-[1.1fr_0.9fr]',
+              ]}
+            >
+              <div class={imageRight ? 'lg:order-2' : ''}>
+                <WindowShot
+                  dark={shot.dark}
+                  light={shot.light}
+                  alt={block.alt}
+                  sizes="(min-width: 1024px) 640px, 100vw"
+                />
+              </div>
+              <div class={imageRight ? 'lg:order-1' : ''}>
+                <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">
+                  {block.title}
+                  {index === 3 && (
+                    <span class="ml-2 align-middle text-[11px] font-medium text-subtle">
+                      {home.screens.ocrNote}
+                    </span>
+                  )}
+                </h2>
+                <p class="mt-4 text-[15px] leading-7 text-muted">{block.body}</p>
+                <ul class="mt-6 space-y-3 text-sm text-subtle">
+                  {block.bullets.map((bullet) => (
+                    <li class="flex gap-2.5">
+                      <Icon name="check" class="mt-0.5 size-4 text-accent-soft" />
+                      {bullet}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          );
+        })
+      }
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" class="scroll-mt-20 border-t border-line">
+    <div class="mx-auto max-w-3xl px-5 py-20 sm:py-28">
+      <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">{home.faq.title}</h2>
+
+      <div class="mt-10 border-y border-line">
+        {
+          home.faq.items.map((item) => (
+            <details class="group border-b border-line py-5 last:border-b-0">
+              <summary class="flex cursor-pointer list-none items-center justify-between gap-6 text-[15px] font-medium text-fg [&::-webkit-details-marker]:hidden">
+                {item.q}
+                <span class="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-line text-subtle transition-transform duration-200 group-open:rotate-180">
+                  <Icon name="chevron-down" class="size-4" />
+                </span>
+              </summary>
+              <p class="mt-3 pr-10 text-sm leading-6 text-muted">{item.a}</p>
+            </details>
+          ))
+        }
+      </div>
+
+      <p class="mt-8 text-sm text-muted">
+        {home.faq.moreBefore}<a
+          href={SITE.issues}
+          target="_blank"
+          rel="noopener nofollow"
+          class="text-accent-soft transition-colors hover:text-fg">{home.faq.issues}</a>{home.faq.moreMiddle}<a
+          href={lang === 'en' ? '/en/changelog' : '/changelog'}
+          class="text-accent-soft transition-colors hover:text-fg">{home.faq.changelog}</a>{home.faq.moreAfter}
+      </p>
+    </div>
+  </section>
+
+  <!-- 结尾 CTA -->
+  <section class="border-t border-line">
+    <div class="relative mx-auto max-w-6xl overflow-hidden px-5 py-20 text-center sm:py-24">
+      <div class="cta-glow pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-64" aria-hidden="true"></div>
+      <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">{home.cta.title}</h2>
+      <p class="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted">{home.cta.body}</p>
+      <div class="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+        <button type="button" data-download-trigger="windows" class="btn btn-primary sm:min-w-[200px]">
+          <Icon name="brand-windows" class="size-[18px]" />
+          {home.hero.downloadWindows}
+        </button>
+        <button type="button" data-download-trigger="macos" class="btn btn-secondary sm:min-w-[200px]">
+          <Icon name="brand-apple" class="size-[18px]" />
+          {home.hero.downloadMacos}
+        </button>
+      </div>
+      <a
+        href={SITE.repo}
+        target="_blank"
+        rel="noopener nofollow"
+        class="mt-6 inline-flex items-center gap-1.5 text-xs text-subtle transition-colors hover:text-fg"
+      >
+        <Icon name="brand-github" class="size-4" />
+        {home.cta.github}
+      </a>
+    </div>
+  </section>
+
+  <DownloadDialog release={RELEASE} lang={lang} />
+</BaseLayout>

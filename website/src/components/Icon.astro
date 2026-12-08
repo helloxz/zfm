@@ -1,0 +1,18 @@
+---
+import { ICONS, type IconName } from '../lib/icons';
+
+interface Props {
+  name: IconName;
+  class?: string;
+}
+
+const { name, class: className = 'size-5' } = Astro.props;
+
+// 与应用图标规范一致：描边 1.8；移除固定尺寸，交由 CSS 控制。
+const svg = ICONS[name]
+  .replace('stroke-width="2"', 'stroke-width="1.8"')
+  .replace(' width="24"', '')
+  .replace(' height="24"', '');
+---
+
+<span class:list={['inline-flex shrink-0 [&>svg]:size-full', className]} aria-hidden="true" set:html={svg} />

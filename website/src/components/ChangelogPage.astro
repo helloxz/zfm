@@ -1,0 +1,107 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import { CHANGE_LABELS, RECENT_RELEASE_NOTES, type ChangeKind } from '../content/changelog';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { formatDate } from '../lib/format';
+import { SITE } from '../lib/site';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const page = copy.changelogPage;
+
+const notes = RECENT_RELEASE_NOTES;
+const latestVersion = notes[0]?.version;
+
+const kindClass: Record<ChangeKind, string> = {
+  added: 'tag-added',
+  improved: 'tag-improved',
+  fixed: 'tag-fixed',
+  changed: 'tag-changed',
+};
+---
+
+<BaseLayout lang={lang} title={page.metaTitle} description={page.metaDescription}>
+  <div class="mx-auto max-w-3xl px-5 pt-16 pb-20 sm:pt-24 sm:pb-28">
+    <h1 class="text-3xl font-semibold tracking-tight sm:text-[42px]">{page.title}</h1>
+    <p class="mt-4 max-w-xl text-[15px] leading-7 text-muted">
+      {page.introBefore(notes.length)}<a
+        href={SITE.releases}
+        target="_blank"
+        rel="noopener nofollow"
+        class="text-accent-soft transition-colors hover:text-fg">{page.introLink}</a>{page.introAfter}
+    </p>
+
+    <div class="mt-14">
+      {
+        notes.map((note) => (
+          <article id={`v${note.version}`} class="relative scroll-mt-24 border-l border-line pb-14 pl-6 last:pb-0 sm:pl-8">
+            <span
+              class:list={[
+                'absolute top-1.5 -left-[5px] size-2.5 rounded-full ring-4 ring-surface',
+                note.version === latestVersion ? 'bg-accent' : 'bg-line-strong',
+              ]}
+              aria-hidden="true"
+            />
+            <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h2 class="text-lg font-semibold tracking-tight">v{note.version}</h2>
+              <time datetime={note.date} class="text-xs text-subtle">
+                {formatDate(note.date, lang)}
+              </time>
+              {note.version === latestVersion && (
+                <span class="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-soft">
+                  {page.latest}
+                </span>
+              )}
+            </div>
+            <p class="mt-2 text-sm text-muted">{note.summary[lang]}</p>
+
+            <ul class="mt-5 space-y-3">
+              {note.changes.map((change) => (
+                <li class="flex items-start gap-3">
+                  <span
+                    class:list={[
+                      'mt-0.5 inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
+                      kindClass[change.kind],
+                    ]}
+                  >
+                    {CHANGE_LABELS[lang][change.kind]}
+                  </span>
+                  <span class="text-sm leading-6 text-muted">{change.text[lang]}</span>
+                </li>
+              ))}
+            </ul>
+
+            <a
+              href={note.url}
+              target="_blank"
+              rel="noopener nofollow"
+              class="mt-4 inline-flex items-center gap-1 text-xs text-subtle transition-colors hover:text-fg"
+            >
+              {page.viewOnGithub}
+              <Icon name="external-link" class="size-3" />
+            </a>
+          </article>
+        ))
+      }
+    </div>
+
+    <div class="mt-16 rounded-2xl border border-line bg-surface-2 p-6">
+      <p class="text-sm text-muted">{page.ctaTitle}</p>
+      <div class="mt-4 flex flex-col gap-3 sm:flex-row">
+        <a href={lang === 'en' ? '/en/#download' : '/#download'} class="btn btn-primary h-10 px-4 text-[13px]">
+          {page.download}
+        </a>
+        <a href={SITE.repo} target="_blank" rel="noopener nofollow" class="btn btn-secondary h-10 px-4 text-[13px]">
+          <Icon name="brand-github" class="size-4" />
+          {page.source}
+        </a>
+      </div>
+    </div>
+  </div>
+</BaseLayout>

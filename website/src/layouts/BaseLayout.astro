@@ -1,0 +1,112 @@
+---
+import '../styles/global.css';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { SITE } from '../lib/site';
+
+interface Props {
+  lang: Lang;
+  title: string;
+  description: string;
+  structuredData?: Record<string, unknown>;
+  noindex?: boolean;
+}
+
+const { lang, title, description, structuredData, noindex = false } = Astro.props;
+const copy = getCopy(lang);
+
+const pathname = Astro.url.pathname;
+const isEn = pathname === '/en' || pathname.startsWith('/en/');
+const zhPath = isEn ? pathname.replace(/^\/en/, '') || '/' : pathname;
+const enPath = isEn ? pathname : pathname === '/' ? '/en/' : `/en${pathname}`;
+
+const canonical = new URL(pathname, SITE.url).href;
+const zhUrl = new URL(zhPath, SITE.url).href;
+const enUrl = new URL(enPath, SITE.url).href;
+const ogImage = new URL(lang === 'en' ? '/og-en.png' : '/og.png', SITE.url).href;
+---
+
+<!doctype html>
+<html lang={copy.htmlLang} data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#07080a" />
+
+    <!-- 首屏前确定主题：优先本地选择，其次跟随系统，避免亮色用户看到闪白。 -->
+    <script is:inline>
+      (() => {
+        let theme = 'dark';
+        try {
+          const stored = localStorage.getItem('zfm-theme');
+          theme =
+            stored === 'light' || stored === 'dark'
+              ? stored
+              : window.matchMedia('(prefers-color-scheme: light)').matches
+                ? 'light'
+                : 'dark';
+        } catch {
+          theme = 'dark';
+        }
+        document.documentElement.dataset.theme = theme;
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', theme === 'light' ? '#ffffff' : '#07080a');
+      })();
+    </script>
+
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="alternate" hreflang="zh-CN" href={zhUrl} />
+    <link rel="alternate" hreflang="en" href={enUrl} />
+    <link rel="alternate" hreflang="x-default" href={zhUrl} />
+    <meta name="color-scheme" content="light dark" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ZFM" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content={copy.ogLocale} />
+    <meta property="og:locale:alternate" content={lang === 'en' ? 'zh_CN' : 'en_US'} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    {structuredData && <script type="application/ld+json" set:html={JSON.stringify(structuredData)} />}
+
+    {
+      import.meta.env.PROD && (
+        <script
+          is:inline
+          defer
+          src="https://tj.rss.ink/custom.js"
+          data-website-id="d5e0c371-2454-4abf-a969-ad6e4cf17e95"
+        />
+      )
+    }
+  </head>
+  <body class="min-h-screen">
+    <a
+      href="#main"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-fg focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-surface"
+    >
+      {copy.skipToContent}
+    </a>
+    <SiteHeader lang={lang} />
+    <main id="main">
+      <slot />
+    </main>
+    <SiteFooter lang={lang} />
+  </body>
+</html>

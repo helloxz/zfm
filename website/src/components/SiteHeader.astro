@@ -1,0 +1,152 @@
+---
+import Icon from './Icon.astro';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { SITE } from '../lib/site';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+
+const pathname = Astro.url.pathname;
+const isEn = pathname === '/en' || pathname.startsWith('/en/');
+const localPath = isEn ? pathname.replace(/^\/en/, '') || '/' : pathname;
+const home = isEn ? '/en/' : '/';
+const normalizedPath = localPath.replace(/\/+$/, '') || '/';
+const isNotFound = normalizedPath === '/404' || normalizedPath === '/404.html';
+const switchHref = isNotFound
+  ? isEn
+    ? '/'
+    : '/en/'
+  : isEn
+    ? localPath
+    : pathname === '/'
+      ? '/en/'
+      : `/en${pathname}`;
+
+const links = [
+  { href: `${home}#features`, label: copy.nav.features, active: false },
+  { href: `${home}#screenshots`, label: copy.nav.screenshots, active: false },
+  {
+    href: isEn ? '/en/changelog' : '/changelog',
+    label: copy.nav.changelog,
+    active: localPath.startsWith('/changelog'),
+  },
+  {
+    href: isEn ? '/en/privacy' : '/privacy',
+    label: copy.nav.privacy,
+    active: localPath.startsWith('/privacy'),
+  },
+];
+---
+
+<header class="sticky top-0 z-40 border-b border-line bg-surface/80 backdrop-blur-xl">
+  <div class="mx-auto flex h-16 max-w-6xl items-center gap-2 px-5">
+    <a href={home} class="flex items-center gap-2.5" aria-label="ZFM">
+      <img src="/icon-512.png" width="28" height="28" alt="" class="size-7 rounded-[7px]" />
+      <span class="text-[15px] font-semibold tracking-tight text-fg">ZFM</span>
+    </a>
+
+    <nav class="ml-5 hidden items-center md:flex" aria-label="Main">
+      {
+        links.map((link) => (
+          <a
+            href={link.href}
+            class:list={[
+              'rounded-lg px-3 py-2 text-[13px] transition-colors',
+              link.active ? 'text-fg' : 'text-muted hover:text-fg',
+            ]}
+          >
+            {link.label}
+          </a>
+        ))
+      }
+    </nav>
+
+    <div class="ml-auto flex items-center gap-1.5 sm:gap-2">
+      <a
+        href={SITE.repo}
+        target="_blank"
+        rel="noopener nofollow"
+        class="inline-flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-3 hover:text-fg"
+        aria-label={copy.nav.github}
+      >
+        <Icon name="brand-github" class="size-[18px]" />
+      </a>
+      <button
+        id="theme-toggle"
+        type="button"
+        class="inline-flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-3 hover:text-fg"
+        aria-label={copy.nav.themeToLight}
+        title={copy.nav.themeToLight}
+        data-to-light={copy.nav.themeToLight}
+        data-to-dark={copy.nav.themeToDark}
+      >
+        <Icon name="sun" class="theme-icon-dark size-[18px]" />
+        <Icon name="moon" class="theme-icon-light size-[18px]" />
+      </button>
+      <a
+        href={switchHref}
+        hreflang={isEn ? 'zh-CN' : 'en'}
+        class="inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-[13px] font-medium text-muted transition-colors hover:bg-surface-3 hover:text-fg"
+        aria-label={copy.nav.languageAria}
+      >
+        {copy.nav.languageLabel}
+      </a>
+    </div>
+  </div>
+</header>
+
+<script>
+  const root = document.documentElement;
+  const button = document.querySelector<HTMLButtonElement>('#theme-toggle');
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+
+  const isLight = () => root.dataset.theme === 'light';
+
+  const syncThemeColor = () => {
+    if (!meta) return;
+    meta.content = isLight() ? '#ffffff' : '#07080a';
+  };
+
+  const syncButton = () => {
+    if (!button) return;
+    const label = (isLight() ? button.dataset.toDark : button.dataset.toLight) ?? '';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  };
+
+  const apply = () => {
+    syncThemeColor();
+    syncButton();
+  };
+
+  apply();
+
+  button?.addEventListener('click', () => {
+    const next = isLight() ? 'dark' : 'light';
+    root.dataset.theme = next;
+    try {
+      localStorage.setItem('zfm-theme', next);
+    } catch {
+      // 隐私模式或存储被禁用时，仅本页生效。
+    }
+    apply();
+  });
+
+  // 用户没有手动选择过时，跟随系统外观变化。
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', (event) => {
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem('zfm-theme');
+    } catch {
+      stored = null;
+    }
+    if (stored === 'light' || stored === 'dark') return;
+    root.dataset.theme = event.matches ? 'light' : 'dark';
+    apply();
+  });
+</script>

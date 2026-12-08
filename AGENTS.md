@@ -12,6 +12,8 @@ go tool mygo dev                          # 热重载开发启动（推荐，自
 go tool mygo vet .                        # Go vet + MyGo 原生 UI 生命周期静态检查
 go test -count=1 ./...                    # 运行单测与无头 UI 测试（ui.NewTester）
 GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
+cd website && pnpm dev                    # 官网本地开发（Node ≥22.23.4、pnpm 9.12.2）
+cd website && pnpm build                  # 官网构建，产物在 website/dist（部署到 CF Pages）
 ```
 
 ## 3. 目录架构与职责边界
@@ -24,6 +26,18 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
 - `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `filelist` / `filegrid` / `context_menu` / `settings_modal` / `confirm_modal` / `widgets` 拆分）。
 - `assets/icons/`：`go:embed` 内嵌精简 SVG 图标（**统一使用 [Tabler Icons](https://tabler.io/icons)** 官方矢量图标，全局 `sync.Once` 一次解析复用）。
+- `website/`：Astro + Tailwind CSS v4 的 ZFM 官网（纯静态，部署在 Cloudflare Pages `zfm.xphub.dev`），开发与部署细节见 [website/README.md](website/README.md)。
+
+### 官网（website/）约定
+- **截图必须真实**：由 `ZFM_WEBSITE_SHOTS=1 go test ./internal/ui -run TestWebsiteShots` 调用 MyGo 无头渲染生成，禁止手工拼图或使用其它版本的界面；每个场景输出暗色 / 亮色两套，改完 UI 后重新生成并提交 `website/src/assets/shots/` 与 `website/public/og.png`。
+- **演示数据不暴露本机信息**：截图演示目录固定在 `/Users/Shared/设计素材`，由测试独占创建并自动清理，不得改用个人目录。
+- **下载链接按契约拼接**：`website/src/lib/release.ts` 从 `mygo.json` 读取版本号并按发布产物命名拼出 GitHub Releases 地址；修改产物文件名时必须同步改 `release.ts`，不要在页面里硬编码链接。
+- **官网双语同步**：中文为默认路径，英文在 `/en/`；所有文案写在 `website/src/i18n/zh.ts` 与 `en.ts`（同一份 `Copy` 类型），更新日志同时维护 `zh` / `en` 字段，不要在组件里写死文案。
+- **隐私政策必须与应用行为一致**：匿名统计字段、开关位置、OCR 本地处理、官网访问统计（`tj.rss.ink`）等描述变更时，同步修改 `website/src/i18n/zh.ts` 与 `en.ts` 的 `privacyPage`。
+- **统计脚本仅生产构建**：`website/src/layouts/BaseLayout.astro` 里的访问统计只在 `import.meta.env.PROD` 下加载；改动统计服务时要同步中英文隐私政策。
+- **更新日志保持同步**：已发布版本的改动同时写入根目录 `CHANGELOG.md` 与 `website/src/content/changelog.ts`，避免两边版本信息不一致。
+- **主题**：颜色统一走 `website/src/styles/global.css` 的语义 token，靠 `<html data-theme="dark|light">` 切换，禁止在组件里散写 `dark:` 分支；默认跟随系统，手动选择存 `localStorage`，隐私政策需与存储行为保持一致。
+- **保持轻量**：官网不引入客户端框架与网络字体，除访问统计外不引入其他第三方脚本；图标继续取自 Tabler Icons，站点数据不要放在 `src/data/`（根 `.gitignore` 的 `data/` 会忽略它）。
 
 ### 配置、数据与缓存路径约定
 - 统一由 `internal/config.ResolvePaths()` 按环境分层解析（`ConfigDir` / `DataDir` / `CacheDir`），防止开发版与正式版配置冲突：

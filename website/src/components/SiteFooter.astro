@@ -1,0 +1,89 @@
+---
+import Icon from './Icon.astro';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { SITE } from '../lib/site';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const year = new Date().getFullYear();
+
+const home = lang === 'en' ? '/en/' : '/';
+const productPath = lang === 'en' ? '/en' : '';
+const productLinks = [
+  { href: `${home}#download`, label: copy.footer.download },
+  { href: `${productPath}/changelog`, label: copy.footer.changelog },
+  { href: `${productPath}/privacy`, label: copy.footer.privacy },
+];
+
+const resourceLinks = [
+  { href: SITE.repo, label: copy.footer.github },
+  { href: SITE.issues, label: copy.footer.issues },
+  { href: SITE.licenseUrl, label: copy.footer.license },
+];
+---
+
+<footer class="border-t border-line bg-surface-1">
+  <div class="mx-auto max-w-6xl px-5 py-14">
+    <div class="grid gap-10 sm:grid-cols-[1.5fr_1fr_1fr]">
+      <div>
+        <a href={home} class="flex items-center gap-2.5">
+          <img src="/icon-512.png" width="24" height="24" alt="" class="size-6 rounded-md" />
+          <span class="text-sm font-semibold tracking-tight text-fg">ZFM</span>
+        </a>
+        <p class="mt-4 max-w-xs text-[13px] leading-6 text-muted">
+          {copy.footer.tagline}
+        </p>
+      </div>
+
+      <nav aria-label={copy.footer.product}>
+        <h2 class="text-xs font-medium tracking-wider text-fg">{copy.footer.product}</h2>
+        <ul class="mt-4 space-y-3">
+          {
+            productLinks.map((link) => (
+              <li>
+                <a href={link.href} class="text-[13px] text-muted transition-colors hover:text-fg">
+                  {link.label}
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </nav>
+
+      <nav aria-label={copy.footer.resources}>
+        <h2 class="text-xs font-medium tracking-wider text-fg">{copy.footer.resources}</h2>
+        <ul class="mt-4 space-y-3">
+          {
+            resourceLinks.map((link) => (
+              <li>
+                <a
+                  href={link.href}
+                  target="_blank"
+                  rel="noopener nofollow"
+                  class="inline-flex items-center gap-1 text-[13px] text-muted transition-colors hover:text-fg"
+                >
+                  {link.label}
+                  <Icon name="external-link" class="size-3 text-subtle" />
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </nav>
+    </div>
+
+    <div
+      class="mt-12 flex flex-col gap-3 border-t border-line pt-6 text-xs text-subtle sm:flex-row sm:items-center sm:justify-between"
+    >
+      <p>© {year} ZFM · {copy.footer.licenseLine}</p>
+      <a href={`${productPath}/privacy`} class="transition-colors hover:text-fg">
+        {copy.footer.privacy}
+      </a>
+    </div>
+  </div>
+</footer>

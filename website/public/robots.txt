@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://zfm.xphub.dev/sitemap-index.xml

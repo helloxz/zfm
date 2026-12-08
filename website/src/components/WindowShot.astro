@@ -1,0 +1,57 @@
+---
+import { Picture } from 'astro:assets';
+
+interface Props {
+  dark: ImageMetadata;
+  light: ImageMetadata;
+  alt: string;
+  class?: string;
+  loading?: 'eager' | 'lazy';
+  sizes?: string;
+}
+
+const {
+  dark,
+  light,
+  alt,
+  class: className,
+  loading = 'lazy',
+  sizes = '(min-width: 1024px) 1024px, 100vw',
+} = Astro.props;
+---
+
+<div class:list={['relative', className]}>
+  <div class="window-shell overflow-hidden rounded-xl sm:rounded-2xl">
+    <div class="relative">
+      <div class="pointer-events-none absolute top-3 left-4 z-10 flex gap-2">
+        <span class="size-2.5 rounded-full bg-[#ff5f57]"></span>
+        <span class="size-2.5 rounded-full bg-[#febc2e]"></span>
+        <span class="size-2.5 rounded-full bg-[#28c840]"></span>
+      </div>
+      <div class="shot-dark">
+        <Picture
+          src={dark}
+          alt={alt}
+          widths={[720, 1120, 1680]}
+          sizes={sizes}
+          formats={['avif', 'webp']}
+          quality={82}
+          loading={loading}
+          class="block w-full"
+        />
+      </div>
+      <div class="shot-light">
+        <Picture
+          src={light}
+          alt={alt}
+          widths={[720, 1120, 1680]}
+          sizes={sizes}
+          formats={['avif', 'webp']}
+          quality={82}
+          loading={loading}
+          class="block w-full"
+        />
+      </div>
+    </div>
+  </div>
+</div>

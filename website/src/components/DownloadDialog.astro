@@ -1,0 +1,217 @@
+---
+import Icon from './Icon.astro';
+import type { IconName } from '../lib/icons';
+import { formatDate } from '../lib/format';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { SITE } from '../lib/site';
+import type { DownloadOption, PlatformId, ReleaseInfo } from '../lib/release';
+
+interface Props {
+  release: ReleaseInfo;
+  lang: Lang;
+}
+
+const { release, lang } = Astro.props;
+const copy = getCopy(lang);
+const { version, date, downloads } = release;
+
+const platforms: { id: PlatformId; label: string; icon: IconName }[] = [
+  { id: 'windows', label: 'Windows', icon: 'brand-windows' },
+  { id: 'macos', label: 'macOS', icon: 'brand-apple' },
+  { id: 'linux', label: 'Linux', icon: 'brand-ubuntu' },
+];
+
+const hasOptions = (list: DownloadOption[]) => list.length > 0;
+const releasedAt = date ? formatDate(date, lang) : '';
+---
+
+<dialog id="download-dialog" class="dl-dialog" aria-labelledby="download-title">
+  <div class="dl-panel relative max-h-[90dvh] overflow-y-auto rounded-2xl border border-line bg-surface-1 shadow-[0_50px_140px_-30px_rgba(0,0,0,0.95)] max-sm:rounded-b-none">
+    <div class="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-line-strong to-transparent"></div>
+
+    <header class="flex items-start justify-between gap-4 px-6 pt-6 pb-4">
+      <div>
+        <h2 id="download-title" class="text-lg font-semibold text-fg">{copy.dialog.title}</h2>
+        <p class="mt-1 text-xs text-subtle">{copy.dialog.latest(version, releasedAt)}</p>
+      </div>
+      <button
+        type="button"
+        data-close
+        class="-mt-1 -mr-1 inline-flex size-8 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-surface-3 hover:text-fg"
+        aria-label={copy.dialog.close}
+      >
+        <Icon name="x" class="size-4" />
+      </button>
+    </header>
+
+    <div role="tablist" aria-label={copy.dialog.tabsLabel} class="mx-6 flex gap-1 rounded-xl border border-line bg-surface-2 p-1">
+      {
+        platforms.map((platform) => (
+          <button
+            type="button"
+            role="tab"
+            id={`download-tab-${platform.id}`}
+            data-tab={platform.id}
+            aria-controls={`download-panel-${platform.id}`}
+            aria-selected={platform.id === 'windows' ? 'true' : 'false'}
+            class="dl-tab inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-[13px] font-medium text-muted transition-colors"
+          >
+            <Icon name={platform.icon} class="size-4" />
+            {platform.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="px-6 pt-5 pb-6">
+      {
+        platforms.map((platform) => (
+          <section
+            role="tabpanel"
+            id={`download-panel-${platform.id}`}
+            data-panel={platform.id}
+            aria-labelledby={`download-tab-${platform.id}`}
+            hidden={platform.id !== 'windows'}
+          >
+            {platform.id !== 'linux' && (
+              <p class="text-xs text-subtle">{copy.dialog.platformNotes[platform.id]}</p>
+            )}
+
+            {hasOptions(downloads[platform.id]) && (
+              <div class="mt-3 space-y-2">
+                {downloads[platform.id].map((option) => {
+                  const meta = copy.dialog.options[option.id];
+                  return (
+                    <a
+                      href={option.url}
+                      rel="noopener nofollow"
+                      class="group flex items-center justify-between gap-4 rounded-xl border border-line bg-surface-2 px-4 py-3.5 transition-colors hover:border-accent/40 hover:bg-surface-3"
+                    >
+                      <span class="min-w-0">
+                        <span class="flex items-center gap-2">
+                          <strong class="text-sm font-medium text-fg">{meta.label}</strong>
+                          {option.recommended && (
+                            <span class="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-soft">
+                              {copy.dialog.recommended}
+                            </span>
+                          )}
+                        </span>
+                        <span class="mt-1 block text-xs text-subtle">{meta.detail}</span>
+                      </span>
+                      <span class="flex shrink-0 items-center gap-1 text-xs font-medium text-muted transition-colors group-hover:text-fg">
+                        {copy.dialog.download}
+                        <Icon name="download" class="size-3.5" />
+                      </span>
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+
+            {!hasOptions(downloads[platform.id]) && platform.id !== 'linux' && (
+              <a
+                href={SITE.releases}
+                target="_blank"
+                rel="noopener nofollow"
+                class="mt-3 flex items-center justify-between gap-4 rounded-xl border border-line bg-surface-2 px-4 py-3.5 transition-colors hover:border-line-strong hover:bg-surface-3"
+              >
+                <span class="text-sm font-medium text-fg">{copy.dialog.fallback}</span>
+                <Icon name="external-link" class="size-4 text-subtle" />
+              </a>
+            )}
+
+            {platform.id === 'windows' && (
+              <p class="mt-4 text-[11px] leading-5 text-subtle">{copy.dialog.windowsHint}</p>
+            )}
+            {platform.id === 'macos' && (
+              <p class="mt-4 text-[11px] leading-5 text-subtle">{copy.dialog.macosHint}</p>
+            )}
+            {platform.id === 'linux' && (
+              <div class="mt-3 rounded-xl border border-line bg-surface-2 px-4 py-4">
+                <p class="text-sm text-fg">{copy.dialog.linuxTitle}</p>
+                <p class="mt-2 text-xs leading-5 text-subtle">{copy.dialog.linuxBody}</p>
+                <a
+                  href={SITE.releases}
+                  target="_blank"
+                  rel="noopener nofollow"
+                  class="mt-3 inline-flex items-center gap-1 text-xs font-medium text-accent-soft transition-colors hover:text-fg"
+                >
+                  {copy.dialog.linuxLink}
+                  <Icon name="external-link" class="size-3.5" />
+                </a>
+              </div>
+            )}
+          </section>
+        ))
+      }
+    </div>
+
+    <footer
+      class="flex items-center justify-between gap-4 border-t border-line bg-surface-2 px-6 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-xs text-subtle"
+    >
+      <span>{copy.dialog.freeOpenSource}</span>
+      <a
+        href={SITE.releases}
+        target="_blank"
+        rel="noopener nofollow"
+        class="inline-flex items-center gap-1 transition-colors hover:text-fg"
+      >
+        {copy.dialog.allVersions}
+        <Icon name="external-link" class="size-3" />
+      </a>
+    </footer>
+  </div>
+</dialog>
+
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>('#download-dialog');
+  if (dialog) {
+    const tabs = [...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const panels = [...dialog.querySelectorAll<HTMLElement>('[data-panel]')];
+
+    const select = (id: string | undefined) => {
+      if (!id) return;
+      for (const tab of tabs) {
+        const active = tab.dataset.tab === id;
+        tab.setAttribute('aria-selected', String(active));
+        tab.tabIndex = active ? 0 : -1;
+      }
+      for (const panel of panels) {
+        panel.hidden = panel.dataset.panel !== id;
+      }
+    };
+
+    // 初始状态：让未选中的 Tab 不参与 Tab 键序列。
+    select('windows');
+
+    for (const trigger of document.querySelectorAll<HTMLElement>('[data-download-trigger]')) {
+      trigger.addEventListener('click', (event) => {
+        event.preventDefault();
+        select(trigger.dataset.downloadTrigger);
+        if (!dialog.open) dialog.showModal();
+      });
+    }
+
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => select(tab.dataset.tab));
+      tab.addEventListener('keydown', (event) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        const index = tabs.indexOf(tab);
+        const next = (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+        select(tabs[next].dataset.tab);
+        tabs[next].focus();
+      });
+    }
+
+    for (const close of dialog.querySelectorAll<HTMLElement>('[data-close]')) {
+      close.addEventListener('click', () => dialog.close());
+    }
+
+    // 点击遮罩关闭（点击面板内部时 target 不是 dialog 本身）。
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) dialog.close();
+    });
+  }
+</script>

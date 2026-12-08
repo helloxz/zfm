@@ -1,0 +1,56 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import { getCopy } from '../i18n';
+import type { Lang } from '../i18n/types';
+import { formatDate } from '../lib/format';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const copy = getCopy(lang);
+const page = copy.privacyPage;
+---
+
+<BaseLayout lang={lang} title={page.metaTitle} description={page.metaDescription}>
+  <div class="mx-auto max-w-3xl px-5 pt-16 pb-20 sm:pt-24 sm:pb-28">
+    <h1 class="text-3xl font-semibold tracking-tight sm:text-[42px]">{page.title}</h1>
+    <p class="mt-4 text-sm text-subtle">
+      {page.updatedLabel}{lang === 'en' ? ': ' : '：'}{formatDate(page.updatedDate, lang)}
+    </p>
+
+    <div class="doc mt-10">
+      <p>{page.intro}</p>
+    </div>
+
+    <div class="mt-8 rounded-2xl border border-line bg-surface-2 p-6">
+      <p class="flex items-center gap-2 text-sm font-medium text-fg">
+        <Icon name="shield-lock" class="size-4 text-accent-soft" />
+        {page.summaryTitle}
+      </p>
+      <ul class="mt-4 space-y-3 text-sm text-muted">
+        {
+          page.summary.map((item) => (
+            <li class="flex gap-2.5">
+              <Icon name="check" class="mt-1 size-4 shrink-0 text-accent-soft" />
+              {item}
+            </li>
+          ))
+        }
+      </ul>
+    </div>
+
+    <div class="doc">
+      {
+        page.sections.map((section) => (
+          <section>
+            <h2>{section.title}</h2>
+            <Fragment set:html={section.html} />
+          </section>
+        ))
+      }
+    </div>
+  </div>
+</BaseLayout>

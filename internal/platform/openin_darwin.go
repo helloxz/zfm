@@ -63,8 +63,9 @@ func resolveDarwinApp(bundlePaths []string, cliName string) string {
 			return p
 		}
 	}
+	// 回退到命令行工具时同样校验目标是否存在：卸载应用后残留的软链不算已安装。
 	if cliName != "" {
-		if bin, err := exec.LookPath(cliName); err == nil {
+		if bin := lookPathExecutable(cliName); bin != "" {
 			return bin
 		}
 	}
@@ -78,7 +79,7 @@ func launchDarwinAppOrCLI(bundlePaths []string, cliName, fallbackAppName, dirPat
 		}
 	}
 	if cliName != "" {
-		if bin, err := exec.LookPath(cliName); err == nil {
+		if bin := lookPathExecutable(cliName); bin != "" {
 			return exec.Command(bin, dirPath).Start()
 		}
 	}
