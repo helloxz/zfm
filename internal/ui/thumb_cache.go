@@ -48,9 +48,9 @@ const (
 	// 磁盘缩略图缓存配额与自动裁剪参数（无需手动清理按钮，超限后按最后访问时间后台静默淘汰）。
 	thumbDiskCacheVersion        = "v1"
 	thumbJPEGQuality             = 82
-	thumbDiskCacheLimit    int64 = 192 << 20 // 192 MiB（约可容纳 2 万+ 张缩略图）
-	thumbDiskPruneTarget   int64 = 154 << 20 // 触发裁剪后压至约 80%，避免临界抖动
-	thumbDiskPruneInterval int64 = 16 << 20  // 累计新写入满 16 MiB 后异步检查一次配额
+	thumbDiskCacheLimit    int64 = 512 << 20 // 512 MiB（约可容纳 5 万～8 万张 JPEG 或 1.5 万～2 万张透明 PNG 缩略图）
+	thumbDiskPruneTarget   int64 = 410 << 20 // 触发裁剪后压至约 80%，避免临界抖动
+	thumbDiskPruneInterval int64 = 32 << 20  // 累计新写入满 32 MiB 后异步检查一次配额
 	thumbDiskTouchInterval       = time.Hour // 读命中磁盘缓存超过 1 小时才刷新 mtime，减少元数据写盘
 	thumbMaxDiskFileBytes  int64 = 2 << 20   // 单张磁盘缓存文件安全读取上限，防异常损坏文件
 )
@@ -90,7 +90,7 @@ func supportsImageThumb(ext string) bool {
 
 // imageThumbCache 按视口按需异步生成并分级缓存图片缩略图（供网格视图、详细列表视图与图片查看器共享）：
 //  1. L1 内存 LRU（上限 256 张）：渲染帧 O(1) 零阻塞直出；
-//  2. L2 磁盘平铺缓存（CacheDir/thumbs，超 192 MiB 自动淘汰）：滚回顶部或重启后直接读 ~8 KB 缩略图，绕过原图重解；
+//  2. L2 磁盘平铺缓存（CacheDir/thumbs，超 512 MiB 自动淘汰）：滚回顶部或重启后直接读 ~8 KB 缩略图，绕过原图重解；
 //  3. 视口优先 LIFO 调度 + 帧号过滤：快速滚过大量图片时自动跳过已离屏任务，优先解当前停稳视口；
 //  4. 双通道解耦：读盘（2 并发）与解原图（严格 1 并发 + macOS 原生 ImageIO 降采样）互不阻塞，彻底压低峰值内存。
 type imageThumbCache struct {

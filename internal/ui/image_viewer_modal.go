@@ -3,6 +3,7 @@ package zfmui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -33,6 +34,14 @@ const (
 	viewerMinStageSide  float32 = 120
 	viewerMaxStageImage float32 = 2048
 	viewerOCRPanelH     float32 = 210
+
+	// 主画布滚轮/触控板切图参数：
+	// - 实体鼠标滚轮（Precise=false）：拨一格即切换，仅做短冷却防驱动拆包连跳；
+	// - 触控板高精度滚动（Precise=true）：需累计足够滑动距离并配合较长冷却，且丢弃 Momentum 惯性尾波。
+	viewerWheelCooldown     = 90 * time.Millisecond
+	viewerTrackpadCooldown  = 220 * time.Millisecond
+	viewerScrollIdleReset   = 260 * time.Millisecond
+	viewerTrackpadThreshold = float32(36)
 )
 
 var (
@@ -57,6 +66,11 @@ type imageViewerViewState struct {
 	cachedMetaVer   uint64
 	cachedMetaIdx   int
 	cachedStatusRHS string
+
+	// 主画布滚轮/触控板切图节流状态（区分有档位滚轮与触控板连续滑动，防止惯性连跳）。
+	stageScrollAccum  float32
+	stageLastScrollAt time.Time
+	stageLastStepAt   time.Time
 }
 
 func (iv *imageViewerViewState) reset() {
@@ -72,6 +86,78 @@ func (iv *imageViewerViewState) reset() {
 	iv.cachedMetaVer = 0
 	iv.cachedMetaIdx = -1
 	iv.cachedStatusRHS = ""
+	iv.stageScrollAccum = 0
+	iv.stageLastScrollAt = time.Time{}
+	iv.stageLastStepAt = time.Time{}
+}
+
+// consumeStageScroll 将主画布的滚轮或触控板滑动事件收敛为切图步进（-1 上一张、+1 下一张、0 暂不切换）。
+func (iv *imageViewerViewState) consumeStageScroll(ev ui.InputEvent) int {
+	// 忽略触控板松手后的惯性尾波，避免轻轻一划连续跳过多张照片；
+	// 同时放过按住 Cmd/Ctrl 的滚轮，避免误触未来可能扩展的缩放手势。
+	if ev.Momentum || ev.Mods&(ui.Ctrl|ui.Super) != 0 {
+		return 0
+	}
+
+	// 兼容垂直滚轮（DY）与触控板双指左右轻扫（DX），取幅值更大的主导轴。
+	delta := ev.DY
+	if absFloat32(ev.DX) > absFloat32(ev.DY) {
+		delta = ev.DX
+	}
+	if delta == 0 {
+		return 0
+	}
+
+	now := ev.Time
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	if !ev.Precise {
+		// 有档位实体鼠标滚轮：单格即时响应，短冷却防连发。
+		iv.stageScrollAccum = 0
+		if !iv.stageLastStepAt.IsZero() && now.Sub(iv.stageLastStepAt) < viewerWheelCooldown {
+			return 0
+		}
+		iv.stageLastStepAt = now
+		if delta > 0 {
+			return 1
+		}
+		return -1
+	}
+
+	// 高精度触控板滚动：静默超时或反方向滑动立即重置累计，冷却期内吞掉余量防一次轻扫切两张。
+	if !iv.stageLastScrollAt.IsZero() && now.Sub(iv.stageLastScrollAt) > viewerScrollIdleReset {
+		iv.stageScrollAccum = 0
+	}
+	iv.stageLastScrollAt = now
+	if (iv.stageScrollAccum > 0 && delta < 0) || (iv.stageScrollAccum < 0 && delta > 0) {
+		iv.stageScrollAccum = 0
+	}
+	if !iv.stageLastStepAt.IsZero() && now.Sub(iv.stageLastStepAt) < viewerTrackpadCooldown {
+		iv.stageScrollAccum = 0
+		return 0
+	}
+
+	iv.stageScrollAccum += delta
+	if iv.stageScrollAccum >= viewerTrackpadThreshold {
+		iv.stageScrollAccum = 0
+		iv.stageLastStepAt = now
+		return 1
+	}
+	if iv.stageScrollAccum <= -viewerTrackpadThreshold {
+		iv.stageScrollAccum = 0
+		iv.stageLastStepAt = now
+		return -1
+	}
+	return 0
+}
+
+func absFloat32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 func (iv *imageViewerViewState) counterText(index, total int) string {
@@ -478,7 +564,22 @@ func (v *AppView) renderImageViewerStage(c *ui.Context, pal *theme.Palette, sess
 		MinHeight(0).
 		Background(stageBg).
 		Center().
-		Clip()
+		Clip().
+		HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind != ui.InputScroll {
+				return false
+			}
+			if len(sess.Items) > 1 {
+				switch iv.consumeStageScroll(ev) {
+				case 1:
+					v.state.ImageViewerNext()
+				case -1:
+					v.state.ImageViewerPrev()
+				}
+			}
+			// 消费主画布滚轮事件，避免滚动穿透到底层文件列表
+			return true
+		})
 
 	// 仅在鼠标悬停于画布区域内时显示左右垂直居中的悬浮切图按钮，平时保持画布完全干净无遮挡
 	showStageNav := len(sess.Items) > 1 && stage.Hovered()
@@ -853,12 +954,30 @@ type infoKV struct {
 	value string
 }
 
+// renderInfoSkeletonBar 渲染与 11px 文本等高（13px 行盒）的静态圆角骨架条，零动画开销且亮暗主题自适应。
+func renderInfoSkeletonBar(c *ui.Context, pal *theme.Palette, w float32) {
+	ui.Box(c).
+		Height(13).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Shrink(0).
+		Children(func() {
+			ui.Box(c).
+				Width(w).
+				Height(9).
+				Radius(4).
+				Background(pal.SurfaceActive)
+		})
+}
+
 // renderImageViewerInfoPanel 渲染原生 Inspector 风格的右侧图片详细信息抽屉：
-// 顶部文件名 + 核心三要素指标卡 + 左右键值分组卡（基本信息 / 路径一键复制 / EXIF 拍摄参数）。
+// 核心三要素指标卡 + 左右键值分组卡（基本信息 / 路径一键复制 / EXIF 拍摄参数）；
+// 文件名已在顶部标题栏完整展示，此处不再重复占位；切图加载期间用静态骨架条锁死各区块高度，防止布局跳动。
 func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, sess *core.ImageViewerSession, iv *imageViewerViewState) {
 	lang := v.state.Lang
 	meta := sess.Meta
 	exif := meta.Exif
+	loading := sess.Loading
 
 	ui.Column(c.Key("img-viewer-info-panel")).
 		Width(viewerInfoWidth).
@@ -879,34 +998,22 @@ func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, 
 						Gap(14).
 						AlignItems(ui.Stretch).
 						Children(func() {
-							// 1. 文件名标题：单行中间省略，超长文件名不换行挤压下方指标卡
-							if meta.Name != "" {
-								ui.Text(c, meta.Name).
-									FontSize(13).
-									FontWeight(600).
-									TextColor(pal.TextPrimary).
-									FillWidth().
-									MinWidth(0).
-									SingleLine().
-									TruncateMiddle()
-							}
-
-							// 2. 顶部核心三要素摘要卡（格式 / 分辨率 / 大小）
-							if meta.Format != "" || meta.ShortDimsText != "" || meta.FileSizeText != "" {
+							// 1. 顶部核心三要素摘要卡（格式 / 分辨率 / 大小）：加载期间始终保持三格占位，避免宽度与高度塌陷
+							if loading || meta.Format != "" || meta.ShortDimsText != "" || meta.FileSizeText != "" {
 								ui.Row(c).Gap(6).FillWidth().AlignItems(ui.Stretch).Children(func() {
-									if meta.Format != "" {
-										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldFormat), meta.Format, 56)
+									if loading || meta.Format != "" {
+										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldFormat), meta.Format, 56, loading && meta.Format == "", 30)
 									}
-									if meta.ShortDimsText != "" {
-										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldDimensions), meta.ShortDimsText, 0)
+									if loading || meta.ShortDimsText != "" {
+										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldDimensions), meta.ShortDimsText, 0, loading && meta.ShortDimsText == "", 68)
 									}
-									if meta.FileSizeText != "" {
-										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldSize), meta.FileSizeText, 68)
+									if loading || meta.FileSizeText != "" {
+										renderInfoMetricTile(c, pal, i18n.T(lang, i18n.ImgViewerFieldSize), meta.FileSizeText, 68, loading && meta.FileSizeText == "", 44)
 									}
 								})
 							}
 
-							// 3. 基本信息左右键值卡片
+							// 2. 基本信息左右键值卡片：加载期间固定 5 行骨架，使下方「所在路径」位置纹丝不动
 							basicRows := []infoKV{
 								{i18n.T(lang, i18n.ImgViewerFieldMIME), meta.MIMEType},
 								{i18n.T(lang, i18n.ImgViewerFieldDimensions), meta.DimensionsText},
@@ -914,9 +1021,13 @@ func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, 
 								{i18n.T(lang, i18n.ImgViewerFieldColor), meta.ColorModel},
 								{i18n.T(lang, i18n.ImgViewerFieldModified), meta.ModTimeText},
 							}
+							var basicSkels []float32
+							if loading {
+								basicSkels = []float32{74, 108, 44, 64, 92}
+							}
 							ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
 								renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerInfoBasic))
-								renderInfoKVCard(c, pal, basicRows)
+								renderInfoKVCardWithSkeleton(c, pal, basicRows, basicSkels)
 							})
 
 							// 4. 所在路径卡片 + 一键复制按钮
@@ -970,9 +1081,13 @@ func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, 
 								})
 							}
 
-							// 5. EXIF 拍摄信息卡片
+							// 4. EXIF 拍摄信息卡片：加载中以轻量三行骨架占位，不提前误闪「无 EXIF 信息」
 							ui.Column(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
 								renderInfoSectionTitle(c, pal, i18n.T(lang, i18n.ImgViewerInfoExif))
+								if loading && !exif.HasDetails() {
+									renderInfoExifSkeletonCard(c, pal)
+									return
+								}
 								if !exif.HasDetails() {
 									ui.Box(c).
 										FillWidth().
@@ -1012,19 +1127,19 @@ func (v *AppView) renderImageViewerInfoPanel(c *ui.Context, pal *theme.Palette, 
 								camera := formatCameraName(exif.Make, exif.Model)
 								orientText := formatOrientationLabel(lang, exif.Orientation)
 								exifRows := []infoKV{
-									{i18n.T(lang, i18n.ImgViewerFieldTakenAt), exif.DateTimeOriginal},
-									{i18n.T(lang, i18n.ImgViewerFieldCamera), camera},
-									{i18n.T(lang, i18n.ImgViewerFieldLens), exif.LensModel},
-									{i18n.T(lang, i18n.ImgViewerFieldOrientation), orientText},
-									{i18n.T(lang, i18n.ImgViewerFieldSoftware), exif.Software},
-									{i18n.T(lang, i18n.ImgViewerFieldGPS), exif.GPSCoords},
+									{label: i18n.T(lang, i18n.ImgViewerFieldTakenAt), value: exif.DateTimeOriginal},
+									{label: i18n.T(lang, i18n.ImgViewerFieldCamera), value: camera},
+									{label: i18n.T(lang, i18n.ImgViewerFieldLens), value: exif.LensModel},
+									{label: i18n.T(lang, i18n.ImgViewerFieldOrientation), value: orientText},
+									{label: i18n.T(lang, i18n.ImgViewerFieldSoftware), value: exif.Software},
+									{label: i18n.T(lang, i18n.ImgViewerFieldGPS), value: exif.GPSCoords},
 								}
 								if telemetry == "" {
 									exifRows = append(exifRows,
-										infoKV{i18n.T(lang, i18n.ImgViewerFieldFocal), exif.FocalLength},
-										infoKV{i18n.T(lang, i18n.ImgViewerFieldAperture), exif.FNumber},
-										infoKV{i18n.T(lang, i18n.ImgViewerFieldShutter), exif.ExposureTime},
-										infoKV{i18n.T(lang, i18n.ImgViewerFieldISO), exif.ISO},
+										infoKV{label: i18n.T(lang, i18n.ImgViewerFieldFocal), value: exif.FocalLength},
+										infoKV{label: i18n.T(lang, i18n.ImgViewerFieldAperture), value: exif.FNumber},
+										infoKV{label: i18n.T(lang, i18n.ImgViewerFieldShutter), value: exif.ExposureTime},
+										infoKV{label: i18n.T(lang, i18n.ImgViewerFieldISO), value: exif.ISO},
 									)
 								}
 								renderInfoKVCard(c, pal, exifRows)
@@ -1043,7 +1158,8 @@ func renderInfoSectionTitle(c *ui.Context, pal *theme.Palette, title string) {
 }
 
 // renderInfoMetricTile 渲染顶部核心指标摘要格（fixedWidth > 0 时定宽，否则自适应平分剩余空间）。
-func renderInfoMetricTile(c *ui.Context, pal *theme.Palette, label, value string, fixedWidth float32) {
+// skeleton 为 true 时在数值位绘制静态等高骨架条，保持切图过渡期三格尺寸零抖动。
+func renderInfoMetricTile(c *ui.Context, pal *theme.Palette, label, value string, fixedWidth float32, skeleton bool, skelW float32) {
 	tile := ui.Column(c).
 		Padding(7, 6).
 		Gap(2).
@@ -1062,6 +1178,10 @@ func renderInfoMetricTile(c *ui.Context, pal *theme.Palette, label, value string
 			FontSize(10).
 			TextColor(pal.TextMuted).
 			SingleLine()
+		if skeleton {
+			renderInfoSkeletonBar(c, pal, skelW)
+			return
+		}
 		ui.Text(c, value).
 			FontSize(11).
 			FontWeight(600).
@@ -1071,11 +1191,22 @@ func renderInfoMetricTile(c *ui.Context, pal *theme.Palette, label, value string
 	})
 }
 
-// renderInfoKVCard 渲染圆角浅底分组卡片内的左标签右数值键值行。
+// renderInfoKVCard 渲染圆角浅底分组卡片内的左标签右数值键值行（供图片信息与属性弹窗共用）。
 func renderInfoKVCard(c *ui.Context, pal *theme.Palette, rows []infoKV) {
+	renderInfoKVCardWithSkeleton(c, pal, rows, nil)
+}
+
+// renderInfoKVCardWithSkeleton 支持在加载态对空值行保留标签并用对应宽度的静态骨架条占位，锁死卡片高度。
+func renderInfoKVCardWithSkeleton(c *ui.Context, pal *theme.Palette, rows []infoKV, skelWidths []float32) {
+	skelWidthAt := func(i int) float32 {
+		if i < len(skelWidths) {
+			return skelWidths[i]
+		}
+		return 0
+	}
 	hasAny := false
-	for _, r := range rows {
-		if r.value != "" {
+	for i, r := range rows {
+		if r.value != "" || skelWidthAt(i) > 0 {
 			hasAny = true
 			break
 		}
@@ -1093,8 +1224,10 @@ func renderInfoKVCard(c *ui.Context, pal *theme.Palette, rows []infoKV) {
 		AlignItems(ui.Stretch).
 		Children(func() {
 			rendered := 0
-			for _, r := range rows {
-				if r.value == "" {
+			for i, r := range rows {
+				sw := skelWidthAt(i)
+				showSkeleton := r.value == "" && sw > 0
+				if r.value == "" && !showSkeleton {
 					continue
 				}
 				if rendered > 0 {
@@ -1112,6 +1245,10 @@ func renderInfoKVCard(c *ui.Context, pal *theme.Palette, rows []infoKV) {
 							TextColor(pal.TextSecondary).
 							SingleLine().
 							Shrink(0)
+						if showSkeleton {
+							renderInfoSkeletonBar(c, pal, sw)
+							return
+						}
 						ui.Text(c, r.value).
 							FontSize(11).
 							FontWeight(500).
@@ -1123,6 +1260,39 @@ func renderInfoKVCard(c *ui.Context, pal *theme.Palette, rows []infoKV) {
 							MinWidth(0)
 					})
 				rendered++
+			}
+		})
+}
+
+// renderInfoExifSkeletonCard 渲染 EXIF 加载中的三行静态骨架卡片，避免切图瞬间先闪现「无 EXIF 信息」。
+func renderInfoExifSkeletonCard(c *ui.Context, pal *theme.Palette) {
+	pairs := [3][2]float32{
+		{46, 98},
+		{40, 114},
+		{52, 82},
+	}
+	ui.Column(c).
+		FillWidth().
+		Radius(8).
+		Background(pal.SurfaceBg).
+		Border(1, pal.Border).
+		Clip().
+		AlignItems(ui.Stretch).
+		Children(func() {
+			for i, pair := range pairs {
+				if i > 0 {
+					ui.Box(c).FillWidth().Height(1).Background(pal.Border)
+				}
+				ui.Row(c).
+					FillWidth().
+					Padding(7, 10).
+					Gap(10).
+					AlignItems(ui.Center).
+					Justify(ui.SpaceBetween).
+					Children(func() {
+						renderInfoSkeletonBar(c, pal, pair[0])
+						renderInfoSkeletonBar(c, pal, pair[1])
+					})
 			}
 		})
 }

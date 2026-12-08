@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -279,5 +280,206 @@ func TestFitViewerBitmapClamping(t *testing.T) {
 	w, h = fitViewerBitmap(small, 800, 600)
 	if w != 120 || h != 80 {
 		t.Fatalf("expected small bitmap kept at 120x80, got %.1fx%.1f", w, h)
+	}
+}
+
+func TestImageViewerStageScrollNavigationAndCleanInfoPanel(t *testing.T) {
+	dir := t.TempDir()
+	writeViewerTestPNG(t, filepath.Join(dir, "01_alpha.png"), 320, 200, color.NRGBA{R: 220, G: 80, B: 60, A: 255})
+	writeViewerTestPNG(t, filepath.Join(dir, "02_beta.png"), 320, 200, color.NRGBA{R: 60, G: 180, B: 100, A: 255})
+	writeViewerTestPNG(t, filepath.Join(dir, "03_gamma.png"), 320, 200, color.NRGBA{R: 60, G: 110, B: 230, A: 255})
+
+	state := core.NewAppStateWithPath(dir)
+	state.WaitAllAsync()
+	state.SetSort(fsops.SortName, true)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1180, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	if err := state.OpenEntry(state.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+
+	// 推进时钟避开零时间边界，将指针定位在主画布中央
+	tt.Advance(time.Second)
+	stageX, stageY := float32(600), float32(380)
+
+	// 1. 实体鼠标滚轮向下滚动一格 -> 切至 index=1
+	tt.Wheel(stageX, stageY, 0, 30)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ImageViewer.Index != 1 {
+		t.Fatalf("expected wheel down switched to index=1, got %d", state.ImageViewer.Index)
+	}
+
+	// 2. 冷却期内连续触发滚轮 -> 应防连跳，仍停在 index=1
+	tt.Advance(20 * time.Millisecond)
+	tt.Wheel(stageX, stageY, 0, 30)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ImageViewer.Index != 1 {
+		t.Fatalf("expected wheel cooldown prevented double jump, got %d", state.ImageViewer.Index)
+	}
+
+	// 3. 超过滚轮冷却后再向下滚 -> 切至 index=2
+	tt.Advance(viewerWheelCooldown + 20*time.Millisecond)
+	tt.Wheel(stageX, stageY, 0, 30)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ImageViewer.Index != 2 {
+		t.Fatalf("expected wheel down switched to index=2, got %d", state.ImageViewer.Index)
+	}
+
+	// 4. 超过冷却后向上滚 -> 切回 index=1
+	tt.Advance(viewerWheelCooldown + 20*time.Millisecond)
+	tt.Wheel(stageX, stageY, 0, -30)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ImageViewer.Index != 1 {
+		t.Fatalf("expected wheel up switched back to index=1, got %d", state.ImageViewer.Index)
+	}
+
+	// 5. 触控板高精度滚动：微小增量不足阈值不切换，累计达阈值后切回 index=0
+	tt.Advance(viewerTrackpadCooldown + 20*time.Millisecond)
+	tt.Scroll(stageX, stageY, 0, -15)
+	tt.Frame()
+	if state.ImageViewer.Index != 1 {
+		t.Fatalf("expected sub-threshold trackpad scroll not to switch, got %d", state.ImageViewer.Index)
+	}
+	tt.Advance(20 * time.Millisecond)
+	tt.Scroll(stageX, stageY, 0, -25)
+	state.WaitAllAsync()
+	tt.Frame()
+	if state.ImageViewer.Index != 0 {
+		t.Fatalf("expected accumulated trackpad scroll switched to index=0, got %d", state.ImageViewer.Index)
+	}
+
+	// 6. 对比展开 Info 面板前后的文件名文本出现次数：确认右侧 Info 顶部不再重复渲染文件名，且三要素指标卡正常显示
+	countNameHits := func() int {
+		hits := 0
+		for _, txt := range tt.Texts() {
+			if txt == "01_alpha.png" {
+				hits++
+			}
+		}
+		return hits
+	}
+	hitsBeforeInfo := countNameHits()
+	state.ToggleImageViewerInfo()
+	tt.Frame()
+	if hitsAfterInfo := countNameHits(); hitsAfterInfo != hitsBeforeInfo {
+		t.Fatalf("expected Info panel not to duplicate filename: before=%d after=%d", hitsBeforeInfo, hitsAfterInfo)
+	}
+	if !tt.HasText("PNG") {
+		t.Fatalf("expected Info summary tile format PNG rendered")
+	}
+}
+
+func TestConsumeStageScrollTrackpadGuards(t *testing.T) {
+	var iv imageViewerViewState
+	now := time.Unix(1_700_000_000, 0)
+
+	// 惯性尾波必须被忽略
+	if step := iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DY: 120, Precise: true, Momentum: true, Time: now}); step != 0 {
+		t.Fatalf("expected momentum scroll ignored, got %d", step)
+	}
+
+	// 按住 Cmd/Ctrl 修饰键不触发切图
+	if step := iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DY: 60, Mods: ui.Super, Time: now}); step != 0 {
+		t.Fatalf("expected Cmd+scroll ignored, got %d", step)
+	}
+
+	// 触控板双指水平轻扫（DX 主导）同样支持切图，且冷却期内吞掉余量防连跳
+	if step := iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DX: 20, DY: 3, Precise: true, Time: now}); step != 0 {
+		t.Fatalf("expected first half swipe not to trigger yet, got %d", step)
+	}
+	if step := iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DX: 20, DY: 2, Precise: true, Time: now.Add(20 * time.Millisecond)}); step != 1 {
+		t.Fatalf("expected horizontal swipe to step +1, got %d", step)
+	}
+	if step := iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DX: 80, Precise: true, Time: now.Add(80 * time.Millisecond)}); step != 0 {
+		t.Fatalf("expected swipe during trackpad cooldown ignored, got %d", step)
+	}
+
+	// 反向滑动应立即重置前序未触发的累计方向
+	after := now.Add(viewerTrackpadCooldown + 50*time.Millisecond)
+	_ = iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DY: 25, Precise: true, Time: after})
+	if step := iv.consumeStageScroll(ui.InputEvent{Kind: ui.InputScroll, DY: -40, Precise: true, Time: after.Add(20 * time.Millisecond)}); step != -1 {
+		t.Fatalf("expected reverse swipe to reset accum and step -1, got %d", step)
+	}
+}
+
+func TestImageViewerInfoSkeletonPreservesLayoutWhileLoading(t *testing.T) {
+	dir := t.TempDir()
+	writeViewerTestPNG(t, filepath.Join(dir, "sample.png"), 320, 200, color.NRGBA{R: 80, G: 160, B: 220, A: 255})
+
+	state := core.NewAppStateWithPath(dir)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1180, 760)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	if err := state.OpenEntry(state.ActivePane().Visible[0]); err != nil {
+		t.Fatalf("OpenEntry failed: %v", err)
+	}
+	state.WaitAllAsync()
+	state.ToggleImageViewerInfo()
+	tt.Frame()
+
+	lang := state.Lang
+	pathLabel := i18n.T(lang, i18n.ImgViewerFieldPath)
+	loadedPathRect, ok := tt.Find(pathLabel)
+	if !ok {
+		t.Fatalf("expected path section title %q after load", pathLabel)
+	}
+
+	// 模拟切图瞬间进入 Loading 态（仅保留预填的文件大小、修改时间与路径，其余元数据待后台解析）
+	savedMeta := state.ImageViewer.Meta
+	state.ImageViewer.Loading = true
+	state.ImageViewer.Meta = fsops.ImageMeta{
+		Path:         savedMeta.Path,
+		Name:         savedMeta.Name,
+		FileSize:     savedMeta.FileSize,
+		FileSizeText: savedMeta.FileSizeText,
+		ModTimeText:  savedMeta.ModTimeText,
+	}
+	tt.Frame()
+
+	// 1. 加载期间 3 个摘要格与 5 行基本信息标签全部保留渲染，不因字段为空而消失塌陷
+	for _, key := range []i18n.Key{
+		i18n.ImgViewerFieldFormat,
+		i18n.ImgViewerFieldDimensions,
+		i18n.ImgViewerFieldSize,
+		i18n.ImgViewerFieldMIME,
+		i18n.ImgViewerFieldAspect,
+		i18n.ImgViewerFieldColor,
+		i18n.ImgViewerFieldModified,
+	} {
+		label := i18n.T(lang, key)
+		if !tt.HasText(label) {
+			t.Fatalf("expected Info label %q kept visible during loading skeleton", label)
+		}
+	}
+
+	// 2. 加载期间不应误闪「无 EXIF 信息」
+	if noExif := i18n.T(lang, i18n.ImgViewerInfoNoExif); tt.HasText(noExif) {
+		t.Fatalf("expected %q hidden while EXIF skeleton is loading", noExif)
+	}
+
+	// 3. 对比「所在路径」标题在加载骨架态与加载完成态的 Y 坐标，确保布局零跳动（误差 <= 2px）
+	loadingPathRect, ok := tt.Find(pathLabel)
+	if !ok {
+		t.Fatalf("expected path section title %q during loading", pathLabel)
+	}
+	if dy := absFloat32(loadingPathRect.Y - loadedPathRect.Y); dy > 2 {
+		t.Fatalf("expected path section Y stable across loading/loaded, got loading=%.1f loaded=%.1f (dy=%.1f)", loadingPathRect.Y, loadedPathRect.Y, dy)
 	}
 }
