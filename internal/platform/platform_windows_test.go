@@ -43,6 +43,25 @@ func TestWrapFileIconCallsHandler(t *testing.T) {
 	}
 }
 
+func TestWrapTypeIconCallsHandler(t *testing.T) {
+	wrapped := wrapTypeIcon(func(ext string, size int) ([]byte, error) {
+		return []byte(ext), nil
+	})
+	if wrapped == nil {
+		t.Fatal("expected wrapped handler")
+	}
+	got, err := wrapped("html", 96)
+	if err != nil {
+		t.Fatalf("wrapped handler returned error: %v", err)
+	}
+	if string(got) != "html" {
+		t.Fatalf("unexpected handler result: %q", got)
+	}
+	if wrapTypeIcon(nil) != nil {
+		t.Fatal("expected nil handler to stay nil")
+	}
+}
+
 func TestWrapFileIconSkipsRemotePaths(t *testing.T) {
 	if !isRemotePath(`\\server\share\app.exe`) {
 		t.Fatal("expected UNC path recognized as remote")

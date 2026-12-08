@@ -204,13 +204,36 @@ func wrapFileIcon(fn func(path string, size int) ([]byte, error)) func(path stri
 		if isRemotePath(path) {
 			return nil, fmt.Errorf("mygo: skip native icon on a remote path: %s", path)
 		}
-		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
-		r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
-		if r == 0 || r == 1 { // S_OK / S_FALSE
-			defer procCoUninitialize.Call()
-		}
+		restore := enterSTA()
+		defer restore()
 		return fn(path, size)
+	}
+}
+
+// wrapTypeIcon 与 wrapFileIcon 走同一套 COM STA 包装：TypeIcon 内部通过临时路径构造
+// SHSimpleIDListFromPath，同样要求调用线程已初始化 COM。
+func wrapTypeIcon(fn func(ext string, size int) ([]byte, error)) func(ext string, size int) ([]byte, error) {
+	if fn == nil {
+		return nil
+	}
+	return func(ext string, size int) ([]byte, error) {
+		restore := enterSTA()
+		defer restore()
+		return fn(ext, size)
+	}
+}
+
+// enterSTA 锁定当前 OS 线程并进入 STA 单元，返回成对恢复的函数。
+// Go 的普通 goroutine 不保证线程亲和，而 Shell 图标接口要求调用线程已初始化 COM。
+func enterSTA() func() {
+	runtime.LockOSThread()
+	r, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	initialized := r == 0 || r == 1 // S_OK / S_FALSE
+	return func() {
+		if initialized {
+			procCoUninitialize.Call()
+		}
+		runtime.UnlockOSThread()
 	}
 }
 

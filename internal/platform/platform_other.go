@@ -51,6 +51,11 @@ func wrapFileIcon(fn func(path string, size int) ([]byte, error)) func(path stri
 	return fn
 }
 
+// wrapTypeIcon 在非 Windows 平台同样无需线程包装，直接透传宿主类型图标实现。
+func wrapTypeIcon(fn func(ext string, size int) ([]byte, error)) func(ext string, size int) ([]byte, error) {
+	return fn
+}
+
 // OpenDefault 调用 xdg-open 打开文件。
 func OpenDefault(path string) error {
 	return exec.Command("xdg-open", path).Start()

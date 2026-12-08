@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -896,7 +897,7 @@ func TestGridNewTabZeroLayoutShiftAndAppIcons(t *testing.T) {
 		if iconCalls == 0 {
 			t.Fatalf("expected FileIcon handler called for .app bundle")
 		}
-		if v.nativeIcons.Get(appEntry.Path, appEntry.ModTime, appEntry.Size) == nil {
+		if v.nativeIcons.Get(*appEntry) == nil {
 			t.Fatalf("expected decoded app bitmap cached after WaitIdle")
 		}
 		if !tt.HasText(i18n.T(i18n.LangZH, i18n.KindApp)) {
@@ -977,7 +978,7 @@ func TestExecutableNativeIconUsesInjectedHandler(t *testing.T) {
 		if entry.Kind != fsops.KindExecutable {
 			t.Fatalf("expected %s recognized as KindExecutable, got %v", name, entry.Kind)
 		}
-		if v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size) == nil {
+		if v.nativeIcons.Get(*entry) == nil {
 			t.Fatalf("expected decoded native bitmap cached for %s", name)
 		}
 	}
@@ -989,6 +990,183 @@ func TestExecutableNativeIconUsesInjectedHandler(t *testing.T) {
 		t.Fatalf("expected no extension badge for native executable icons")
 	}
 	saveSnapshot(t, tt, "windows_exec_icon_grid.png")
+}
+
+func TestTypeIconsSharedByExtensionAndSkipImages(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"a.html", "b.html", "report.pdf", "photo.png"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 注入真实 PNG，验证按扩展名共享缓存、图片走内置缩略图而非系统图标。
+	var iconBuf bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 64, 64))
+	if err := png.Encode(&iconBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	pngBytes := iconBuf.Bytes()
+
+	var mu sync.Mutex
+	typeCalls := map[string]int{}
+	fileCalls := 0
+	platform.SetTypeIconHandler(func(ext string, size int) ([]byte, error) {
+		mu.Lock()
+		typeCalls[ext]++
+		mu.Unlock()
+		return pngBytes, nil
+	})
+	defer platform.SetTypeIconHandler(nil)
+	platform.SetFileIconHandler(func(path string, size int) ([]byte, error) {
+		mu.Lock()
+		fileCalls++
+		mu.Unlock()
+		return pngBytes, nil
+	})
+	defer platform.SetFileIconHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+	v.nativeIcons.WaitIdle()
+	tt.Frame()
+
+	mu.Lock()
+	htmlCalls, pdfCalls, pngCalls := typeCalls["html"], typeCalls["pdf"], typeCalls["png"]
+	calls := len(typeCalls)
+	fileCallsSeen := fileCalls
+	mu.Unlock()
+
+	// 两个 .html 共用一个扩展名缓存项；.png 不再请求系统图标（保留内置缩略图/图片查看器）。
+	if htmlCalls != 1 || pdfCalls != 1 || pngCalls != 0 || calls != 2 {
+		t.Fatalf("unexpected type icon calls: html=%d pdf=%d png=%d kinds=%d", htmlCalls, pdfCalls, pngCalls, calls)
+	}
+	if fileCallsSeen != 0 {
+		t.Fatalf("expected no per-path icon calls for regular files, got %d", fileCallsSeen)
+	}
+
+	entries := state.ActivePane().Visible
+	find := func(name string) fsops.Entry {
+		for _, entry := range entries {
+			if entry.Name == name {
+				return entry
+			}
+		}
+		t.Fatalf("expected %s in visible entries", name)
+		return fsops.Entry{}
+	}
+	for _, name := range []string{"a.html", "b.html", "report.pdf"} {
+		if v.nativeIcons.Get(find(name)) == nil {
+			t.Fatalf("expected shared native bitmap cached for %s", name)
+		}
+	}
+	if v.nativeIcons.Get(find("photo.png")) != nil {
+		t.Fatalf("expected images to keep thumbnails instead of system icons")
+	}
+
+	// 模拟默认打开程序被更换：主动失效后应重新向系统取一次。
+	v.nativeIcons.InvalidateTypeIcons()
+	if v.nativeIcons.Get(find("a.html")) != nil {
+		t.Fatalf("expected cache miss after invalidation")
+	}
+	v.nativeIcons.WaitIdle()
+	if v.nativeIcons.Get(find("a.html")) == nil {
+		t.Fatalf("expected reloaded bitmap after invalidation")
+	}
+	mu.Lock()
+	htmlCalls = typeCalls["html"]
+	mu.Unlock()
+	if htmlCalls != 2 {
+		t.Fatalf("expected html type icon requested twice after invalidation, got %d", htmlCalls)
+	}
+
+	// TTL 到期后先返回旧图标，同时在后台刷新，不出现占位闪烁。
+	htmlEntry := find("a.html")
+	v.nativeIcons.mu.Lock()
+	if item := v.nativeIcons.items[nativeIconKey{ext: "html"}]; item != nil {
+		item.loadedAt = time.Now().Add(-2 * typeIconTTL).UnixNano()
+	}
+	v.nativeIcons.mu.Unlock()
+	if v.nativeIcons.Get(htmlEntry) == nil {
+		t.Fatalf("expected stale bitmap to stay visible during TTL refresh")
+	}
+	v.nativeIcons.WaitIdle()
+	mu.Lock()
+	htmlCalls = typeCalls["html"]
+	mu.Unlock()
+	if htmlCalls != 3 {
+		t.Fatalf("expected background refresh after TTL, got %d html calls", htmlCalls)
+	}
+}
+
+func TestGenericTypeIconsFallBackToTabler(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"main.go", "config.json", "report.pdf"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// .go/.json 返回通用空白页（应回退 Tabler），.pdf 返回带专属图形的图标（应保留）。
+	blank := genericDocumentPagePNG(t, 96)
+	branded := brandedDocumentPagePNG(t, 96)
+	platform.SetTypeIconHandler(func(ext string, size int) ([]byte, error) {
+		if ext == "pdf" {
+			return branded, nil
+		}
+		return blank, nil
+	})
+	defer platform.SetTypeIconHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+	v.nativeIcons.WaitIdle()
+	tt.Frame()
+
+	find := func(name string) fsops.Entry {
+		for _, entry := range state.ActivePane().Visible {
+			if entry.Name == name {
+				return entry
+			}
+		}
+		t.Fatalf("expected %s in visible entries", name)
+		return fsops.Entry{}
+	}
+
+	for _, name := range []string{"main.go", "config.json"} {
+		entry := find(name)
+		if v.nativeIcons.Get(entry) != nil {
+			t.Fatalf("expected %s to fall back to the in-app icon", name)
+		}
+		if !v.nativeIcons.Unavailable(entry) {
+			t.Fatalf("expected %s to be marked unavailable", name)
+		}
+	}
+	if v.nativeIcons.Get(find("report.pdf")) == nil {
+		t.Fatal("expected the branded pdf icon to be kept")
+	}
+	if v.nativeIcons.Unavailable(find("report.pdf")) {
+		t.Fatal("expected the branded pdf icon not to be marked unavailable")
+	}
+
+	// 回退 Tabler 的条目在网格视图恢复扩展名角标，便于与文件类型对应。
+	state.SetViewMode(core.ViewGrid)
+	tt.Frame()
+	if !tt.HasText("GO") || !tt.HasText("JSON") {
+		t.Fatalf("expected extension badges restored for fallback icons")
+	}
 }
 
 func TestSwitchTabRestoresGridFocusAndAccent(t *testing.T) {

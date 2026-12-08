@@ -208,21 +208,21 @@ func (v *AppView) renderGridCardPreview(c *ui.Context, pal *theme.Palette, entry
 		}
 	}
 
-	if usesNativeIcon(entry) {
-		if nativeBmp := v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size); nativeBmp != nil {
-			ui.Image(c, nativeBmp).
-				Size(gridIconBoxSize, gridIconBoxSize).
-				Fit(ui.Contain).
-				Shrink(0)
-			return
-		}
+	if nativeBmp := v.nativeIcons.Get(entry); nativeBmp != nil {
+		ui.Image(c, nativeBmp).
+			Size(gridIconBoxSize, gridIconBoxSize).
+			Fit(ui.Contain).
+			Shrink(0)
+		return
 	}
 
 	fg := entryColor(pal, entry.Kind)
 	icon := icons.Get(entryIcon(entry.Kind))
-	// 原生图标条目（macOS .app、Windows .exe/.msi）在加载完成前也不叠加扩展名角标，
-	// 避免占位图标（22px 图标 + 角标）与加载后的 56px 原生图标之间发生尺寸跳动。
-	showBadge := !entry.IsDir && !usesNativeIcon(entry) && entry.Badge != ""
+	// 原生图标条目（文档类型图标、macOS .app、Windows .exe/.msi）在加载完成前也不叠加扩展名角标，
+	// 避免占位图标（22px 图标 + 角标）与加载后的 56px 原生图标之间发生尺寸跳动；
+	// 若系统只返回通用空白页、最终回退 Tabler 图标，则恢复角标。
+	showBadge := !entry.IsDir && entry.Badge != "" &&
+		(!usesNativeIcon(entry) || v.nativeIcons.Unavailable(entry))
 
 	ui.Box(c).
 		Width(gridIconBoxSize).

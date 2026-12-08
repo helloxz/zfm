@@ -22,7 +22,6 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、隐藏文件、默认打开）。
 - `internal/theme/`：暗色/亮色语义色板单例（零帧分配）。
 - `internal/i18n/`：中英文双语枚举数组词典（O(1) 查表，零帧分配）。
-- `internal/telemetry/`：匿名使用统计上报（单 goroutine、异步非阻塞；仅打包发行版启用，开发版与未打包运行直接跳过）。
 - `internal/ui/`：MyGo 声明式渲染层（按 `app` / `sidebar` / `tabbar` / `toolbar` / `workspace` / `filelist` / `filegrid` / `context_menu` / `settings_modal` / `confirm_modal` / `widgets` 拆分）。
 - `assets/icons/`：`go:embed` 内嵌精简 SVG 图标（**统一使用 [Tabler Icons](https://tabler.io/icons)** 官方矢量图标，全局 `sync.Once` 一次解析复用）。
 
@@ -42,7 +41,7 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - **视图模式**：一期同时支持**详细列表视图**与**网格视图**。
 - **删除策略**：默认**移入系统回收站**；右键菜单额外提供**永久删除…**并弹出二次确认框。
 - **右键新建**：详细列表行满宽铺满视口时没有空白像素可右键，因此**条目右键菜单末尾同样提供「新建文件夹 / 新建文件」**（与空白区背景菜单判定一致，虚拟回收站内不提供）；网格视图共用同一菜单。
-- **图标规范**：应用内所有界面与文件类型矢量图标**统一使用 [Tabler Icons](https://tabler.io/icons)（MIT 协议）**，后续新增或替换图标均须从 Tabler Icons 官方 SVG 按需提取，**禁止手画或混用其他图标库**。合入 `assets/icons/` 时保持 `viewBox="0 0 24 24"`、移除 Tabler 占位空路径（`M0 0h24v24H0z`），描边图标统一 `stroke-width="1.8"`（`folder.svg` 例外，使用 Tabler `filled/folder.svg` 实心样式）。
+- **图标规范**：应用内界面控件与回退用的文件类型矢量图标**统一使用 [Tabler Icons](https://tabler.io/icons)（MIT 协议）**，后续新增或替换图标均须从 Tabler Icons 官方 SVG 按需提取，**禁止手画或混用其他图标库**。合入 `assets/icons/` 时保持 `viewBox="0 0 24 24"`、移除 Tabler 占位空路径（`M0 0h24v24H0z`），描边图标统一 `stroke-width="1.8"`（`folder.svg` 例外，使用 Tabler `filled/folder.svg` 实心样式）。**文件条目图标优先取系统原生图标**（文档类型图标按扩展名缓存，`.app`/`.exe`/`.msi` 按路径缓存），文件夹、图片缩略图缺失与无扩展名条目仍用 Tabler 回退。
 - **隐藏规则**：默认隐藏对齐系统语义——macOS 识别 `UF_HIDDEN` 标志（`/usr`、`/etc`、`~/Library` 等，与访达一致），Windows 识别 Hidden + System 属性（与资源管理器「隐藏受保护的操作系统文件」一致）。工具栏「隐藏文件」开关可临时显示；手动输入/补全路径不受隐藏过滤限制，系统目录仍可直接进入。
 - **根目录识别**：macOS 系统盘根目录下 Applications / Library / System / Users 在列表「类型」列与网格副标题显示用途文案（应用程序 / 资源库 / 系统 / 用户），**不改变真实名称、排序与搜索**，避免“显示中文名、输入英文路径”的割裂。
 
@@ -55,14 +54,6 @@ GOOS=windows GOARCH=amd64 go build ./cmd/zfm  # Windows 交叉编译校验
 - **不可接管**：Finder 桌面、打开/保存面板、AppleScript 直连 Finder、`open -R` 等硬编码路径；Windows 需改 `Winlogon\Shell`，明确不做。
 - **注意**：`infoPlist` 会整键覆盖 MyGo 生成的 `CFBundleDocumentTypes`，后续若使用 `mygo.json` 的 `fileAssociations` 必须手动合并进该数组。
 - **自查命令**：`ZFM_LS_PROBE=1 go test ./internal/platform -run TestLaunchServicesReadFolders -v` 打印当前 `public.folder` 默认处理器（只读，不改系统）。
-
-### 隐私：匿名使用统计
-- **默认开启、可随时关闭**：设置弹窗 → 隐私 →「匿名使用统计」。只上报 `product_id` / `app_version` / `os` / `os_version` / `arch` / `install_id` / `client_ts`，用于评估安装量、日活设备数与版本分布，不发送任何文件、路径或账号信息。
-- **仅打包发行版启用**：开发版（`MYGO_DEV=1`）与未打包运行（版本号为空）不创建上报器，避免热重载污染数据。
-- **触发规则**（满足其一，单 goroutine 每小时只做一次时间戳判断）：距上次成功上报 ≥ 12 小时；或上海自然日已变化（跨天补报，保证日活按上海日聚合时不缺失）。
-- **配额保护**：失败仅对网络错误/5xx 重试一次（5s 后）；400/413 不重试；429 按 `X-RateLimit-Reset` 记入 `blocked_until`，当天不再尝试（服务端限制为每 IP 每天 10 次、跨产品共享）。
-- **本地状态**：`<DataDir>/analytics.json`（`install_id` + `last_report_at` + `blocked_until`，0600、原子写入），**不写入 `settings.json`**；关闭统计不清除 `install_id`。
-- **系统版本**：macOS 取 `kern.osproductversion` 并截断为 `major.minor`（如 `15.7`）；Windows 由 `RtlGetVersion` 的 build 号查营销版本表（如 `11 23H2`），未知 build 回退 `11`/`10`。
 
 ## 5. 性能、内存与代码红线
 1. **零阻塞 UI 线程**：所有目录读取与文件 I/O 必须在后台 goroutine 异步执行，切目录通过 `context.Context` 取消过期任务。

@@ -133,6 +133,11 @@ func wrapFileIcon(fn func(path string, size int) ([]byte, error)) func(path stri
 	return fn
 }
 
+// wrapTypeIcon 在 macOS 下同样无需线程包装，直接透传宿主类型图标实现。
+func wrapTypeIcon(fn func(ext string, size int) ([]byte, error)) func(ext string, size int) ([]byte, error) {
+	return fn
+}
+
 // OpenDefault 调用 macOS 默认关联程序异步打开文件或目录。
 func OpenDefault(path string) error {
 	return exec.Command("open", path).Start()

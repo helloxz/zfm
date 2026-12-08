@@ -124,6 +124,7 @@ func main() {
 		// 注入 MyGo 原生系统回收站、文件图标、菜单应用图标、剪贴板与已安装应用枚举实现
 		platform.SetTrashHandler(mygo.Shell.TrashItem)
 		platform.SetFileIconHandler(mygo.Shell.FileIcon)
+		platform.SetTypeIconHandler(mygo.Shell.TypeIcon)
 		zfmui.SetMenuIconBuilder(func(data []byte) (ui.MenuIcon, error) {
 			return mygo.NewMenuIcon(data, false)
 		})

@@ -158,11 +158,9 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 							return
 						}
 					}
-					if usesNativeIcon(entry) {
-						if bmp := v.nativeIcons.Get(entry.Path, entry.ModTime, entry.Size); bmp != nil {
-							ui.Image(c, bmp).Size(listIconSize, listIconSize).Fit(ui.Contain).Shrink(0)
-							return
-						}
+					if bmp := v.nativeIcons.Get(entry); bmp != nil {
+						ui.Image(c, bmp).Size(listIconSize, listIconSize).Fit(ui.Contain).Shrink(0)
+						return
 					}
 					ui.Icon(c, icons.Get(entryIcon(entry.Kind))).
 						FontSize(listIconSize).

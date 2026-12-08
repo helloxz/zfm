@@ -27,6 +27,8 @@ var (
 	volumesFn      func() []Volume
 	fileIconMu     sync.RWMutex
 	fileIconFn     func(path string, size int) ([]byte, error)
+	typeIconMu     sync.RWMutex
+	typeIconFn     func(ext string, size int) ([]byte, error)
 
 	// volumeNames 缓存「卷根路径 → 展示名」，由 Volumes() 每次枚举后整体替换。
 	// 采用不可变 map + atomic 指针，渲染帧查询无需加锁、无分配，也不会触发任何磁盘/系统调用。
@@ -35,6 +37,9 @@ var (
 
 // ErrFileIconUnsupported 表示当前运行环境未注入宿主文件图标处理器。
 var ErrFileIconUnsupported = errors.New("file icon handler unavailable")
+
+// ErrTypeIconUnsupported 表示当前运行环境未注入宿主文件类型图标处理器。
+var ErrTypeIconUnsupported = errors.New("file type icon handler unavailable")
 
 // SetTrashHandler 允许入口层注入宿主框架的原生回收站实现（例如 mygo.Shell.TrashItem，
 // 可在 macOS 上保留 Finder“放回原处”元数据）；未注入时使用平台默认纯 Go 实现，便于单测隔离。
@@ -165,6 +170,42 @@ func FileIcon(path string, size int) ([]byte, error) {
 		return nil, ErrFileIconUnsupported
 	}
 	return fn(path, size)
+}
+
+// SetTypeIconHandler 允许入口层注入宿主框架的「按扩展名取图标」实现（如 mygo.Shell.TypeIcon）。
+// 该通道不依赖真实文件：macOS 由 LaunchServices 解析该类型的默认打开程序并返回其文档图标，
+// 因此按扩展名缓存一次即可让同类型文件复用，避免大目录逐文件调用。
+// Windows 下同样需要 COM STA，复用 wrapFileIcon 相同的线程包装。
+func SetTypeIconHandler(fn func(ext string, size int) ([]byte, error)) {
+	typeIconMu.Lock()
+	typeIconFn = wrapTypeIcon(fn)
+	typeIconMu.Unlock()
+}
+
+// HasTypeIconHandler 返回是否已注册按扩展名取图标的处理器。
+func HasTypeIconHandler() bool {
+	typeIconMu.RLock()
+	ok := typeIconFn != nil
+	typeIconMu.RUnlock()
+	return ok
+}
+
+// HasIconHandler 返回是否至少注入了文件图标或类型图标处理器，
+// 便于渲染层一次性快速跳过无效的异步图标请求。
+func HasIconHandler() bool {
+	return HasFileIconHandler() || HasTypeIconHandler()
+}
+
+// TypeIcon 获取指定扩展名（不含点）对应的原生 PNG 文档图标字节流，
+// 不含真实文件路径，可在后台 worker 中安全调用。
+func TypeIcon(ext string, size int) ([]byte, error) {
+	typeIconMu.RLock()
+	fn := typeIconFn
+	typeIconMu.RUnlock()
+	if fn == nil {
+		return nil, ErrTypeIconUnsupported
+	}
+	return fn(ext, size)
 }
 
 // Volume 描述系统中的一个磁盘卷或盘符（macOS 卷 / Windows 盘符）。
