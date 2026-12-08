@@ -34,6 +34,11 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 	pv.grid.Selection = &pv.selection
 	pv.grid.Key = func(i int) any { return entries[i].Path }
 	pv.grid.Label = func(i int) string { return entries[i].Name }
+
+	// 与 MyGo GridView 内部保持一致的卡片间距，用于内容坐标下的框选命中反推与边缘自动滚动。
+	gridGap := c.Theme().Space(2)
+	stepGridMarqueeAutoScroll(c, pane, pv, gridGap)
+
 	pv.gridCardHits = pv.gridCardHits[:0]
 
 	// 多选超过 1 项时复用缓冲一次收集有序路径，单项拖拽走值字段避免每张网格卡片堆分配
@@ -147,19 +152,36 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				TextAlign(ui.Center).
 				SingleLine()
 		})
-	}).Padding(10, 14).Grow(1).MinHeight(0).TrackScroll(pv.gridScroll).
-		// 网格右键按下时在弹出原生菜单前先激活该栏并将未选中的目标卡片切为当前选中态（若已在多选集中则保持多选），
-		// 挂在外层网格容器且始终返回 false，不干扰单个卡片的左键点击、双击与拖拽命中。
+	}).Padding(marqueeGridPadY, marqueeGridPadX).Grow(1).MinHeight(0).TrackScroll(pv.gridScroll).
+		// 外层网格容器统一承接：
+		//  1. 空白区左键按下 -> 捕获指针并驱动拉框多选 / 单击空白取消选中（命中卡片时返回 false 交由卡片点击与拖拽处理）；
+		//  2. 右键按下 -> 在弹出原生菜单前激活该栏并将未选中的目标卡片切为当前选中态（已在多选集中则保持多选）。
 		HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind == ui.InputPointerDown && isSplit && !isActive {
 				v.activatePane(slotIdx)
 			}
-			if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
-				wx := pv.gridRect.X + ev.X
-				wy := pv.gridRect.Y + ev.Y
-				for _, hit := range pv.gridCardHits {
-					r := hit.rect
-					if wx >= r.X && wx < r.X+r.W && wy >= r.Y && wy < r.Y+r.H {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 0 {
+					if pane.RenamingPath != "" || len(entries) == 0 || v.hasModalOpen() || pv.gridRect.W <= 0 {
+						return false
+					}
+					wx := pv.gridRect.X + ev.X
+					wy := pv.gridRect.Y + ev.Y
+					if _, onCard := hitGridCardRect(pv.gridCardHits, wx, wy); onCard {
+						return false
+					}
+					v.focusWorkspace = true
+					pv.marquee.begin(marqueeViewGrid, ev.X, ev.Y+pv.gridScroll.Y, ev.Y, ev.Mods, &pv.selection)
+					return true
+				}
+				if ev.Button == 1 {
+					if pv.marquee.active() {
+						pv.marquee.reset()
+					}
+					wx := pv.gridRect.X + ev.X
+					wy := pv.gridRect.Y + ev.Y
+					if hit, ok := hitGridCardRect(pv.gridCardHits, wx, wy); ok {
 						if !pv.selection.Has(hit.path) {
 							pv.selection.Clear()
 							pv.selection.Add(hit.path)
@@ -168,8 +190,35 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 							}
 							v.focusWorkspace = true
 						}
-						break
 					}
+				}
+			case ui.InputPointerMove:
+				if pv.marquee.pressed && pv.marquee.kind == marqueeViewGrid {
+					pv.marquee.curX = ev.X
+					pv.marquee.curY = ev.Y
+					if pv.marquee.updateDragThreshold(ev.Y + pv.gridScroll.Y) {
+						pv.marquee.lastScrollY = pv.gridScroll.Y
+						applyGridMarqueeSelection(pane, pv, gridGap)
+					}
+					return true
+				}
+			case ui.InputPointerUp:
+				if pv.marquee.pressed && pv.marquee.kind == marqueeViewGrid && ev.Button == 0 {
+					wasDragging := pv.marquee.dragging
+					combine := pv.marquee.combine
+					if !ev.Canceled {
+						pv.marquee.curX = ev.X
+						pv.marquee.curY = ev.Y
+						if wasDragging {
+							applyGridMarqueeSelection(pane, pv, gridGap)
+						} else if combine == marqueeReplace {
+							pv.selection.Clear()
+							pane.SelectedRow = -1
+							v.focusWorkspace = true
+						}
+					}
+					pv.marquee.reset()
+					return true
 				}
 			}
 			return false

@@ -139,6 +139,7 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 
 		contentBox.Children(func() {
 			if v.renderWorkspaceEmptyOrError(c, pal, pane) {
+				pv.marquee.reset()
 				return
 			}
 
@@ -148,6 +149,7 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 			// 切换列表 / 网格视图时，自动将当前选中条目滚入新视图可视区域并交还键盘焦点
 			if pv.lastViewMode != v.state.ViewMode {
 				pv.lastViewMode = v.state.ViewMode
+				pv.marquee.reset()
 				if isActive {
 					v.focusWorkspace = true
 				}
@@ -160,37 +162,42 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 				}
 			}
 
+			// 行内重命名或任意模态弹窗打开时终止框选，避免残留选框覆盖界面
+			if pv.marquee.active() && (pane.RenamingPath != "" || v.hasModalOpen()) {
+				pv.marquee.reset()
+			}
+
 			// 列表与网格区使用静态 WorkspaceUI 主题（关闭行/卡片 hover 背景），与 macOS Finder 一致：
 			// 滚动浏览大目录时不再出现悬停灰底跳变闪烁，仅真正选中的条目高亮显示。
-			ui.Themed(c, pal.WorkspaceUI).
+			themed := ui.Themed(c, pal.WorkspaceUI).
 				Grow(1).
 				MinHeight(0).
-				AlignItems(ui.Stretch).
-				Children(func() {
-					if v.state.ViewMode == core.ViewGrid {
-						v.renderFileGrid(c, pal, pane, pv, slotIdx, isSplit, isActive)
-					} else {
-						v.renderFileList(c, pal, pane, pv, slotIdx, isSplit, isActive)
-					}
+				AlignItems(ui.Stretch)
+			themed.Children(func() {
+				if v.state.ViewMode == core.ViewGrid {
+					v.renderFileGrid(c, pal, pane, pv, slotIdx, isSplit, isActive)
+				} else {
+					v.renderFileList(c, pal, pane, pv, slotIdx, isSplit, isActive)
+				}
+			})
+			// 在外层容器挂接 DrawOver 绘制半透明框选矩形，避免覆盖 ui.Table 内部自绘的焦点环
+			if pv.marquee.dragging {
+				themed.DrawOver(func(p *ui.Painter, _ ui.Rect) {
+					paintMarqueeOverlay(p, pal, pv)
 				})
+			}
 
 			// 切 Tab、切分栏或切换视图后，若当前没有打开输入框或模态弹窗，将焦点交还给当前激活面板的文件视图
 			if isActive &&
 				v.focusWorkspace &&
 				!pane.EditingPath &&
 				pane.RenamingPath == "" &&
-				!v.state.SettingsOpen &&
-				!v.state.AboutOpen &&
-				!v.state.Properties.Open &&
-				!v.state.DeleteConfirmOpen &&
-				!v.state.TransferConflict.Open &&
-				!v.state.Editor.Open &&
-				!v.state.ImageViewer.Open {
+				!v.hasModalOpen() {
 				v.focusWorkspace = false
 				if v.state.ViewMode == core.ViewGrid {
 					pv.grid.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
 				} else {
-					pv.table.Focus(c)
+					pv.table.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
 				}
 			}
 

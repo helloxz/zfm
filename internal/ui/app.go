@@ -58,9 +58,17 @@ type paneViewState struct {
 	memTick            uint64
 	// entryIndex 仅在 pane.Version 变化时重建一次，使状态栏统计选中大小保持 O(已选数) 而非每帧扫描全目录。
 	entryIndex map[string]int
-	// gridRect / gridCardHits 复用切片缓存当前视口可见网格卡片的窗口坐标，用于右键按下瞬间提前切换选中高亮。
+	// gridRect / gridCardHits 复用切片缓存当前视口可见网格卡片的窗口坐标，用于右键预选中与空白区框选判定。
 	gridRect     ui.Rect
 	gridCardHits []gridCardHit
+	// listRect 与可见行上下边界缓存，用于列表视图底部空白区框选判定与行区间反推。
+	listRect          ui.Rect
+	listFirstRowIdx   int
+	listFirstRowTop   float32
+	listLastRowBottom float32
+	listHasRowBounds  bool
+	// marquee 维护空白区左键拖拽框选的状态机（网格与列表共用）。
+	marquee marqueeState
 	// 路径补全下拉的滚动状态：滚动期间暂停悬停底色，避免内容从静止指针下经过时背景条逐帧跳变
 	// （MyGo 的 ComboboxBase 把鼠标悬停与键盘高亮合成同一索引，滚动会让它随内容反复换行）。
 	suggestScroll   ui.ScrollState
@@ -69,6 +77,14 @@ type paneViewState struct {
 	// 拖拽投放悬停的文件夹路径（用于列表多列整行联动高亮）与网格多选拖拽复用路径缓冲。
 	dragHoverFolderPath string
 	dragPathsBuf        []string
+}
+
+// listBodyTop 返回详细列表第 0 行顶部相对于 Table 容器左上角的 Y 偏移（自动扣除表头与分割线高度）。
+func (pv *paneViewState) listBodyTop() float32 {
+	if !pv.listHasRowBounds {
+		return 0
+	}
+	return (pv.listFirstRowTop - pv.listRect.Y) - float32(pv.listFirstRowIdx)*listRowHeight
 }
 
 // selectedStats 在 O(已选数量) 内计算当前可视列表中被选中条目的数量与文件总字节数。
@@ -532,6 +548,7 @@ func (v *AppView) paneViewForSlot(pane *core.PaneState, slotIdx int) *paneViewSt
 	// 切换目录时清空旧目录的选中集合：若目标目录有历史滚动记忆则等待异步加载后恢复，否则回到顶部
 	if pv.lastNavVersion != pane.NavVersion {
 		pv.lastNavVersion = pane.NavVersion
+		pv.marquee.reset()
 		pv.selection.Clear()
 		clear(pv.entryIndex)
 		pv.activePath = ""
@@ -588,6 +605,7 @@ func (v *AppView) syncSlotsForTab(tb *core.Tab) {
 				oldPV.savedTableFirst = first
 				oldPV.savedGridScrollY = v.slots[i].gridScroll.Y
 				oldPV.hasSavedTabScroll = true
+				oldPV.marquee.reset()
 			}
 		}
 	}
@@ -644,6 +662,16 @@ func (v *AppView) hasPane(id uint64) bool {
 		}
 	}
 	return false
+}
+
+func (v *AppView) hasModalOpen() bool {
+	return v.state.SettingsOpen ||
+		v.state.AboutOpen ||
+		v.state.Properties.Open ||
+		v.state.DeleteConfirmOpen ||
+		v.state.TransferConflict.Open ||
+		v.state.Editor.Open ||
+		v.state.ImageViewer.Open
 }
 
 func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv *paneViewState) {

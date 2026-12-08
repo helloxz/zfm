@@ -16,6 +16,9 @@ const (
 	colIDKind     = "kind"
 	colIDSize     = "size"
 
+	// listRowHeight 是详细列表每一行的固定高度（DIP），供 Table 配置与底部空白区框选行号反推共用。
+	listRowHeight float32 = 36
+
 	// listIconSlot 是详细列表第一列前导槽的边长：缩略图、原生图标与语义图标共用同一占位宽度，
 	// 保证缩略图异步加载前后文件名的起始位置不横向跳动。
 	listIconSlot float32 = 26
@@ -47,7 +50,11 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	}
 	prevSort := pv.sort
 
-	pv.table.RowHeight = 36
+	pv.table.RowHeight = listRowHeight
+	pv.listHasRowBounds = false
+	pv.listFirstRowIdx = 0
+	pv.listFirstRowTop = 0
+	pv.listLastRowBottom = 0
 	if isActive {
 		pv.table.SelectionColor = pal.AccentSoft
 	} else {
@@ -183,6 +190,16 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 				}
 			})
 			cellEl = rowBox
+			if r := rowBox.Bounds(); r.H > 0 {
+				if !pv.listHasRowBounds || row < pv.listFirstRowIdx {
+					pv.listFirstRowIdx = row
+					pv.listFirstRowTop = r.Y
+				}
+				if !pv.listHasRowBounds || r.Y+r.H > pv.listLastRowBottom {
+					pv.listLastRowBottom = r.Y + r.H
+				}
+				pv.listHasRowBounds = true
+			}
 		case colIDModified:
 			cellEl = ui.Row(c).Fill().AlignItems(ui.Center).Children(func() {
 				txt := ui.Text(c, entry.ModTimeText).
@@ -244,10 +261,68 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 				nextHoverFolder = entry.Path
 			}
 		}
-	}).Grow(1).MinHeight(0).ContextMenu(func(m *ui.Menu) {
+	}).Grow(1).MinHeight(0).
+		// 详细列表仅在最后一行下方的底部空白区接管左键框选与空白单击取消选中，
+		// 绝不干扰表头排序/调列宽以及整行文件拖拽。
+		HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && isSplit && !isActive {
+				v.activatePane(slotIdx)
+			}
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button == 0 {
+					if pane.RenamingPath != "" || len(entries) == 0 || v.hasModalOpen() || !pv.listHasRowBounds || pv.listRect.W <= 0 {
+						return false
+					}
+					_, lastVis := pv.table.Visible()
+					if lastVis < len(entries)-1 {
+						return false
+					}
+					wy := pv.listRect.Y + ev.Y
+					if wy < pv.listLastRowBottom {
+						return false
+					}
+					v.focusWorkspace = true
+					pv.marquee.begin(marqueeViewList, ev.X, ev.Y, ev.Y, ev.Mods, &pv.selection)
+					return true
+				}
+				if ev.Button == 1 && pv.marquee.active() {
+					pv.marquee.reset()
+				}
+			case ui.InputPointerMove:
+				if pv.marquee.pressed && pv.marquee.kind == marqueeViewList {
+					pv.marquee.curX = ev.X
+					pv.marquee.curY = ev.Y
+					if pv.marquee.updateDragThreshold(ev.Y) {
+						applyListMarqueeSelection(pane, pv)
+					}
+					return true
+				}
+			case ui.InputPointerUp:
+				if pv.marquee.pressed && pv.marquee.kind == marqueeViewList && ev.Button == 0 {
+					wasDragging := pv.marquee.dragging
+					combine := pv.marquee.combine
+					if !ev.Canceled {
+						pv.marquee.curX = ev.X
+						pv.marquee.curY = ev.Y
+						if wasDragging {
+							applyListMarqueeSelection(pane, pv)
+						} else if combine == marqueeReplace {
+							pv.selection.Clear()
+							pane.SelectedRow = -1
+							v.focusWorkspace = true
+						}
+					}
+					pv.marquee.reset()
+					return true
+				}
+			}
+			return false
+		}).ContextMenu(func(m *ui.Menu) {
 		v.activatePane(slotIdx)
 		v.buildBackgroundMenu(m)
 	})
+	pv.listRect = tbl.Bounds()
 	pv.dragHoverFolderPath = nextHoverFolder
 
 	// 点击表头排序变化时，激活该栏并交回 core 层统一重建排序快照
