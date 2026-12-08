@@ -17,9 +17,19 @@ ZFM 是一款原生、简洁、零 WebView 的桌面文件管理器：基于 [My
 
 ## 部分截图
 
+主界面：
+
 ![ZFM 详细列表](website/src/assets/shots/list-dark.png)
+
+左右分栏操作：
 ![ZFM 左右分栏](website/src/assets/shots/split-dark.png)
+
+内置 Markdown 预览：
+
 ![ZFM 文本编辑器与 Markdown 预览](website/src/assets/shots/editor-dark.png)
+
+macOS 支持 OCR 识别：
+
 ![ZFM 图片查看器与 OCR](website/src/assets/shots/ocr-dark.png)
 
 ## 快捷键
