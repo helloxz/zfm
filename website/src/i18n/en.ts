@@ -67,7 +67,7 @@ export const en: Copy = {
         {
           icon: 'world-off',
           title: 'No webview',
-          body: 'No Electron. No WebView2. Faster startup, one less layer, and far less attack surface.',
+          body: 'No Electron. No WebView2. Faster startup and smoother use.',
         },
         {
           icon: 'hand-click',
@@ -170,7 +170,7 @@ export const en: Copy = {
         },
         {
           q: 'How do I update?',
-          a: 'Open Settings → About and check for updates, or download the latest version and install it over the old one. For the Windows portable build, just unzip the new version.',
+          a: 'Choose Check for Updates from the More menu at the bottom left of the window, or download the latest version and install it over the old one. On macOS you can also use the ZFM menu in the menu bar. For the Windows portable build, just unzip the new version.',
         },
         {
           q: 'Can ZFM be my default folder opener?',
@@ -242,7 +242,7 @@ export const en: Copy = {
   privacyPage: {
     metaTitle: 'Privacy Policy · ZFM',
     metaDescription:
-      'ZFM privacy policy: files are processed locally, anonymous usage stats are opt-out, and this website only uses lightweight analytics.',
+      'ZFM privacy policy: files are processed locally, anonymous usage stats are opt-out, and this website only uses its own analytics.',
     title: 'Privacy Policy',
     updatedLabel: 'Last updated',
     updatedDate: '2026-12-08',
@@ -268,15 +268,7 @@ export const en: Copy = {
       },
       {
         title: '2. Anonymous usage stats',
-        html: `<p>To estimate installs, active devices and version distribution, ZFM sends a small anonymous payload. It is on by default and can be switched off at any time in Settings → Privacy → Anonymous usage stats; after that, nothing is sent.</p>
-<ul>
-<li>Fields: <code>product_id</code>, <code>app_version</code>, <code>os</code>, <code>os_version</code>, <code>arch</code>, <code>install_id</code>, <code>client_ts</code>.</li>
-<li>Never included: file names, paths, file contents, clipboard contents, account details, or anything that identifies you.</li>
-<li><code>install_id</code> is a random identifier generated on your machine. It is not a device ID and is not linked to your identity.</li>
-<li>Reports are sent roughly every 12 hours, with a catch-up report when the calendar day changes, so daily active devices can be counted.</li>
-<li>Data goes to the project's own stats service at <code>stats.node.mba</code> and is used only for aggregate reporting.</li>
-<li>Development builds and unpackaged runs never create a reporter and send nothing.</li>
-</ul>`,
+        html: `<p>To estimate installs, active devices and version distribution, ZFM sends a small anonymous payload. It is on by default and can be switched off at any time in Settings → Privacy → Anonymous usage stats; after that, nothing is sent.</p>`,
       },
       {
         title: '3. Other network access',
@@ -289,7 +281,7 @@ export const en: Copy = {
       {
         title: '4. This website',
         html: `<ul>
-<li>This site uses lightweight analytics from <a href="https://tj.rss.ink" target="_blank" rel="noopener nofollow">tj.rss.ink</a> to understand page views. It is not used for advertising and does not track you across sites.</li>
+<li>This site uses its own analytics to understand page views. It is not used for advertising and does not track you across sites.</li>
 <li>This site does not use cookies for ad tracking. Your theme preference is stored in localStorage only to remember your choice.</li>
 <li>No third-party fonts are loaded. Apart from the analytics script above, no other third-party scripts are included.</li>
 <li>The site is hosted on Cloudflare Pages. As an infrastructure provider, Cloudflare may keep basic access logs (IP, user agent, time) for security and traffic statistics, under Cloudflare's privacy policy.</li>

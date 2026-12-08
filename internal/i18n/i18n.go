@@ -219,6 +219,15 @@ const (
 	AboutIntro
 	Version
 	CheckForUpdates
+	More
+	AboutResources
+	AboutWebsite
+	AboutGitHub
+	AboutPrivacyZH
+	AboutPrivacyEN
+	AboutFeedback
+	AboutContact
+	AboutBlog
 	MenuProperties
 	PropertiesTitle
 	PropGeneral
@@ -505,6 +514,15 @@ var zhTable = [keyCount]string{
 	AboutIntro:                  "轻量、原生、零 WebView 的桌面文件管理器。",
 	Version:                     "版本",
 	CheckForUpdates:             "检查更新",
+	More:                        "更多",
+	AboutResources:              "资源",
+	AboutWebsite:                "官网",
+	AboutGitHub:                 "GitHub",
+	AboutPrivacyZH:              "隐私政策",
+	AboutPrivacyEN:              "隐私政策（英文）",
+	AboutFeedback:               "问题反馈",
+	AboutContact:                "联系作者",
+	AboutBlog:                   "博客",
 	MenuProperties:              "属性",
 	PropertiesTitle:             "属性",
 	PropGeneral:                 "基本信息",
@@ -786,6 +804,15 @@ var enTable = [keyCount]string{
 	AboutIntro:                  "A lightweight, native desktop file manager with no webview.",
 	Version:                     "Version",
 	CheckForUpdates:             "Check for Updates",
+	More:                        "More",
+	AboutResources:              "Resources",
+	AboutWebsite:                "Website",
+	AboutGitHub:                 "GitHub",
+	AboutPrivacyZH:              "Privacy Policy (Chinese)",
+	AboutPrivacyEN:              "Privacy Policy",
+	AboutFeedback:               "Feedback",
+	AboutContact:                "Contact",
+	AboutBlog:                   "Blog",
 	MenuProperties:              "Properties",
 	PropertiesTitle:             "Properties",
 	PropGeneral:                 "General",

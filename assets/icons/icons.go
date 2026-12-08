@@ -67,6 +67,7 @@ const (
 	LayoutColumns
 	Copy
 	TextRecognition
+	Hamburger
 	iconCount
 )
 
@@ -121,6 +122,7 @@ var fileNames = [iconCount]string{
 	LayoutColumns:   "layout-columns.svg",
 	Copy:            "copy.svg",
 	TextRecognition: "text-recognition.svg",
+	Hamburger:       "menu-2.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

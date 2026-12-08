@@ -94,9 +94,49 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 					}
 					bindMiddleClick(trashBtn, v.state.OpenTrashInNewTab)
 
-					if iconButton(c.Key("open-settings"), pal, icons.Settings, i18n.T(lang, i18n.Settings), 26, false) {
-						v.state.ToggleSettings()
+					// 底部更多菜单：替代原设置齿轮，集中承载设置、检查更新与关于入口。
+					// 使用 MyGo 自绘弹层并向上展开，避免贴近窗口底部时与状态栏/屏幕边缘冲突。
+					menuBtn := ui.ButtonBase(c.Key("app-menu")).
+						Width(26).
+						Height(26).
+						Radius(6).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Cursor(ui.CursorPointer).
+						Label(i18n.T(lang, i18n.More)).
+						Tooltip(i18n.T(lang, i18n.More)).
+						PopoverMenuButton(func(m *ui.Menu) {
+							if m.Item(i18n.T(lang, i18n.Settings)).Chosen() {
+								v.state.ToggleSettings()
+							}
+							// 开发版/未配置 updates 的构建没有更新回调，直接不展示避免出现点了没反应的菜单项
+							if v.OnCheckUpdates != nil {
+								if m.Item(i18n.T(lang, i18n.CheckForUpdates)).Chosen() {
+									v.OnCheckUpdates()
+								}
+							}
+							if m.Item(i18n.T(lang, i18n.About)).Chosen() {
+								v.state.OpenAbout()
+							}
+						}, ui.PopoverMenuButtonOptions{
+							At:   ui.AnchorTopEnd,
+							Self: ui.AnchorBottomEnd,
+							Panel: func(panel ui.Element) {
+								panel.MinWidth(160).
+									Background(pal.CanvasBg).
+									Border(1, pal.Border).
+									Radius(8)
+							},
+						})
+					if menuBtn.Pressed() {
+						menuBtn.Background(pal.SurfaceActive)
+					} else if menuBtn.Hovered() {
+						menuBtn.Background(pal.SurfaceHover)
 					}
+					menuBtn.Children(func() {
+						ui.Icon(c, icons.Get(icons.Hamburger)).FontSize(14).TextColor(pal.TextSecondary)
+					})
 				})
 		})
 }

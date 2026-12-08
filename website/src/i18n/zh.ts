@@ -66,7 +66,7 @@ export const zh: Copy = {
         {
           icon: 'world-off',
           title: '零 WebView',
-          body: '没有 Electron，也没有 WebView2：启动更快，少一层抽象，也少一大块攻击面。',
+          body: '没有 Electron，也没有 WebView2：启动更快，使用更流畅。',
         },
         {
           icon: 'hand-click',
@@ -169,7 +169,7 @@ export const zh: Copy = {
         },
         {
           q: '如何更新？',
-          a: '在应用内「设置 → 关于」点击「检查更新」，或直接下载最新版本覆盖安装。Windows 便携版解压替换后即可使用。',
+          a: '点击窗口左下角的「更多」菜单 →「检查更新」，或直接下载最新版本覆盖安装；macOS 也可以从顶部 ZFM 菜单栏选择「检查更新」。Windows 便携版解压替换后即可使用。',
         },
         {
           q: '可以把 ZFM 设为默认的文件夹打开方式吗？',
@@ -239,7 +239,7 @@ export const zh: Copy = {
   privacyPage: {
     metaTitle: '隐私政策 · ZFM',
     metaDescription:
-      'ZFM 的隐私政策：文件只在本地处理，匿名使用统计默认开启且可关闭，官网只使用轻量访问统计。',
+      'ZFM 的隐私政策：文件只在本地处理，匿名使用统计默认开启且可关闭，官网使用自建访问统计。',
     title: '隐私政策',
     updatedLabel: '最后更新',
     updatedDate: '2026-12-08',
@@ -249,7 +249,7 @@ export const zh: Copy = {
     summary: [
       '你的文件只在你的电脑上处理，不会被上传。',
       '匿名使用统计默认开启，可在「设置 → 隐私」随时关闭。',
-      '官网只使用轻量访问统计，不用于广告或跨站跟踪。',
+      '官网使用自建访问统计，不用于广告或跨站跟踪。',
     ],
     sections: [
       {
@@ -265,15 +265,7 @@ export const zh: Copy = {
       },
       {
         title: '二、匿名使用统计',
-        html: `<p>为了评估安装量、日活设备数与版本分布，ZFM 会上报一组匿名数据。它默认开启，可以随时在「设置 → 隐私 → 匿名使用统计」关闭；关闭后不再产生任何上报。</p>
-<ul>
-<li>上报字段：<code>product_id</code>、<code>app_version</code>、<code>os</code>、<code>os_version</code>、<code>arch</code>、<code>install_id</code>、<code>client_ts</code>。</li>
-<li>不包含：文件名、路径、文件内容、剪贴板内容、账号信息或任何可定位到个人的信息。</li>
-<li><code>install_id</code> 是在本机随机生成的匿名标识，不是设备 ID，也不与你的身份关联。</li>
-<li>上报频率约为每 12 小时一次；跨自然日时会补报，用于按日统计活跃设备。</li>
-<li>数据发送到项目自建的统计服务 <code>stats.node.mba</code>，仅用于汇总统计。</li>
-<li>开发版与未打包运行的版本不会创建上报器，也不会发送任何数据。</li>
-</ul>`,
+        html: `<p>为了评估安装量、日活设备数与版本分布，ZFM 会上报一组匿名数据。它默认开启，可以随时在「设置 → 隐私 → 匿名使用统计」关闭；关闭后不再产生任何上报。</p>`,
       },
       {
         title: '三、其他网络访问',
@@ -286,7 +278,7 @@ export const zh: Copy = {
       {
         title: '四、官网',
         html: `<ul>
-<li>本站使用 <a href="https://tj.rss.ink" target="_blank" rel="noopener nofollow">tj.rss.ink</a> 提供的轻量访问统计，用于了解页面访问量。统计不用于广告投放，也不会跨站跟踪你。</li>
+<li>本站使用自建访问统计，用于了解页面访问量。统计不用于广告投放，也不会跨站跟踪你。</li>
 <li>本站不使用 Cookie 做广告追踪；主题偏好保存在浏览器的 localStorage 中，只用于记住你的选择。</li>
 <li>页面不加载第三方字体；除上述统计脚本外，不引入其他第三方脚本。</li>
 <li>本站托管在 Cloudflare Pages。作为基础设施服务商，Cloudflare 可能记录基础访问日志（如 IP、浏览器标识、访问时间）用于安全防护与流量统计，适用 Cloudflare 的隐私政策。</li>
