@@ -80,7 +80,7 @@ export type DialogCopy = {
   title: string;
   close: string;
   tabsLabel: string;
-  latest: (version: string, releasedAt: string) => string;
+  latest: (version: string) => string;
   platformNotes: Record<'windows' | 'macos', string>;
   options: Record<DownloadOptionId, { label: string; detail: string }>;
   recommended: string;
@@ -90,6 +90,7 @@ export type DialogCopy = {
   fallback: string;
   windowsHint: string;
   macosHint: string;
+  macosCommand: string;
   linuxTitle: string;
   linuxBody: string;
   linuxLink: string;

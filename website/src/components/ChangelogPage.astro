@@ -1,10 +1,9 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
-import { CHANGE_LABELS, RECENT_RELEASE_NOTES, type ChangeKind } from '../content/changelog';
+import { CHANGE_LABELS, CHANGELOG, type ChangeKind } from '../lib/changelog';
 import { getCopy } from '../i18n';
 import type { Lang } from '../i18n/types';
-import { formatDate } from '../lib/format';
 import { SITE } from '../lib/site';
 
 interface Props {
@@ -15,7 +14,7 @@ const { lang } = Astro.props;
 const copy = getCopy(lang);
 const page = copy.changelogPage;
 
-const notes = RECENT_RELEASE_NOTES;
+const notes = CHANGELOG;
 const latestVersion = notes[0]?.version;
 
 const kindClass: Record<ChangeKind, string> = {
@@ -50,29 +49,27 @@ const kindClass: Record<ChangeKind, string> = {
             />
             <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2 class="text-lg font-semibold tracking-tight">v{note.version}</h2>
-              <time datetime={note.date} class="text-xs text-subtle">
-                {formatDate(note.date, lang)}
-              </time>
               {note.version === latestVersion && (
                 <span class="rounded-md bg-accent/15 px-1.5 py-0.5 text-[10px] font-medium text-accent-soft">
                   {page.latest}
                 </span>
               )}
             </div>
-            <p class="mt-2 text-sm text-muted">{note.summary[lang]}</p>
 
             <ul class="mt-5 space-y-3">
               {note.changes.map((change) => (
                 <li class="flex items-start gap-3">
-                  <span
-                    class:list={[
-                      'mt-0.5 inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
-                      kindClass[change.kind],
-                    ]}
-                  >
-                    {CHANGE_LABELS[lang][change.kind]}
-                  </span>
-                  <span class="text-sm leading-6 text-muted">{change.text[lang]}</span>
+                  {change.kind && (
+                    <span
+                      class:list={[
+                        'mt-0.5 inline-flex shrink-0 rounded-md border px-1.5 py-0.5 text-[10px] font-medium',
+                        kindClass[change.kind],
+                      ]}
+                    >
+                      {CHANGE_LABELS[lang][change.kind]}
+                    </span>
+                  )}
+                  <span class="text-sm leading-6 text-muted">{change.text}</span>
                 </li>
               ))}
             </ul>

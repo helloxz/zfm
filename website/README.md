@@ -28,10 +28,9 @@ website/
 └── src/
     ├── assets/shots/       # 由 Go 生成的 2x 应用截图（暗 / 亮各一套）
     ├── components/         # 头部、页脚、下载弹窗、窗口截图框
-    ├── content/            # 更新日志（中英文）
     ├── i18n/               # 中英文文案与共享类型
     ├── layouts/            # SEO / OG / JSON-LD / 页面骨架
-    ├── lib/                # 站点常量、版本与下载地址、图标、日期格式化
+    ├── lib/                # 站点常量、版本与下载地址、更新日志解析、图标、日期格式化
     └── pages/              # 中文页面、404 与 en/ 英文页面
 ```
 
@@ -45,7 +44,7 @@ website/
 ## 中英文
 
 - 中文是默认语言：`/`、`/changelog/`、`/privacy/`；英文在 `/en/` 下，页面共用 `src/components/*Page.astro`，通过 `lang` 切换文案。
-- 界面文案集中在 `src/i18n/zh.ts` 与 `src/i18n/en.ts`（同一份 `Copy` 类型），更新日志在 `src/content/changelog.ts` 的 `zh` / `en` 字段；改一处必须同步另一处。
+- 界面文案集中在 `src/i18n/zh.ts` 与 `src/i18n/en.ts`（同一份 `Copy` 类型）；更新日志在构建时解析根目录 `CHANGELOG.md`，英文页面直接展示同一份中文条目。
 - 顶部语言按钮在当前页面之间切换（`/changelog/` ↔ `/en/changelog/`）；`BaseLayout` 输出 canonical、hreflang（`zh-CN` / `en` / `x-default`）以及对应语言的 OG 图。
 - 分享图由 `pnpm shots` 同时生成 `og.png` 与 `og-en.png`。
 
@@ -64,7 +63,7 @@ https://github.com/helloxz/zfm/releases/download/v{version}/zfm-{version}-arm64.
 https://github.com/helloxz/zfm/releases/download/v{version}/zfm-{version}-amd64.dmg
 ```
 
-- 构建不请求 GitHub API，也不需要 Token；发布时间取自 `src/content/changelog.ts` 中对应版本的日期（没有则只显示版本号）。
+- 构建不请求 GitHub API，也不需要 Token；弹窗只显示 `mygo.json` 里的版本号，不显示发布日期。
 - **产物命名是一份契约**：改 `.github/workflows/release.yml` 里的文件名时必须同步修改 `release.ts`，否则链接会 404。
 - 构建需要能读到仓库根目录的 `mygo.json`：Cloudflare Pages 的 Root directory 设为 `website` 时 `cwd` 正确；本地在 `website/` 下执行 `pnpm build` 即可。
 - 版本号 bump 之后、CI 上传产物之前的几分钟内，链接会暂时不可用。建议把版本号提交放在发版流程靠后的位置，或接受这个窗口。
@@ -106,6 +105,6 @@ ZFM_WEBSITE_SHOTS=1 go test ./internal/ui -run TestWebsiteShots -count=1 -v
 
 ## 内容维护
 
-- **更新日志**：`src/content/changelog.ts`，只收录已发布版本，文案与仓库根目录的 `CHANGELOG.md` 保持一致；页面最多展示最近 10 个版本。
+- **更新日志**：根目录 `CHANGELOG.md` 是唯一来源。构建时解析并只展示不高于 `mygo.json` 版本的最近 10 个版本；英文页直接展示中文条目，发版时只需维护 `CHANGELOG.md`。
 - **隐私政策**：`src/pages/privacy.astro`。修改应用的数据行为（例如匿名统计的字段或开关位置）时要同步修改。
 - **下载弹窗提示**：`src/components/DownloadDialog.astro`。macOS 未签名、Windows SmartScreen 的说明写在这里和首页 FAQ 中。

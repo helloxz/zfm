@@ -150,7 +150,7 @@ export const en: Copy = {
         },
         {
           q: 'macOS says the developer cannot be verified. What should I do?',
-          a: 'The current build is not signed or notarized by Apple, so Gatekeeper blocks it on first launch. In Applications, right-click ZFM and choose Open, then confirm. You can also allow it in System Settings → Privacy & Security.',
+          a: 'The current build is not signed or notarized by Apple, so Gatekeeper blocks it on first launch. In Applications, right-click ZFM and choose Open, then confirm. You can also allow it in System Settings → Privacy & Security. If macOS says the app is damaged, confirm the installer came from the official Releases and run sudo xattr -dr com.apple.quarantine /Applications/ZFM.app in Terminal.',
         },
         {
           q: 'Windows says it protected my PC. What should I do?',
@@ -197,8 +197,7 @@ export const en: Copy = {
     title: 'Download ZFM',
     close: 'Close download dialog',
     tabsLabel: 'Choose a platform',
-    latest: (version, releasedAt) =>
-      `Latest version v${version}${releasedAt ? ` · released ${releasedAt}` : ''}`,
+    latest: (version) => `Latest version v${version}`,
     platformNotes: {
       windows: 'For 64-bit Windows 10 and 11',
       macos: 'For macOS 13 Ventura or later',
@@ -217,7 +216,8 @@ export const en: Copy = {
     windowsHint:
       'If Windows says it protected your PC, click More info → Run anyway. The installer and portable build are identical in features; the portable one runs straight from the unzipped folder.',
     macosHint:
-      'This build is not signed or notarized by Apple. On first launch, right-click ZFM in Applications and choose Open, or allow it under System Settings → Privacy & Security.',
+      'This build is not signed or notarized by Apple. On first launch, right-click ZFM in Applications and choose Open, or allow it under System Settings → Privacy & Security. If macOS says the app is damaged, confirm the installer came from the official Releases and run this in Terminal:',
+    macosCommand: 'sudo xattr -dr com.apple.quarantine /Applications/ZFM.app',
     linuxTitle: 'The Linux build is in development.',
     linuxBody:
       'For now, use the macOS or Windows build. Linux builds will appear on GitHub Releases when they are ready.',

@@ -149,7 +149,7 @@ export const zh: Copy = {
         },
         {
           q: 'macOS 提示「无法验证开发者」怎么办？',
-          a: '当前安装包尚未进行 Apple 开发者签名与公证，首次打开会被 Gatekeeper 拦截。在「应用程序」里右键点击 ZFM → 选择「打开」→ 再确认一次即可；也可以到「系统设置 → 隐私与安全性」里点击「仍要打开」。',
+          a: '当前安装包尚未进行 Apple 开发者签名与公证，首次打开会被 Gatekeeper 拦截。在「应用程序」里右键点击 ZFM → 选择「打开」→ 再确认一次即可；也可以到「系统设置 → 隐私与安全性」里点击「仍要打开」。如果提示损坏，确认安装包来自官方 Releases 后，可在终端执行 sudo xattr -dr com.apple.quarantine /Applications/ZFM.app。',
         },
         {
           q: 'Windows 提示「Windows 已保护你的电脑」怎么办？',
@@ -196,8 +196,7 @@ export const zh: Copy = {
     title: '下载 ZFM',
     close: '关闭下载弹窗',
     tabsLabel: '选择平台',
-    latest: (version, releasedAt) =>
-      `最新版本 v${version}${releasedAt ? ` · ${releasedAt} 发布` : ''}`,
+    latest: (version) => `最新版本 v${version}`,
     platformNotes: {
       windows: '适用于 Windows 10 / 11（64 位）',
       macos: '适用于 macOS 13 Ventura 及以上',
@@ -216,7 +215,8 @@ export const zh: Copy = {
     windowsHint:
       '首次运行若出现「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」即可。安装包与便携版功能一致，便携版解压后直接运行，不写注册表。',
     macosHint:
-      '当前版本尚未进行 Apple 开发者签名与公证，首次打开请在「应用程序」里右键 ZFM → 打开，或到「系统设置 → 隐私与安全性」选择「仍要打开」。',
+      '当前版本尚未进行 Apple 开发者签名与公证，首次打开请在「应用程序」里右键 ZFM → 打开，或到「系统设置 → 隐私与安全性」选择「仍要打开」。如果提示损坏，确认安装包来自官方 Releases 后，可在终端执行：',
+    macosCommand: 'sudo xattr -dr com.apple.quarantine /Applications/ZFM.app',
     linuxTitle: 'Linux 版本正在开发中。',
     linuxBody: '目前可以先用 macOS 或 Windows 版本。Linux 构建发布后会在 GitHub Releases 同步更新。',
     linuxLink: '关注发布动态',

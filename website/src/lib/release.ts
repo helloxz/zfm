@@ -12,7 +12,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { RELEASE_NOTES } from '../content/changelog';
 import type { DownloadOptionId } from '../i18n/types';
 
 const REPO = 'helloxz/zfm';
@@ -29,8 +28,6 @@ export type DownloadOption = {
 export type ReleaseInfo = {
   version: string;
   tag: string;
-  /** YYYY-MM-DD，来自官网更新日志；版本尚未写入日志时为空。 */
-  date?: string;
   downloads: Record<PlatformId, DownloadOption[]>;
 };
 
@@ -38,7 +35,6 @@ export type ReleaseInfo = {
  * 读取 mygo.json 的版本号。
  *
  * 构建时 cwd 是 `website/`，因此先找 `../mygo.json`；同时兼容直接在仓库根目录运行构建。
- * 读取失败时回退到更新日志里最新的已发布版本，避免构建中断。
  */
 function readVersion(): string {
   const candidates = [join(process.cwd(), '..', 'mygo.json'), join(process.cwd(), 'mygo.json')];
@@ -55,13 +51,7 @@ function readVersion(): string {
     }
   }
 
-  const fallback = RELEASE_NOTES[0]?.version;
-  if (fallback) {
-    console.warn('[release] 未能读取 mygo.json，回退到更新日志中的最新版本', fallback);
-    return fallback;
-  }
-
-  throw new Error('[release] 无法确定版本号：mygo.json 与更新日志都不可用');
+  throw new Error('[release] 无法读取 mygo.json 的版本号，请确认构建目录为 website/');
 }
 
 const version = readVersion();
@@ -71,7 +61,6 @@ const asset = (name: string) => `${DOWNLOAD_BASE}/${tag}/${name}`;
 export const RELEASE: ReleaseInfo = {
   version,
   tag,
-  date: RELEASE_NOTES.find((note) => note.version === version)?.date,
   downloads: {
     windows: [
       {
