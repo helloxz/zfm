@@ -100,6 +100,14 @@ func TestSidebarMenuAndAboutModal(t *testing.T) {
 		t.Fatalf("expected only Chinese privacy link in zh UI, got %v", tt.Texts())
 	}
 
+	// 关于页提供检查更新按钮，点击同样触发入口层回调
+	if err := tt.Click(checkLabel); err != nil {
+		t.Fatalf("click check updates in about: %v", err)
+	}
+	if checkCalls != 2 {
+		t.Fatalf("check updates callback called %d times, want 2", checkCalls)
+	}
+
 	// Esc 关闭关于弹窗
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

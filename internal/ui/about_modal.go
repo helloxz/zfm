@@ -21,7 +21,7 @@ func loadAboutIcon() *ui.Bitmap {
 	return bmp
 }
 
-// renderAboutModal 渲染轻量的关于弹窗：应用图标、名称、版本号、简介、资源与联系作者链接。
+// renderAboutModal 渲染轻量的关于弹窗：应用图标、名称、版本号、简介、资源与联系作者链接及检查更新按钮。
 // 点击遮罩或按 Esc 由 MyGo ui.Modal 自动关闭；版本号使用启动时缓存的 AppVersion，渲染帧零 I/O。
 func (v *AppView) renderAboutModal(c *ui.Context, pal *theme.Palette) {
 	lang := v.state.Lang
@@ -98,6 +98,43 @@ func (v *AppView) renderAboutModal(c *ui.Context, pal *theme.Palette) {
 						aboutLink{"X", "https://x.com/xiaozblog"},
 					)
 				})
+
+				// 底部操作：开发版/未配置 updates 的构建没有更新回调，不展示按钮
+				if v.OnCheckUpdates != nil {
+					ui.Row(c).
+						Padding(14, 0, 0, 0).
+						BorderWidth(1, 0, 0, 0).
+						BorderColor(pal.Border).
+						Justify(ui.End).
+						Children(func() {
+							btn := ui.ButtonBase(c.Key("about-check-updates")).
+								Height(30).
+								Padding(0, 12).
+								Gap(6).
+								Radius(7).
+								AlignItems(ui.Center).
+								Background(pal.SurfaceBg).
+								Border(1, pal.Border).
+								Cursor(ui.CursorPointer).
+								Label(i18n.T(lang, i18n.CheckForUpdates))
+
+							if btn.Hovered() {
+								btn.Background(pal.SurfaceHover)
+							}
+
+							btn.Children(func() {
+								ui.Icon(c, icons.Get(icons.Refresh)).FontSize(13).TextColor(pal.TextSecondary)
+								ui.Text(c, i18n.T(lang, i18n.CheckForUpdates)).
+									FontSize(12).
+									TextColor(pal.TextPrimary).
+									SingleLine()
+							})
+
+							if btn.Clicked() {
+								v.OnCheckUpdates()
+							}
+						})
+				}
 			})
 	})
 }
