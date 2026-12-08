@@ -104,6 +104,41 @@ func TestAsyncNavigationHistoryAndFilters(t *testing.T) {
 	}
 }
 
+// TestRefreshCurrentEmitsResultToast 验证手动刷新（工具栏 / 右键 / Cmd+R 共用入口）
+// 在扫描完成后给出「刷新完成」提示；扫描失败时给出错误提示，避免用户无法判断结果。
+func TestRefreshCurrentEmitsResultToast(t *testing.T) {
+	root := t.TempDir()
+	lang := i18n.LangZH
+
+	s := NewAppStateWithPath(root)
+	s.WaitAllAsync()
+	_ = s.DrainToasts()
+
+	s.RefreshCurrent()
+	s.WaitAllAsync()
+	toasts := s.DrainToasts()
+	if len(toasts) != 1 || toasts[0].IsError {
+		t.Fatalf("expected one success toast after manual refresh, got %+v", toasts)
+	}
+	if toasts[0].Title != i18n.T(lang, i18n.ToastDirRefreshed) {
+		t.Fatalf("unexpected refresh toast title %q", toasts[0].Title)
+	}
+
+	// 目录在刷新前被外部删除：错误提示随结果一同弹出
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	s.RefreshCurrent()
+	s.WaitAllAsync()
+	toasts = s.DrainToasts()
+	if len(toasts) != 1 || !toasts[0].IsError {
+		t.Fatalf("expected one error toast when refresh fails, got %+v", toasts)
+	}
+	if toasts[0].Title != i18n.T(lang, i18n.ToastRefreshFailed) {
+		t.Fatalf("unexpected refresh failure toast title %q", toasts[0].Title)
+	}
+}
+
 // TestOpenSidebarInNewTab 验证侧边栏「中键 / Cmd(Ctrl)+点击」的核心动作：
 // 新标签页立即激活并落在目标目录，原标签页留在原目录，侧边栏高亮按路径同步。
 func TestOpenSidebarInNewTab(t *testing.T) {

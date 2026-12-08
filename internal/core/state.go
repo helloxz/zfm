@@ -103,22 +103,23 @@ type Breadcrumb struct {
 
 // loadResult 封装后台目录扫描或大目录防抖过滤完成后的只读结果，通过线程安全队列交回主 UI 线程应用。
 type loadResult struct {
-	paneID       uint64
-	seq          uint64
-	filterOnly   bool // true 表示仅更新过滤/排序快照，不覆盖原始 Entries
-	silent       bool // true 表示后台自动静默校验结果（不闪烁加载态、无变化不重绘、不打断重命名）
-	path         string
-	showHidden   bool
-	foldersFirst bool
-	query        string
-	sortBy       fsops.SortField
-	sortAsc      bool
-	entries      []fsops.Entry
-	visible      []fsops.Entry
-	subdirs      []fsops.Subdir // 后台顺手收集并排序好的直属子目录，供路径栏补全零延迟过滤
-	unfiltered   int
-	volKey       string
-	fallbackDir  string // 静默校验发现当前目录不存在时，由后台提前探测好的最近已存在父目录
+	paneID        uint64
+	seq           uint64
+	filterOnly    bool // true 表示仅更新过滤/排序快照，不覆盖原始 Entries
+	silent        bool // true 表示后台自动静默校验结果（不闪烁加载态、无变化不重绘、不打断重命名）
+	path          string
+	showHidden    bool
+	foldersFirst  bool
+	query         string
+	sortBy        fsops.SortField
+	sortAsc       bool
+	entries       []fsops.Entry
+	visible       []fsops.Entry
+	subdirs       []fsops.Subdir // 后台顺手收集并排序好的直属子目录，供路径栏补全零延迟过滤
+	unfiltered    int
+	volKey        string
+	fallbackDir   string // 静默校验发现当前目录不存在时，由后台提前探测好的最近已存在父目录
+	notifyRefresh bool   // true 表示本次加载由手动刷新触发，完成后需弹出结果 Toast
 	// suggestOnly 标记路径栏补全的轻量目录读取结果（不覆盖 Entries，也不影响加载状态）
 	suggestOnly  bool
 	suggestDir   string
@@ -181,6 +182,7 @@ type PaneState struct {
 	lastLoadedAt   time.Time          // 最近一次目录快照成功加载完成的时间，供切回冷却节流使用
 	silentLoading  bool               // 是否有后台静默校验在途
 	silentRescan   bool               // 静默校验在途期间收到新变更事件时置位，完成后自动合并补刷一次
+	refreshToast   bool               // 下一次加载由手动刷新触发时置位，结果落地后清空并弹 Toast
 	cancelSilent   context.CancelFunc // 取消在途静默校验（切目录/关闭面板/手动刷新时调用）
 	deferredSilent *loadResult        // 行内重命名期间暂存的静默刷新结果，退出重命名时落地
 	filterSeq      uint64
@@ -1146,6 +1148,7 @@ func (s *AppState) GoUpCurrent() bool {
 // RefreshCurrent 重新异步读取当前激活面板目录。
 func (s *AppState) RefreshCurrent() {
 	if p := s.ActivePane(); p != nil {
+		p.refreshToast = true
 		s.triggerLoad(p)
 	}
 	s.RefreshVolumesAsync()
@@ -1435,6 +1438,9 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	p.LoadingSince = time.Now()
 	p.ErrMsg = ""
 	p.ErrIsPermission = false
+	// 手动刷新的一次性提示标记：仅随本次加载提交，被后续导航覆盖时自然丢弃。
+	notifyRefresh := p.refreshToast
+	p.refreshToast = false
 
 	paneID := p.ID
 	seq := p.loadSeq
@@ -1466,20 +1472,21 @@ func (s *AppState) triggerLoad(p *PaneState) {
 
 		s.asyncMu.Lock()
 		s.pending = append(s.pending, loadResult{
-			paneID:       paneID,
-			seq:          seq,
-			path:         targetPath,
-			showHidden:   showHidden,
-			foldersFirst: foldersFirst,
-			query:        query,
-			sortBy:       sortBy,
-			sortAsc:      sortAsc,
-			entries:      entries,
-			visible:      visible,
-			subdirs:      subdirs,
-			unfiltered:   unfiltered,
-			volKey:       volKey,
-			err:          err,
+			paneID:        paneID,
+			seq:           seq,
+			path:          targetPath,
+			showHidden:    showHidden,
+			foldersFirst:  foldersFirst,
+			query:         query,
+			sortBy:        sortBy,
+			sortAsc:       sortAsc,
+			entries:       entries,
+			visible:       visible,
+			subdirs:       subdirs,
+			unfiltered:    unfiltered,
+			volKey:        volKey,
+			notifyRefresh: notifyRefresh,
+			err:           err,
 		})
 		wake := s.onWake
 		s.asyncMu.Unlock()
@@ -1579,6 +1586,9 @@ func (s *AppState) DrainAsync() bool {
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = os.IsPermission(res.err) || errors.Is(res.err, os.ErrPermission)
+			if res.notifyRefresh {
+				s.pushToast(i18n.T(s.Lang, i18n.ToastRefreshFailed), res.err.Error(), true)
+			}
 		} else {
 			p.ErrMsg = ""
 			p.ErrIsPermission = false
@@ -1604,6 +1614,9 @@ func (s *AppState) DrainAsync() bool {
 			}
 			// 目录刷新完成后，自动定位到刚刚新建或重命名的条目并按需开启行内重命名
 			s.applyPendingFocus(p)
+			if res.notifyRefresh {
+				s.pushToast(i18n.T(s.Lang, i18n.ToastDirRefreshed), "", false)
+			}
 		}
 		p.Version++
 		applied = true

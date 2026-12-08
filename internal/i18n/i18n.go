@@ -312,6 +312,9 @@ const (
 	// 目录自动监听：当前浏览目录被外部删除或移走时的轻量提示。
 	ToastDirRemoved
 	ToastDirRemovedFallback
+	// 手动刷新（工具栏 / 右键 / 快捷键）完成或失败的结果提示。
+	ToastDirRefreshed
+	ToastRefreshFailed
 	keyCount
 )
 
@@ -608,6 +611,8 @@ var zhTable = [keyCount]string{
 	SettingsAnonymousStatsDesc:  "启用后会上报应用版本、操作系统版本和架构信息，仅用于评估安装量、日活设备数和版本分布。不会发送其它内容，关闭后不再上报。",
 	ToastDirRemoved:             "当前目录已不存在",
 	ToastDirRemovedFallback:     "已返回上级目录：%s",
+	ToastDirRefreshed:           "刷新完成",
+	ToastRefreshFailed:          "刷新失败",
 }
 
 var enTable = [keyCount]string{
@@ -903,6 +908,8 @@ var enTable = [keyCount]string{
 	SettingsAnonymousStatsDesc:  "Sends the app version, OS version and architecture only, to estimate installs, daily active devices and version distribution. Nothing else is sent; turning it off stops all reporting.",
 	ToastDirRemoved:             "Folder no longer exists",
 	ToastDirRemovedFallback:     "Returned to %s",
+	ToastDirRefreshed:           "Refreshed",
+	ToastRefreshFailed:          "Refresh failed",
 }
 
 func init() {

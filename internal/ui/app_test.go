@@ -2546,3 +2546,27 @@ func TestTabTitleIconAndTooltipForVolumeRoot(t *testing.T) {
 		t.Fatal("nested pane must not be treated as a volume root")
 	}
 }
+
+// TestManualRefreshRendersSuccessToast 验证手动刷新结束后界面出现「刷新完成」轻量提示，
+// 与工具栏刷新按钮 / 右键菜单 / Cmd+R 共用的核心入口保持一致。
+func TestManualRefreshRendersSuccessToast(t *testing.T) {
+	root, _ := makeSampleDir(t)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+	_ = state.DrainToasts()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	state.RefreshCurrent()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.ToastDirRefreshed)) {
+		t.Fatalf("expected refresh success toast rendered, texts=%v", tt.Texts())
+	}
+}
