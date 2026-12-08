@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -338,7 +339,7 @@ func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	s.WaitAllAsync()
 	s.PasteIntoCurrent()
 	s.WaitAllAsync()
-	if toasts := s.DrainToasts(); len(toasts) != 1 || toasts[0].IsError || toasts[0].Title != i18n.T(s.Lang, i18n.ToastPasted) {
+	if toasts := s.DrainToasts(); len(toasts) != 1 || toasts[0].IsError || toasts[0].Desc != "" || toasts[0].Title != fmt.Sprintf(i18n.T(s.Lang, i18n.ToastPasted), "alpha.txt") {
 		t.Fatalf("expected paste success toast, got %+v", toasts)
 	}
 	if _, err := os.Stat(filepath.Join(sub, "alpha.txt")); err != nil {
@@ -648,7 +649,7 @@ func TestPasteConflictSummaryAndAutoSelectToast(t *testing.T) {
 		t.Fatalf("expected SelectSyncPaths=[%q], got %v", dupPath, s.ActivePane().SelectSyncPaths)
 	}
 	toasts := s.DrainToasts()
-	if len(toasts) != 1 || toasts[0].IsError || toasts[0].Title != i18n.T(s.Lang, i18n.ToastPasted) {
+	if len(toasts) != 1 || toasts[0].IsError || toasts[0].Desc != "" || toasts[0].Title != fmt.Sprintf(i18n.T(s.Lang, i18n.ToastPasted), "report 2.txt") {
 		t.Fatalf("expected paste success toast, got %+v", toasts)
 	}
 
@@ -682,7 +683,7 @@ func TestPasteConflictSummaryAndAutoSelectToast(t *testing.T) {
 		t.Fatalf("expected SelectSyncPaths=[%q], got %v", fileB, s.ActivePane().SelectSyncPaths)
 	}
 	toasts = s.DrainToasts()
-	if len(toasts) != 1 || toasts[0].IsError || toasts[0].Title != i18n.T(s.Lang, i18n.ToastPasted) {
+	if len(toasts) != 1 || toasts[0].IsError || toasts[0].Desc != "" || toasts[0].Title != fmt.Sprintf(i18n.T(s.Lang, i18n.ToastPasted), "report.txt") {
 		t.Fatalf("expected paste toast after replace, got %+v", toasts)
 	}
 

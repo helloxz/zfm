@@ -2361,7 +2361,7 @@ func TestPasteAutoSelectToastConflictModalAndHeaderAlignment(t *testing.T) {
 	if !rightPV.selection.Has(dstMain) {
 		t.Fatalf("expected pasted file %q automatically selected in right pane", dstMain)
 	}
-	if !tt.HasText(i18n.T(i18n.LangZH, i18n.ToastPasted)) {
+	if !tt.HasText(fmt.Sprintf(i18n.T(i18n.LangZH, i18n.ToastPasted), "main.go")) {
 		t.Fatalf("expected paste success toast rendered, texts=%v", tt.Texts())
 	}
 	if !tt.HasText("已选 1 项") {

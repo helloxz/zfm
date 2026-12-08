@@ -516,7 +516,7 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 		refreshDirs: dirs,
 		selectPaths: created,
 		clearClip:   clearClip,
-		toast:       &ToastNotice{Title: i18n.T(lang, titleKey), Desc: formatCountDesc(lang, created)},
+		toast:       &ToastNotice{Title: outcomeTitle(lang, titleKey, formatCountDesc(lang, created))},
 	})
 }
 
@@ -556,7 +556,7 @@ func (s *AppState) TrashPaths(paths []string) {
 		s.enqueueOpResult(opResult{
 			paneID:      paneID,
 			refreshDirs: []string{dir},
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastMovedTrash), Desc: formatCountDesc(lang, targets)},
+			toast:       &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, targets))},
 		})
 	}()
 }
@@ -632,7 +632,7 @@ func (s *AppState) ConfirmPermanentDelete() {
 		s.enqueueOpResult(opResult{
 			paneID:      paneID,
 			refreshDirs: []string{dir},
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastDeleted), Desc: formatCountNamesDesc(lang, names, targets)},
+			toast:       &ToastNotice{Title: outcomeTitle(lang, i18n.ToastDeleted, formatCountNamesDesc(lang, names, targets))},
 		})
 	}()
 }
@@ -885,9 +885,19 @@ func (s *AppState) applyPendingFocus(p *PaneState) {
 	}
 }
 
+// toastObjectMaxRunes 限制结果提示中单个文件名的展示长度；超出时保留首尾、
+// 中间以「…」代替，避免超长文件名把底部 Toast 横向撑满。
+const toastObjectMaxRunes = 32
+
+// outcomeTitle 组装单行结果提示的标题：动作文案 + 对象（文件名或「N 个项目」）。
+// MyGo 的 Toast 仅在 Description 非空时排两行，因此这里只填 Title 即可保持单行。
+func outcomeTitle(lang i18n.Lang, key i18n.Key, object string) string {
+	return fmt.Sprintf(i18n.T(lang, key), object)
+}
+
 func formatCountDesc(lang i18n.Lang, paths []string) string {
 	if len(paths) == 1 {
-		return filepath.Base(paths[0])
+		return formatToastName(filepath.Base(paths[0]))
 	}
 	return fmt.Sprintf("%d %s", len(paths), i18n.T(lang, i18n.ItemsUnit))
 }
@@ -895,9 +905,23 @@ func formatCountDesc(lang i18n.Lang, paths []string) string {
 func formatCountNamesDesc(lang i18n.Lang, names, paths []string) string {
 	if len(paths) == 1 {
 		if len(names) == 1 && names[0] != "" {
-			return names[0]
+			return formatToastName(names[0])
 		}
-		return filepath.Base(paths[0])
+		return formatToastName(filepath.Base(paths[0]))
 	}
 	return fmt.Sprintf("%d %s", len(paths), i18n.T(lang, i18n.ItemsUnit))
+}
+
+// formatToastName 对过长的文件名做中间省略：保留开头与结尾，扩展名因位于尾部而自然保留。
+// 例如 "zfile-2024-annual-report-final-version-very-long-name.jpg"
+// 会变成 "zfile-2024-annu…ry-long-name.jpg"。
+func formatToastName(name string) string {
+	runes := []rune(name)
+	if len(runes) <= toastObjectMaxRunes {
+		return name
+	}
+	// 省略号占 1 个字符，剩余宽度由首尾平分。
+	head := (toastObjectMaxRunes - 1) / 2
+	tail := toastObjectMaxRunes - 1 - head
+	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }

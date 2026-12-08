@@ -309,7 +309,7 @@ func (s *AppState) applyEditorResult(res editorAsyncResult) {
 			}
 		}
 
-		s.pushToast(i18n.T(lang, i18n.EditorSaved), savedName, false)
+		s.pushToast(outcomeTitle(lang, i18n.EditorSaved, formatToastName(savedName)), "", false)
 		if closeAfter {
 			s.CloseTextEditor()
 		}

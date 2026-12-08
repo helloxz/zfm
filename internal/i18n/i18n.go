@@ -396,11 +396,11 @@ var zhTable = [keyCount]string{
 	ConfirmDeleteMulti:          "个项目将被彻底删除，且无法从废纸篓恢复。",
 	Cancel:                      "取消",
 	DeletePermanently:           "永久删除",
-	ToastCopied:                 "已复制",
+	ToastCopied:                 "已复制 %s",
 	ToastCut:                    "已剪切",
-	ToastPasted:                 "粘贴完成",
-	ToastMovedTrash:             "已移入废纸篓",
-	ToastDeleted:                "已永久删除",
+	ToastPasted:                 "已粘贴 %s",
+	ToastMovedTrash:             "已将 %s 移入废纸篓",
+	ToastDeleted:                "已永久删除 %s",
 	ToastRenamed:                "重命名成功",
 	ToastInvalidName:            "文件名包含非法字符或为空",
 	ToastAlreadyExists:          "目标名称已存在",
@@ -418,7 +418,7 @@ var zhTable = [keyCount]string{
 	MenuEdit:                    "编辑",
 	EditorSave:                  "保存",
 	EditorSaving:                "保存中...",
-	EditorSaved:                 "已保存",
+	EditorSaved:                 "已保存 %s",
 	EditorSaveFailed:            "保存失败",
 	EditorReadOnly:              "只读",
 	EditorLoading:               "正在读取文件...",
@@ -561,7 +561,7 @@ var zhTable = [keyCount]string{
 	MenuCopyToOtherPane:         "复制到另一栏",
 	MenuMoveToOtherPane:         "移动到另一栏",
 	MenuOpenInOtherPane:         "在另一栏打开",
-	ToastMoved:                  "已移动",
+	ToastMoved:                  "已移动 %s",
 	ToastSkipped:                "已跳过同名项目",
 	ConflictTitle:               "存在同名项目",
 	ConflictDescSingle:          "目标位置已存在“%s”。替换将覆盖原有内容。",
@@ -688,11 +688,11 @@ var enTable = [keyCount]string{
 	ConfirmDeleteMulti:          "items will be permanently deleted and cannot be recovered from Trash.",
 	Cancel:                      "Cancel",
 	DeletePermanently:           "Delete",
-	ToastCopied:                 "Copied",
+	ToastCopied:                 "Copied %s",
 	ToastCut:                    "Cut",
-	ToastPasted:                 "Paste complete",
-	ToastMovedTrash:             "Moved to Trash",
-	ToastDeleted:                "Permanently deleted",
+	ToastPasted:                 "Pasted %s",
+	ToastMovedTrash:             "Moved %s to Trash",
+	ToastDeleted:                "Permanently deleted %s",
 	ToastRenamed:                "Renamed",
 	ToastInvalidName:            "Invalid or empty file name",
 	ToastAlreadyExists:          "A file with that name already exists",
@@ -710,7 +710,7 @@ var enTable = [keyCount]string{
 	MenuEdit:                    "Edit",
 	EditorSave:                  "Save",
 	EditorSaving:                "Saving...",
-	EditorSaved:                 "Saved",
+	EditorSaved:                 "Saved %s",
 	EditorSaveFailed:            "Save failed",
 	EditorReadOnly:              "Read-only",
 	EditorLoading:               "Loading file...",
@@ -853,7 +853,7 @@ var enTable = [keyCount]string{
 	MenuCopyToOtherPane:         "Copy to Other Pane",
 	MenuMoveToOtherPane:         "Move to Other Pane",
 	MenuOpenInOtherPane:         "Open in Other Pane",
-	ToastMoved:                  "Moved",
+	ToastMoved:                  "Moved %s",
 	ToastSkipped:                "Skipped existing items",
 	ConflictTitle:               "Item Already Exists",
 	ConflictDescSingle:          "“%s” already exists in this location. Replacing will overwrite its contents.",
@@ -906,7 +906,7 @@ func applyPlatformStrings(isWindows bool) {
 		zhTable[MenuMoveToTrash] = "移入回收站"
 		zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从回收站恢复。"
 		zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从回收站恢复。"
-		zhTable[ToastMovedTrash] = "已移入回收站"
+		zhTable[ToastMovedTrash] = "已将 %s 移入回收站"
 		zhTable[OpenInSystemTrash] = "在资源管理器中打开"
 		zhTable[OpenInFileManager] = "在资源管理器中打开"
 		zhTable[AppFileManager] = "资源管理器"
@@ -918,7 +918,7 @@ func applyPlatformStrings(isWindows bool) {
 		enTable[MenuMoveToTrash] = "Move to Recycle Bin"
 		enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Recycle Bin."
 		enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Recycle Bin."
-		enTable[ToastMovedTrash] = "Moved to Recycle Bin"
+		enTable[ToastMovedTrash] = "Moved %s to Recycle Bin"
 		enTable[OpenInSystemTrash] = "Open in Explorer"
 		enTable[OpenInFileManager] = "Open in Explorer"
 		enTable[AppFileManager] = "Explorer"
@@ -934,7 +934,7 @@ func applyPlatformStrings(isWindows bool) {
 	zhTable[MenuMoveToTrash] = "移入废纸篓"
 	zhTable[ConfirmDeleteSingle] = "将被彻底删除，且无法从废纸篓恢复。"
 	zhTable[ConfirmDeleteMulti] = "个项目将被彻底删除，且无法从废纸篓恢复。"
-	zhTable[ToastMovedTrash] = "已移入废纸篓"
+	zhTable[ToastMovedTrash] = "已将 %s 移入废纸篓"
 	zhTable[OpenInSystemTrash] = "在访达中打开"
 	zhTable[OpenInFileManager] = "在访达中打开"
 	zhTable[AppFileManager] = "访达"
@@ -945,7 +945,7 @@ func applyPlatformStrings(isWindows bool) {
 	enTable[MenuMoveToTrash] = "Move to Trash"
 	enTable[ConfirmDeleteSingle] = "will be permanently deleted and cannot be recovered from Trash."
 	enTable[ConfirmDeleteMulti] = "items will be permanently deleted and cannot be recovered from Trash."
-	enTable[ToastMovedTrash] = "Moved to Trash"
+	enTable[ToastMovedTrash] = "Moved %s to Trash"
 	enTable[OpenInSystemTrash] = "Open in Finder"
 	enTable[OpenInFileManager] = "Open in Finder"
 	enTable[AppFileManager] = "Finder"

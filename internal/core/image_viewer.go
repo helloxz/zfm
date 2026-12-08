@@ -301,7 +301,7 @@ func (s *AppState) TrashCurrentImageViewerImage() {
 		s.enqueueOpResult(opResult{
 			refreshDirs: []string{dir},
 			viewerTrash: &imageViewerTrashResult{path: path, removed: true},
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastMovedTrash), Desc: formatCountDesc(lang, []string{path})},
+			toast:       &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, []string{path}))},
 		})
 	}()
 }
