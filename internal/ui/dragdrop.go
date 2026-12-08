@@ -249,12 +249,13 @@ func (v *AppView) finalizeEndedNativeDrag() {
 	v.nativeDragEndedOp = transfer.None
 	v.nativeDragDroppedInApp = false
 	v.lastNativeDropSuggested = transfer.None
+	v.activeDropHint = dropHint{}
 }
 
 // bindDirDropTarget 为目录落点（面板空白内容区、列表子文件夹行或网格子文件夹卡片）统一绑定三类投放通道：
 //  1. 窗口内 Go 值拖拽（无头测试与窗口内模式）；
 //  2. 系统原生数据拖拽（本窗口跨栏/子文件夹 + 访达/桌面/资源管理器等外部应用拖入，实时响应修饰键）；
-//  3. 传统 FileDragOver/DroppedFiles 回退通道（兼容 ui.Tester.DropFiles 与平台降级事件）。
+//  3. 传统 FileDragOver/DroppedFiles 回退通道（仅在非本窗口原生拖拽时启用，兼容 ui.Tester.DropFiles 与平台降级事件）。
 //
 // 返回值 over 表示当前帧是否有合法拖拽悬停在该目标上，供调用方绘制高亮边框/底色。
 func (v *AppView) bindDirDropTarget(c *ui.Context, elem ui.Element, pane *core.PaneState, destPaneID uint64, destDir, destName string) bool {
@@ -279,11 +280,12 @@ func (v *AppView) bindDirDropTarget(c *ui.Context, elem ui.Element, pane *core.P
 	}
 
 	// 2. 系统原生数据拖拽（本窗口发起的原生拖出回落 + 外部应用拖入）
-	// 若是本窗口发起的拖拽且目标不合法（如同目录、自身或子孙目录），本帧不注册原生落点，
-	// 令 macOS/Windows 立即显示禁止光标且不触发误高亮。
+	// 若是本窗口发起的拖拽且目标不合法（如同目录、自身或子孙目录），本帧不注册任何原生落点，
+	// 令 macOS/Windows 立即显示禁止光标且不触发误高亮；同时避免 MyGo 在 DataDragOver 拒绝后
+	// 回落到 legacy FileDragOver 导致 dropOver 长期滞留（松手后窗口蓝框与底栏提示不消失）。
 	allowNative := v.activeNativeDrag == nil || canDropIntoDir(*v.activeNativeDrag, destDir)
 	if allowNative {
-		if offer, ok := ui.DataDragOver(elem, nativeFileDropOptions); ok {
+		if offer, ok := ui.DataDragOver(elem, nativeFileDropOptions); ok && !v.nativeDragEnded {
 			over = true
 			v.lastNativeDropSuggested = offer.Suggested
 			if v.activeNativeDrag != nil {
@@ -322,20 +324,24 @@ func (v *AppView) bindDirDropTarget(c *ui.Context, elem ui.Element, pane *core.P
 				v.state.DropTransfer(paths, destPaneID, destDir, move)
 			}
 		}
-	}
 
-	// 3. 兼容原生文件拖入回退通道与 ui.Tester.DropFiles
-	if !over && elem.FileDragOver() {
-		over = true
-		v.activeDropHint = dropHint{
-			Active:   true,
-			DestName: destName,
-			Move:     false,
-			SameVol:  false,
+		// 3. 兼容原生文件拖入回退通道与 ui.Tester.DropFiles：
+		// 本窗口发起的原生拖拽全程走 transfer.FileList（DataDragOver/DropData），无需且不得注册
+		// legacy FileDragOver/DroppedFiles，防止 MyGo 在跨目标移动或 DataDrop 消费后遗留 dropOver。
+		if v.activeNativeDrag == nil {
+			if !over && elem.FileDragOver() {
+				over = true
+				v.activeDropHint = dropHint{
+					Active:   true,
+					DestName: destName,
+					Move:     false,
+					SameVol:  false,
+				}
+			}
+			if files := elem.DroppedFiles(); len(files) > 0 {
+				v.state.DropTransfer(files, destPaneID, destDir, false)
+			}
 		}
-	}
-	if files := elem.DroppedFiles(); len(files) > 0 {
-		v.state.DropTransfer(files, destPaneID, destDir, false)
 	}
 
 	return over

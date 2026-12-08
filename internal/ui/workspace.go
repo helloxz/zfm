@@ -140,6 +140,7 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 		contentBox.Children(func() {
 			if v.renderWorkspaceEmptyOrError(c, pal, pane) {
 				pv.marquee.reset()
+				pv.dragHoverFolderPath = ""
 				return
 			}
 
@@ -150,6 +151,7 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 			if pv.lastViewMode != v.state.ViewMode {
 				pv.lastViewMode = v.state.ViewMode
 				pv.marquee.reset()
+				pv.dragHoverFolderPath = ""
 				if isActive {
 					v.focusWorkspace = true
 				}

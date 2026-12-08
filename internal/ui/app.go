@@ -370,22 +370,27 @@ func (v *AppView) HandleCloseCommand() {
 func (v *AppView) View(c *ui.Context) {
 	// 递增缩略图渲染帧号，使后台 worker 能即时跳过快速滚动中已经离屏的过期解码任务。
 	v.thumbs.BeginFrame()
-	// 窗口从后台重新激活时，即时异步刷新系统挂载卷列表（感知新挂载的 DMG / 移动盘）；
+	// 窗口从后台重新激活时，即时异步刷新系统挂载卷列表（感知新挂载的 DMG / 移动盘）
+	// 并对当前可见面板执行带冷却的静默目录校验（感知外部工具修改、网络盘及后台标签变更）；
 	// 已安装应用与外部打开目标变化极少，按冷却间隔节流，避免每次切回窗口重复全量扫描应用目录。
 	active := c.WindowActive()
 	if !v.windowActiveSet {
 		v.windowActiveSet = true
 		v.lastWindowActive = active
+		v.state.SetWindowActive(active)
 	} else if !v.lastWindowActive && active {
 		v.lastWindowActive = true
+		v.state.SetWindowActive(true)
 		v.state.RefreshVolumesAsync()
+		v.state.RefreshVisibleSilent()
 		if v.lastAppProbeAt.IsZero() || time.Since(v.lastAppProbeAt) >= windowAppProbeCooldown {
 			v.lastAppProbeAt = time.Now()
 			v.state.RefreshOpenInTargetsAsync()
 			v.state.RefreshInstalledAppsAsync()
 		}
-	} else {
+	} else if v.lastWindowActive != active {
 		v.lastWindowActive = active
+		v.state.SetWindowActive(active)
 	}
 
 	// 主线程每帧先批量消费已完成的后台目录扫描、文件操作结果与 Toast 提示
@@ -561,6 +566,20 @@ func (v *AppView) paneViewForSlot(pane *core.PaneState, slotIdx int) *paneViewSt
 			pv.table.ScrollTo(0, ui.Start)
 			pv.grid.ScrollTo(0, ui.Start)
 			pv.gridScroll.Y = 0
+		}
+	} else if pv.lastVersion != pane.Version {
+		// 目录原地刷新/静默同步或过滤变更后：重建路径索引并剔除已被外部删除的残留选中项，保留仍存在的条目高亮
+		pv.rebuildIndex(pane)
+		if pv.selection.Len() > 0 {
+			var stale []string
+			for path := range pv.selection.All() {
+				if _, exists := pv.entryIndex[path]; !exists {
+					stale = append(stale, path)
+				}
+			}
+			for _, path := range stale {
+				pv.selection.Remove(path)
+			}
 		}
 	}
 	return pv

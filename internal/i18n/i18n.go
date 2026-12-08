@@ -305,6 +305,9 @@ const (
 	SettingsPrivacy
 	SettingsAnonymousStats
 	SettingsAnonymousStatsDesc
+	// 目录自动监听：当前浏览目录被外部删除或移走时的轻量提示。
+	ToastDirRemoved
+	ToastDirRemovedFallback
 	keyCount
 )
 
@@ -596,6 +599,8 @@ var zhTable = [keyCount]string{
 	SettingsPrivacy:             "隐私",
 	SettingsAnonymousStats:      "匿名使用统计",
 	SettingsAnonymousStatsDesc:  "启用后会上报应用版本、操作系统版本和架构信息，仅用于评估安装量、日活设备数和版本分布。不会发送其它内容，关闭后不再上报。",
+	ToastDirRemoved:             "当前目录已不存在",
+	ToastDirRemovedFallback:     "已返回上级目录：%s",
 }
 
 var enTable = [keyCount]string{
@@ -886,6 +891,8 @@ var enTable = [keyCount]string{
 	SettingsPrivacy:             "Privacy",
 	SettingsAnonymousStats:      "Anonymous Usage Statistics",
 	SettingsAnonymousStatsDesc:  "Sends the app version, OS version and architecture only, to estimate installs, daily active devices and version distribution. Nothing else is sent; turning it off stops all reporting.",
+	ToastDirRemoved:             "Folder no longer exists",
+	ToastDirRemovedFallback:     "Returned to %s",
 }
 
 func init() {

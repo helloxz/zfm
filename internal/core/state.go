@@ -106,6 +106,7 @@ type loadResult struct {
 	paneID       uint64
 	seq          uint64
 	filterOnly   bool // true 表示仅更新过滤/排序快照，不覆盖原始 Entries
+	silent       bool // true 表示后台自动静默校验结果（不闪烁加载态、无变化不重绘、不打断重命名）
 	path         string
 	showHidden   bool
 	foldersFirst bool
@@ -117,6 +118,7 @@ type loadResult struct {
 	subdirs      []fsops.Subdir // 后台顺手收集并排序好的直属子目录，供路径栏补全零延迟过滤
 	unfiltered   int
 	volKey       string
+	fallbackDir  string // 静默校验发现当前目录不存在时，由后台提前探测好的最近已存在父目录
 	// suggestOnly 标记路径栏补全的轻量目录读取结果（不覆盖 Entries，也不影响加载状态）
 	suggestOnly  bool
 	suggestDir   string
@@ -174,12 +176,17 @@ type PaneState struct {
 	// 当前主选中行索引（-1 表示未选中）；多选集合由 UI 层 ui.Selection[string] 维护并按需统计
 	SelectedRow int
 
-	loadSeq     uint64
-	cancelLoad  context.CancelFunc
-	filterSeq   uint64
-	filterTimer *time.Timer
-	crumbPath   string
-	crumbs      []Breadcrumb
+	loadSeq        uint64
+	cancelLoad     context.CancelFunc
+	lastLoadedAt   time.Time          // 最近一次目录快照成功加载完成的时间，供切回冷却节流使用
+	silentLoading  bool               // 是否有后台静默校验在途
+	silentRescan   bool               // 静默校验在途期间收到新变更事件时置位，完成后自动合并补刷一次
+	cancelSilent   context.CancelFunc // 取消在途静默校验（切目录/关闭面板/手动刷新时调用）
+	deferredSilent *loadResult        // 行内重命名期间暂存的静默刷新结果，退出重命名时落地
+	filterSeq      uint64
+	filterTimer    *time.Timer
+	crumbPath      string
+	crumbs         []Breadcrumb
 
 	// 路径栏补全的后台读取状态（单目录单飞：同一目录在途时不重复读盘）
 	cancelSuggest     context.CancelFunc
@@ -206,6 +213,13 @@ func (p *PaneState) dispose() {
 		p.cancelLoad()
 		p.cancelLoad = nil
 	}
+	if p.cancelSilent != nil {
+		p.cancelSilent()
+		p.cancelSilent = nil
+	}
+	p.silentLoading = false
+	p.silentRescan = false
+	p.deferredSilent = nil
 	if p.filterTimer != nil {
 		p.filterTimer.Stop()
 		p.filterTimer = nil
@@ -436,7 +450,8 @@ type AppState struct {
 	transferCancels      map[uint64]context.CancelFunc
 	pendingEditor        []editorAsyncResult
 	pendingImageViewer   []imageViewerAsyncResult
-	pendingOpens         []string // 外部应用送来的打开请求，按帧合并后统一建标签页
+	pendingOpens         []string            // 外部应用送来的打开请求，按帧合并后统一建标签页
+	pendingWatch         []watchRefreshEvent // 操作系统目录监听合并防抖后的待刷新目录队列
 	toasts               []ToastNotice
 	volumesLoading       bool
 	openInLoading        bool
@@ -445,6 +460,14 @@ type AppState struct {
 	onWake               func()
 	onPrefsChange        func()
 	loadGroup            sync.WaitGroup
+
+	// 可见面板单层目录监听与动态节流状态（独立细粒度锁，不阻塞主渲染帧）
+	watchMu       sync.Mutex
+	dirWatcher    *platform.DirWatcher
+	windowActive  bool
+	watchTimers   map[string]*watchTimerState
+	watchDirSizes map[string]int
+	watchPolicy   watchPolicy
 
 	// 路径栏补全的最近目录缓存（单槽，主线程读写）：避免在同一父目录内来回输入/退格时重复读盘
 	suggestCacheDir   string
@@ -475,6 +498,8 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		// 匿名使用统计默认开启（config.Apply 会在启动时用磁盘偏好覆盖）
 		AnonymousStats: true,
 		OpenInTargets:  platform.DefaultOpenInTargets(),
+		windowActive:   true,
+		watchPolicy:    defaultWatchPolicy(),
 	}
 
 	s.Favorites = defaultFavorites(home)
@@ -674,10 +699,12 @@ func (s *AppState) ToggleSplit() bool {
 		cur.RenamingPath = ""
 		cur.RenameInput = ""
 		cur.FocusRename = false
+		s.flushDeferredSilent(cur)
 	}
 	tb.Panes = append(tb.Panes, right)
 	tb.ActivePane = 1
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	s.triggerLoad(right)
 	return true
 }
@@ -696,6 +723,7 @@ func (s *AppState) ClosePane(idx int) bool {
 	tb.Panes = tb.Panes[:1]
 	tb.ActivePane = 0
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	return true
 }
 
@@ -712,6 +740,7 @@ func (s *AppState) SetActivePane(idx int) bool {
 		prev.RenamingPath = ""
 		prev.RenameInput = ""
 		prev.FocusRename = false
+		s.flushDeferredSilent(prev)
 	}
 	tb.ActivePane = idx
 	s.syncSidebarHighlight()
@@ -747,10 +776,12 @@ func (s *AppState) OpenInOtherPane(targetPath string) {
 			cur.RenamingPath = ""
 			cur.RenameInput = ""
 			cur.FocusRename = false
+			s.flushDeferredSilent(cur)
 		}
 		tb.Panes = append(tb.Panes, right)
 		tb.ActivePane = 1
 		s.syncSidebarHighlight()
+		s.syncWatchedDirs()
 		s.triggerLoad(right)
 		return
 	}
@@ -781,6 +812,7 @@ func (s *AppState) NewTab(path string) *Tab {
 	s.Tabs = append(s.Tabs, tb)
 	s.ActiveTabID = tb.ID
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	s.triggerLoad(p)
 	return tb
 }
@@ -830,18 +862,24 @@ func (s *AppState) DuplicateTab(id int) *Tab {
 	s.Tabs = slices.Insert(s.Tabs, idx+1, tb)
 	s.ActiveTabID = tb.ID
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	for _, p := range panes {
 		s.triggerLoad(p)
 	}
 	return tb
 }
 
-// SwitchTab 切换到指定 ID 的标签页。
+// SwitchTab 切换到指定 ID 的标签页，同步目录监听并触发带冷却的静默校验。
 func (s *AppState) SwitchTab(id int) {
+	if s.ActiveTabID == id {
+		return
+	}
 	for _, tb := range s.Tabs {
 		if tb.ID == id {
 			s.ActiveTabID = id
 			s.syncSidebarHighlight()
+			s.syncWatchedDirs()
+			s.RefreshVisibleSilent()
 			return
 		}
 	}
@@ -864,7 +902,8 @@ func (s *AppState) CloseTab(id int) bool {
 		s.Tabs[len(s.Tabs)-1] = nil
 		s.Tabs = s.Tabs[:len(s.Tabs)-1]
 
-		if s.ActiveTabID == id {
+		activeClosed := s.ActiveTabID == id
+		if activeClosed {
 			nextIdx := i
 			if nextIdx >= len(s.Tabs) {
 				nextIdx = len(s.Tabs) - 1
@@ -872,6 +911,10 @@ func (s *AppState) CloseTab(id int) bool {
 			s.ActiveTabID = s.Tabs[nextIdx].ID
 		}
 		s.syncSidebarHighlight()
+		if activeClosed {
+			s.syncWatchedDirs()
+			s.RefreshVisibleSilent()
+		}
 		return true
 	}
 	return false
@@ -935,6 +978,10 @@ func (s *AppState) closeTabsOnSide(anchorID int, left bool) int {
 		s.ActiveTabID = anchorID
 	}
 	s.syncSidebarHighlight()
+	if activeClosed {
+		s.syncWatchedDirs()
+		s.RefreshVisibleSilent()
+	}
 	return to - from
 }
 
@@ -1021,6 +1068,7 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 	}
 
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	s.triggerLoad(p)
 }
 
@@ -1045,6 +1093,7 @@ func (s *AppState) BackCurrent() bool {
 	p.SelectedRow = -1
 	p.NavVersion++
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	s.triggerLoad(p)
 	return true
 }
@@ -1070,6 +1119,7 @@ func (s *AppState) ForwardCurrent() bool {
 	p.SelectedRow = -1
 	p.NavVersion++
 	s.syncSidebarHighlight()
+	s.syncWatchedDirs()
 	s.triggerLoad(p)
 	return true
 }
@@ -1366,6 +1416,13 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	if p.cancelLoad != nil {
 		p.cancelLoad()
 	}
+	if p.cancelSilent != nil {
+		p.cancelSilent()
+		p.cancelSilent = nil
+	}
+	p.silentLoading = false
+	p.silentRescan = false
+	p.deferredSilent = nil
 	ctx, cancel := context.WithCancel(context.Background())
 	p.cancelLoad = cancel
 	p.loadSeq++
@@ -1444,6 +1501,8 @@ func (s *AppState) DrainAsync() bool {
 	s.pendingImageViewer = nil
 	opens := s.pendingOpens
 	s.pendingOpens = nil
+	watchEvs := s.pendingWatch
+	s.pendingWatch = nil
 	s.asyncMu.Unlock()
 
 	applied := false
@@ -1451,6 +1510,12 @@ func (s *AppState) DrainAsync() bool {
 	if len(opens) > 0 {
 		s.resolveExternalOpensAsync(opens)
 		applied = true
+	}
+	// 操作系统目录监听事件已做防抖合并，此处在主线程为匹配的可见面板派发静默校验
+	if len(watchEvs) > 0 {
+		if s.drainWatchEvents(watchEvs) {
+			applied = true
+		}
 	}
 	for _, edRes := range edResults {
 		s.applyEditorResult(edRes)
@@ -1492,6 +1557,12 @@ func (s *AppState) DrainAsync() bool {
 			applied = true
 			continue
 		}
+		if res.silent {
+			if s.applySilentLoadResult(p, res) {
+				applied = true
+			}
+			continue
+		}
 		if p.loadSeq != res.seq {
 			continue
 		}
@@ -1506,6 +1577,8 @@ func (s *AppState) DrainAsync() bool {
 		} else {
 			p.ErrMsg = ""
 			p.ErrIsPermission = false
+			p.lastLoadedAt = time.Now()
+			s.updateWatchedDirSize(p.Path, len(res.entries))
 			p.Entries = res.entries
 			p.Subdirs = res.subdirs
 			p.VolumeKey = res.volKey

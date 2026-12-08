@@ -181,6 +181,10 @@ func main() {
 		})
 		// 后台目录扫描完成后，通过无锁合并的 Invalidate 唤醒主线程重绘
 		state.SetOnWake(win.Invalidate)
+		// 启动当前可见面板的单层目录监听（仅盯当前激活标签页的 1~2 个可见目录，零轮询、无 CGO）
+		if err := state.StartDirWatch(); err != nil {
+			log.Printf("zfm: directory watch unavailable (fallback to focus refresh): %v", err)
+		}
 		// 宿主图标与已安装应用处理器就绪后异步刷新一次，以获取完整列表并预热菜单应用图标
 		state.RefreshOpenInTargetsAsync()
 		state.RefreshInstalledAppsAsync()
@@ -206,6 +210,7 @@ func main() {
 		go stats.Run(context.Background())
 	}
 
+	defer state.Close()
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}

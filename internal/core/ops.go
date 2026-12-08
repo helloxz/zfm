@@ -172,12 +172,13 @@ func (s *AppState) StartRename(path, currentName string) {
 	p.FocusRename = true
 }
 
-// CancelRename 取消当前面板的行内重命名。
+// CancelRename 取消当前面板的行内重命名，并落地重命名期间暂存的静默目录更新。
 func (s *AppState) CancelRename() {
 	if p := s.ActivePane(); p != nil {
 		p.RenamingPath = ""
 		p.RenameInput = ""
 		p.FocusRename = false
+		s.flushDeferredSilent(p)
 	}
 }
 
@@ -198,6 +199,7 @@ func (s *AppState) CommitRename() {
 	p.FocusRename = false
 
 	if filepath.Base(oldPath) == newName {
+		s.flushDeferredSilent(p)
 		return
 	}
 
@@ -806,6 +808,9 @@ func (s *AppState) applyOpResult(op opResult) {
 		}
 		if op.renamePath != "" {
 			p.PendingRenamePath = op.renamePath
+		}
+		if len(op.refreshDirs) == 0 {
+			s.flushDeferredSilent(p)
 		}
 	}
 	// 刷新所有正在浏览受影响目录的标签页，保持多 Tab 视图一致

@@ -586,3 +586,69 @@ func TestExternalFileDropIntoWorkspaceSubfolderAndGuards(t *testing.T) {
 		t.Fatalf("virtual trash must reject external file drops")
 	}
 }
+
+// TestInternalNativeDragDoesNotLeakLegacyFileDropOver 回归验证：
+// 本窗口发起原生拖拽时（activeNativeDrag != nil），源目录面板与子文件夹均不得注册 legacy FileDragOver/DroppedFiles，
+// 防止 MyGo 在 DataDragOver 拒绝源目录后回落到 FileDragOver 导致 dropOver 长期滞留、松手后蓝框与底栏提示永不消失。
+func TestInternalNativeDragDoesNotLeakLegacyFileDropOver(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	cmdDir := filepath.Join(root, "cmd")
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 起拖文件 architecture.png（触发 DragDataFrom -> activeNativeDrag != nil）
+	imgRect, ok := tt.Find("architecture.png")
+	if !ok {
+		t.Fatalf("architecture.png not found")
+	}
+	cmdRect, ok := tt.Find("cmd")
+	if !ok {
+		t.Fatalf("cmd folder not found")
+	}
+	tt.Press(imgRect.X+12, imgRect.Y+imgRect.H/2)
+	tt.Move(imgRect.X+28, imgRect.Y+imgRect.H/2+8)
+	tt.Frame()
+	if v.activeNativeDrag == nil {
+		t.Fatalf("expected activeNativeDrag after native drag start")
+	}
+
+	// 模拟 MyGo 在 DataDragOver 拒绝同目录空白区时尝试回落到 legacy FileDragOver：
+	// 源面板空白区与子文件夹均必须拒绝 legacy FileDragOver，避免污染 engine.dropOver。
+	emptyX := imgRect.X + 40
+	emptyY := imgRect.Y + 260
+	if tt.DragFiles(emptyX, emptyY) {
+		t.Fatalf("source pane must not accept legacy FileDragOver during internal native drag")
+	}
+	if tt.DragFiles(cmdRect.X+16, cmdRect.Y+cmdRect.H/2) {
+		t.Fatalf("subfolder row must not accept legacy FileDragOver during internal native drag")
+	}
+	if v.activeDropHint.Active || tt.HasText("松手复制到") {
+		t.Fatalf("unexpected drop hint during rejected internal drag over same dir: hint=%+v texts=%v", v.activeDropHint, tt.Texts())
+	}
+
+	// 模拟原生拖拽结束并进入目标目录 cmd/：窗口高亮与底栏提示均应保持清空
+	v.nativeDragEnded = true
+	v.nativeDragEndedOp = transfer.Move
+	v.nativeDragDroppedInApp = true
+	tt.Release(cmdRect.X+16, cmdRect.Y+cmdRect.H/2)
+	tt.Frame()
+	state.NavigateCurrent(cmdDir)
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if v.activeNativeDrag != nil || v.activeDropHint.Active {
+		t.Fatalf("expected drag state and drop hint cleared after drop, activeNativeDrag=%v hint=%+v", v.activeNativeDrag, v.activeDropHint)
+	}
+	if tt.HasText("松手复制到") || tt.HasText("松手移动到") {
+		t.Fatalf("drop hint must not linger in status bar after drop, texts=%v", tt.Texts())
+	}
+	if pv := v.paneViewFor(state.ActivePane()); pv != nil && pv.dragHoverFolderPath != "" {
+		t.Fatalf("expected dragHoverFolderPath cleared after drop, got %q", pv.dragHoverFolderPath)
+	}
+}

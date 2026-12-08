@@ -120,7 +120,7 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 	}
 
-	nextHoverFolder := ""
+	nextOtherColHoverFolder := ""
 	tbl := ui.Table(c.Key(tableSlotKey(slotIdx)), pv.table, cols, len(entries), func(row, col int) {
 		entry := entries[row]
 		isCut := v.state.IsCutPath(entry.Path)
@@ -130,9 +130,6 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		switch cols[col].ID {
 		case colIDName:
 			rowBox := ui.Row(c).Gap(8).AlignItems(ui.Center).Fill().MinWidth(0).Clip()
-			if canFolderDrop && pv.dragHoverFolderPath == entry.Path {
-				rowBox.Background(pal.AccentSoft).Border(1, pal.AccentBorder).Radius(6).Padding(0, 6)
-			}
 			if isCut {
 				rowBox.Opacity(0.48)
 			} else if entry.Hidden {
@@ -256,10 +253,16 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 
 		// 文件夹行支持作为拖拽落点（含应用内跨栏/子目录与外部应用拖入）：悬停高亮该行并在底栏提示动作
+		var cellDragOver bool
 		if canFolderDrop {
-			if v.bindDirDropTarget(c, cellEl, pane, 0, entry.Path, entry.Name) {
-				nextHoverFolder = entry.Path
+			cellDragOver = v.bindDirDropTarget(c, cellEl, pane, 0, entry.Path, entry.Name)
+			if cellDragOver && cols[col].ID != colIDName {
+				nextOtherColHoverFolder = entry.Path
 			}
+		}
+		// 文件名列当帧直接应用高亮，避免松手/移出后滞后一帧；非文件名列悬停则通过 dragHoverFolderPath 联动高亮并在变化时触发重绘。
+		if cols[col].ID == colIDName && canFolderDrop && (cellDragOver || pv.dragHoverFolderPath == entry.Path) {
+			cellEl.Background(pal.AccentSoft).Border(1, pal.AccentBorder).Radius(6).Padding(0, 6)
 		}
 	}).Grow(1).MinHeight(0).
 		// 详细列表仅在最后一行下方的底部空白区接管左键框选与空白单击取消选中，
@@ -323,7 +326,10 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		v.buildBackgroundMenu(m)
 	})
 	pv.listRect = tbl.Bounds()
-	pv.dragHoverFolderPath = nextHoverFolder
+	if pv.dragHoverFolderPath != nextOtherColHoverFolder {
+		pv.dragHoverFolderPath = nextOtherColHoverFolder
+		c.Invalidate()
+	}
 
 	// 点击表头排序变化时，激活该栏并交回 core 层统一重建排序快照
 	if pv.sort != prevSort {
