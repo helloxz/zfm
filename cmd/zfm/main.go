@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"log"
+	"path/filepath"
 	"runtime"
 	"sync"
 
@@ -17,17 +19,22 @@ import (
 	"zfm/internal/core"
 	"zfm/internal/i18n"
 	"zfm/internal/platform"
+	"zfm/internal/telemetry"
 	"zfm/internal/theme"
 	zfmui "zfm/internal/ui"
 )
 
 func main() {
-	settingsPath, _ := config.DefaultPath()
+	paths, pathsErr := config.ResolvePaths()
+	settingsPath := ""
+	if pathsErr == nil {
+		settingsPath = paths.SettingsPath
+	}
 	settings := config.LoadFrom(settingsPath)
 
 	state := core.NewAppState()
 	// 注入缓存根目录（图片缩略图、Markdown 预览网络图片等）；解析失败时保持为空，相关功能退化为不落盘。
-	if paths, err := config.ResolvePaths(); err == nil {
+	if pathsErr == nil {
 		state.CacheDir = paths.CacheDir
 	}
 	// 应用持久化偏好；首屏目录此时正在后台扫描，DrainAsync 会在结果落地时自动按最新设置过滤与排序，无需取消重扫磁盘。
@@ -36,6 +43,18 @@ func main() {
 	appView := zfmui.NewAppView(state, syncNativeTheme)
 	// 启动时缓存版本号，供设置/关于弹窗在渲染帧零 I/O 读取（打包版取 bundle 版本，开发版为空时显示 dev）
 	appView.AppVersion = mygo.App.Version()
+
+	// 匿名使用统计：仅打包发行版启用。
+	// 开发版（go tool mygo dev）版本号为空且目录隔离，直接不创建上报器，避免热重载反复上报污染数据。
+	var stats *telemetry.Reporter
+	if pathsErr == nil && !paths.IsDev && appView.AppVersion != "" {
+		stats = telemetry.New(telemetry.Options{
+			Version:   appView.AppVersion,
+			StatePath: filepath.Join(paths.DataDir, "analytics.json"),
+			OSVersion: platform.OSVersion(),
+			Enabled:   settings.AnonymousStats,
+		})
+	}
 
 	// 声明本应用支持简体中文与英文，避免 MyGo 宿主默认仅按英文初始化系统菜单与原生对话框
 	mygo.App.SetLanguages("zh-Hans", "en")
@@ -75,6 +94,10 @@ func main() {
 	// 设置变更时实时同步系统语言/原生菜单栏，并在后台串行落盘（零阻塞 UI 线程）
 	var saveMu sync.Mutex
 	state.SetOnPrefsChange(func() {
+		// 匿名统计开关即时生效：关闭后不再产生任何请求，打开时若满足条件会立即补报一次
+		if stats != nil {
+			stats.SetEnabled(state.AnonymousStats)
+		}
 		if appReady {
 			if state.Lang != appliedLang {
 				syncNativeLocaleAndMenu()
@@ -175,6 +198,12 @@ func main() {
 	// 开发版/未配置 updates 的构建会安全降级为“更新不可用”，不会阻塞应用启动。
 	mygo.Use(native.Plugin)
 	appView.OnCheckUpdates = updater.CheckForUpdates
+
+	// 匿名使用统计在后台单 goroutine 运行：就绪后先判断一次，此后每小时判断一次是否该上报；
+	// 进程退出不等待在途请求（最坏情况丢一条统计，不影响任何功能）。
+	if stats != nil {
+		go stats.Run(context.Background())
+	}
 
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

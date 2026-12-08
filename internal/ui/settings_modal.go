@@ -86,6 +86,9 @@ func (v *AppView) renderSettingsModal(c *ui.Context, pal *theme.Palette) {
 					if v.state.FinderTakeOverSupported {
 						v.renderFinderTakeOverSection(c, pal, lang)
 					}
+
+					// 4. 隐私：匿名使用统计（默认开启，关闭后立即停止上报）
+					v.renderAnonymousStatsSection(c, pal, lang)
 				})
 
 				// 底部关于入口：与设置内容用 1px 分割线隔开，点击打开关于弹窗
@@ -281,13 +284,55 @@ func (v *AppView) toggleFinderTakeOver() {
 	v.takeOverConfirm = !v.takeOverConfirm
 }
 
+// renderAnonymousStatsSection 渲染「隐私 → 匿名使用统计」开关。
+// 只上报版本/系统/架构等非个人信息；关闭后上报器立即停止，不再产生任何请求。
+func (v *AppView) renderAnonymousStatsSection(c *ui.Context, pal *theme.Palette, lang i18n.Lang) {
+	ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+		ui.Text(c, i18n.T(lang, i18n.SettingsPrivacy)).
+			FontSize(12).
+			FontWeight(500).
+			TextColor(pal.TextSecondary)
+
+		ui.Column(c).
+			Padding(10).
+			Gap(8).
+			Radius(8).
+			Background(pal.SurfaceBg).
+			Border(1, pal.Border).
+			Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+					ui.Box(c).
+						Width(24).
+						Height(24).
+						Radius(6).
+						Background(pal.AccentSoft).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Children(func() {
+							ui.Icon(c, icons.Get(icons.InfoCircle)).FontSize(14).TextColor(pal.Accent)
+						})
+
+					ui.Column(c).Grow(1).Gap(2).AlignItems(ui.Stretch).Children(func() {
+						ui.Text(c, i18n.T(lang, i18n.SettingsAnonymousStats)).
+							FontSize(12).
+							FontWeight(500).
+							TextColor(pal.TextPrimary)
+						ui.Text(c, i18n.T(lang, i18n.SettingsAnonymousStatsDesc)).
+							FontSize(11).
+							TextColor(pal.TextMuted)
+					})
+
+					if v.renderSettingsSwitch(c, pal, "anonymous-stats-switch", i18n.T(lang, i18n.SettingsAnonymousStats), v.state.AnonymousStats) {
+						v.state.SetAnonymousStats(!v.state.AnonymousStats)
+					}
+				})
+			})
+	})
+}
+
 // renderSettingsSwitch 绘制轻量胶囊开关，返回本帧是否被点击。
 func (v *AppView) renderSettingsSwitch(c *ui.Context, pal *theme.Palette, key, label string, on bool) bool {
-	if v.state.FinderTakeOverBusy {
-		// 系统调用进行中：置灰并忽略点击，避免重复改写偏好
-		on = v.state.FinderTakeOver
-	}
-
 	btn := ui.ButtonBase(c.Key(key)).
 		Width(36).
 		Height(20).
@@ -317,9 +362,6 @@ func (v *AppView) renderSettingsSwitch(c *ui.Context, pal *theme.Palette, key, l
 			Shrink(0)
 	})
 
-	if v.state.FinderTakeOverBusy {
-		return false
-	}
 	return btn.Clicked()
 }
 

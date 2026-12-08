@@ -70,7 +70,7 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 
 func TestSettingsLegacySortMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	// 模拟旧版配置文件：完全没有 sort_by / sort_asc 字段
+	// 模拟旧版配置文件：完全没有 sort_by / sort_asc / anonymous_stats 字段
 	legacy := `{"theme":"dark","lang":"en","view_mode":"list","show_hidden":false,"folders_first":false}`
 	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
 		t.Fatal(err)
@@ -86,10 +86,59 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	if got.EditorWordWrap {
 		t.Fatal("missing editor_word_wrap should fall back to false")
 	}
+	// 老配置缺少 anonymous_stats 时必须按默认（开启）处理，否则老用户会被静默关闭统计。
+	if !got.AnonymousStats {
+		t.Fatal("missing anonymous_stats should default to true")
+	}
 
 	// 未知排序标识回退名称排序，不 panic
 	if f := fsops.ParseSortField("bogus"); f != fsops.SortName {
 		t.Fatalf("expected unknown sort field to fall back to name, got %v", f)
+	}
+}
+
+func TestAnonymousStatsExplicitOffIsPreserved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"theme":"dark","anonymous_stats":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadFrom(path); got.AnonymousStats {
+		t.Fatal("explicit anonymous_stats=false must be preserved")
+	}
+
+	// 显式关闭后应能原样落盘并回读
+	def := DefaultSettings()
+	def.AnonymousStats = false
+	if err := SaveTo(path, def); err != nil {
+		t.Fatalf("SaveTo failed: %v", err)
+	}
+	if got := LoadFrom(path); got.AnonymousStats {
+		t.Fatalf("round-trip lost anonymous_stats=false: %+v", got)
+	}
+}
+
+// TestAnonymousStatsApplySnapshot 验证开关在设置与内存状态之间双向映射无损。
+func TestAnonymousStatsApplySnapshot(t *testing.T) {
+	st := core.NewAppStateWithPath(t.TempDir())
+	st.WaitAllAsync()
+
+	off := DefaultSettings()
+	off.AnonymousStats = false
+	Apply(st, off)
+	if st.AnonymousStats {
+		t.Fatal("Apply should restore anonymous_stats=false")
+	}
+	if snap := Snapshot(st); snap.AnonymousStats {
+		t.Fatal("Snapshot should persist anonymous_stats=false")
+	}
+
+	on := DefaultSettings()
+	Apply(st, on)
+	if !st.AnonymousStats {
+		t.Fatal("Apply should restore anonymous_stats=true")
+	}
+	if snap := Snapshot(st); !snap.AnonymousStats {
+		t.Fatal("Snapshot should persist anonymous_stats=true")
 	}
 }
 

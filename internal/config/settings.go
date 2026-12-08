@@ -34,6 +34,8 @@ type Settings struct {
 	SortAsc      bool   `json:"sort_asc"`      // true 升序；false 降序
 	// EditorWordWrap 是内置文本编辑器的默认自动换行偏好（跨文件、跨会话生效）。
 	EditorWordWrap bool `json:"editor_word_wrap"`
+	// AnonymousStats 是匿名使用统计开关（默认开启，仅上报版本/系统/架构等非个人信息）。
+	AnonymousStats bool `json:"anonymous_stats"`
 }
 
 // DefaultSettings 返回默认设置。
@@ -46,6 +48,8 @@ func DefaultSettings() Settings {
 		FoldersFirst: false,
 		SortBy:       "modified",
 		SortAsc:      false,
+		// 匿名统计默认开启（用户可在设置弹窗中随时关闭）
+		AnonymousStats: true,
 	}
 }
 
@@ -181,6 +185,14 @@ func LoadFrom(path string) Settings {
 	if p.SortBy == "" {
 		p.SortBy = def.SortBy
 	}
+	// anonymous_stats 默认 true：老版本配置文件没有该字段时必须按「开启」处理，
+	// 否则 bool 零值会让所有老用户被静默当成已关闭，统计数据直接归零。
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) == nil {
+		if _, ok := fields["anonymous_stats"]; !ok {
+			p.AnonymousStats = def.AnonymousStats
+		}
+	}
 	return p
 }
 
@@ -237,6 +249,7 @@ func Apply(s *core.AppState, p Settings) {
 	s.ShowHidden = p.ShowHidden
 	s.FoldersFirst = p.FoldersFirst
 	s.EditorWordWrap = p.EditorWordWrap
+	s.AnonymousStats = p.AnonymousStats
 
 	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
 	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
@@ -281,6 +294,7 @@ func Snapshot(s *core.AppState) Settings {
 	p.ShowHidden = s.ShowHidden
 	p.FoldersFirst = s.FoldersFirst
 	p.EditorWordWrap = s.EditorWordWrap
+	p.AnonymousStats = s.AnonymousStats
 	p.SortBy = s.SortBy.String()
 	p.SortAsc = s.SortAsc
 	return p

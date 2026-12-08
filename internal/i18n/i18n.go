@@ -292,6 +292,10 @@ const (
 	TransferPopoverTitle
 	TransferCancel
 	ToastTransferCanceled
+	// 隐私：匿名使用统计开关。
+	SettingsPrivacy
+	SettingsAnonymousStats
+	SettingsAnonymousStatsDesc
 	keyCount
 )
 
@@ -571,6 +575,9 @@ var zhTable = [keyCount]string{
 	TransferPopoverTitle:        "正在传输",
 	TransferCancel:              "取消传输",
 	ToastTransferCanceled:       "已取消传输",
+	SettingsPrivacy:             "隐私",
+	SettingsAnonymousStats:      "匿名使用统计",
+	SettingsAnonymousStatsDesc:  "启用后会上报应用版本、操作系统版本和架构信息，仅用于评估安装量、日活设备数和版本分布。不会发送其它内容，关闭后不再上报。",
 }
 
 var enTable = [keyCount]string{
@@ -849,6 +856,9 @@ var enTable = [keyCount]string{
 	TransferPopoverTitle:        "Transfers",
 	TransferCancel:              "Cancel transfer",
 	ToastTransferCanceled:       "Transfer canceled",
+	SettingsPrivacy:             "Privacy",
+	SettingsAnonymousStats:      "Anonymous Usage Statistics",
+	SettingsAnonymousStatsDesc:  "Sends the app version, OS version and architecture only, to estimate installs, daily active devices and version distribution. Nothing else is sent; turning it off stops all reporting.",
 }
 
 func init() {

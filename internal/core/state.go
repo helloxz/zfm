@@ -392,6 +392,9 @@ type AppState struct {
 	// 内置文本编辑器的默认自动换行偏好（跨文件、跨会话持久化到 settings.json）
 	EditorWordWrap bool
 
+	// 匿名使用统计开关（默认开启，持久化到 settings.json；入口层据此实时启停上报器）
+	AnonymousStats bool
+
 	ThemeMode    theme.Mode
 	Lang         i18n.Lang
 	SettingsOpen bool
@@ -461,15 +464,17 @@ func NewAppStateWithPath(initialPath string) *AppState {
 	}
 
 	s := &AppState{
-		nextTabID:     1,
-		nextPaneID:    1,
-		ViewMode:      ViewList,
-		SortBy:        fsops.SortModTime,
-		SortAsc:       false,
-		ThemeMode:     theme.ModeSystem,
-		Lang:          i18n.LangZH,
-		HomeDir:       home,
-		OpenInTargets: platform.DefaultOpenInTargets(),
+		nextTabID:  1,
+		nextPaneID: 1,
+		ViewMode:   ViewList,
+		SortBy:     fsops.SortModTime,
+		SortAsc:    false,
+		ThemeMode:  theme.ModeSystem,
+		Lang:       i18n.LangZH,
+		HomeDir:    home,
+		// 匿名使用统计默认开启（config.Apply 会在启动时用磁盘偏好覆盖）
+		AnonymousStats: true,
+		OpenInTargets:  platform.DefaultOpenInTargets(),
 	}
 
 	s.Favorites = defaultFavorites(home)
@@ -1277,6 +1282,16 @@ func (s *AppState) SetEditorWordWrap(on bool) {
 		return
 	}
 	s.EditorWordWrap = on
+	s.notifyPrefsChange()
+}
+
+// SetAnonymousStats 切换匿名使用统计开关并触发异步落盘；
+// 上报器由入口层在 onPrefsChange 中同步启停，关闭后不再产生任何网络请求。
+func (s *AppState) SetAnonymousStats(on bool) {
+	if s.AnonymousStats == on {
+		return
+	}
+	s.AnonymousStats = on
 	s.notifyPrefsChange()
 }
 
