@@ -135,14 +135,14 @@
    - `command`：提供 `~/.local/bin/zfm` / `/usr/bin/zfm` 命令；不设置则只有应用菜单入口。
 
 2. `.github/workflows/release.yml`：
-   - 新增 `linux` job（`ubuntu-latest`，`go tool mygo build -platform linux/amd64,linux/arm64`；arm64 交叉即可，不需要 arm runner），加入 `release` 的 `needs` 与上传清单（`*.deb`、`*.rpm`、`*.tar.gz`、`PKGBUILD`、`install.sh`、`update-*.json`）；
+   - 新增 `linux` job（`ubuntu-latest`，`go tool mygo build -platform linux/amd64`，只发 amd64），加入 `release` 的 `needs` 与上传清单（`*.deb`、`*.rpm`、`*.tar.gz`、`PKGBUILD`、`install.sh`、`update-*.json`）；
    - macOS / Windows job 各加一步 `GOOS=linux GOARCH=amd64 go build ./...`（约 10 秒，防止 Linux 专属 build tag 写错而这两个平台的 CI 看不见）。
 
 **验收**
 
 - `dpkg-deb -I` 的 `Depends` 只剩 `libgtk-3-0 | libgtk-3-0t64`（可另加后端探测到的运行库）。
 - 解包后的 `.desktop` 含 `Categories=FileManager;Utility;`、`StartupWMClass=zfm`、`Exec=zfm`。
-- 发布页出现 amd64 / arm64 两套产物；`SHA256SUMS` 覆盖齐全。
+- 发布页出现 amd64 的 deb / rpm / tar.gz / PKGBUILD / install.sh；`SHA256SUMS` 覆盖齐全。
 
 ### 5.2 P1-a：目录监听（0.8 人天）
 
@@ -209,9 +209,9 @@
 | `MenuMoveToTrash` | 移入回收站 | Move to Trash |
 | `ConfirmDeleteSingle/Multi` | 将被彻底删除，且无法从回收站恢复。 | will be permanently deleted and cannot be recovered from Trash. |
 | `ToastMovedTrash` | 已将 %s 移入回收站 | Moved %s to Trash |
-| `OpenInSystemTrash` | 在文件管理器中打开 | Open in Files |
-| `OpenInFileManager` | 在文件管理器中打开 | Open in Files |
-| `AppFileManager` | 文件管理器 | Files |
+| `OpenInSystemTrash` | 在文件管理器中打开 | Open in File Manager |
+| `OpenInFileManager` | 在文件管理器中打开 | Open in File Manager |
+| `AppFileManager` | 文件管理器 | File Manager |
 | `EmptyTrashDir` | 回收站为空 | Trash is empty |
 | `Movies` | 视频 | Videos |
 
@@ -303,10 +303,10 @@ rpm -qip /tmp/zfm-dist/linux-amd64/zfm-*1.x86_64.rpm   # 有 rpm 时
 1. **版本**：建议随下一个 minor 版本（如 `v0.4.0`）发布 Linux 产物。
 2. **release.yml**：Linux job 产物纳入 `release` 上传与 `SHA256SUMS.txt`。
 3. **官网**（可与发版解耦）：
-   - `release.ts` 的命名契约新增：`zfm_${version}_amd64.deb`、`zfm_${version}_arm64.deb`、`zfm-${version}-linux-amd64.tar.gz`、`zfm-${version}-1.x86_64.rpm`；
-   - `types.ts` 的 `DownloadOptionId` 增加 `linux-deb-amd64` / `linux-deb-arm64` / `linux-tar-amd64`；
-   - `DownloadDialog.astro` 去掉 Linux 的「开发中」分支，改为真实下载 + 依赖说明（GTK 3、glibc，安装 `libgtk-3-0`）；
-   - `HomePage.astro` 的 Linux 按钮从禁用态改为可用；`zh.ts` / `en.ts` 删除「Linux 版开发中」「Linux build is in development」等文案，补安装命令。
+   - `release.ts` 的命名契约新增：`zfm_${version}_amd64.deb`、`zfm-${version}-1.x86_64.rpm`、`zfm-${version}-linux-amd64.tar.gz`；
+   - `types.ts` 的 `DownloadOptionId` 增加 `linux-deb-amd64` / `linux-rpm-x64` / `linux-tar-amd64`；
+   - `DownloadDialog.astro` 去掉 Linux 的「开发中」分支，展示 deb / rpm / tar.gz 三个下载项 + 依赖说明与 `install.sh` 一行安装命令；
+   - `HomePage.astro` 的 Linux 按钮从禁用态改为可用；`zh.ts` / `en.ts` 删除「Linux 版开发中」「Linux build is in development」等文案，更新 FAQ 与首页平台说明。
 4. **文档**：`README.md` 平台说明与快捷键表（Windows → Windows / Linux）；`docs/phase1-plan.md` 更新平台目标与三期表述；`AGENTS.md` 第 1 条与目录职责补 `linux`。
 
 ---
@@ -340,6 +340,7 @@ rpm -qip /tmp/zfm-dist/linux-amd64/zfm-*1.x86_64.rpm   # 有 rpm 时
 1. **根卷显示名**：显示为「根目录」（英文 `Root`）。实现方式：Linux 的根卷 `Volume.Name` 留空，由 `core.applyVolumes` 在「名字为空且路径为根」时使用新增的 i18n 键 `RootVolume`，这样中英文界面都正确，不写入硬编码中文。
 2. **弹出降级**：接受「探测不到 `udisksctl` 就隐藏按钮」；不做事后报错提示。
 3. **发布节奏**：由发布流程决定，本文档只保证产物命名与官网契约一致（见第七节），不锁定版本号或 tag 策略。
+4. **架构范围**：Linux 首期只发布 amd64；arm64 的代码路径与交叉编译仍然保留（`GOOS=linux GOARCH=arm64 go build ./...` 通过），待有真机验证需求时再启用。
 
 **剩余前置条件**
 
@@ -354,7 +355,7 @@ rpm -qip /tmp/zfm-dist/linux-amd64/zfm-*1.x86_64.rpm   # 有 rpm 时
 
 | 阶段 | 落地内容 |
 | --- | --- |
-| P0 | `mygo.json` 新增 `linux` 段（`webview:false`、`FileManager` 分类、`command:zfm`、维护者）；`release.yml` 新增 Linux 矩阵 job（amd64/arm64），macOS/Windows job 各加一步 `GOOS=linux go build ./...` 交叉校验 |
+| P0 | `mygo.json` 新增 `linux` 段（`webview:false`、`FileManager` 分类、`command:zfm`、维护者）；`release.yml` 新增 Linux job（仅 amd64），macOS/Windows job 各加一步 `GOOS=linux go build ./...` 交叉校验 |
 | P1-a | `dirwatch_linux.go`（inotify + 唤醒管道 + `Poll`）；`dirwatch_other.go` tag 收窄；`dirwatch_test.go` 放开 Linux |
 | P1-b | `openwith_other.go` 拆分；`openwith_open_linux.go`（`gio launch` + `Exec=` 回退）；`desktop_entry.go` 纯解析；UI 在 Linux 隐藏「其他…」 |
 | P1-c | `applyPlatformStrings` 三态；Linux 词表；新增 `RootVolume` 键；`core.applyVolumes` 在根卷名称为空时回退本地化文案 |
@@ -376,6 +377,6 @@ rpm -qip /tmp/zfm-dist/linux-amd64/zfm-*1.x86_64.rpm   # 有 rpm 时
 ### 仍需完成
 
 1. **Linux 真机验收**：第六节的 12 项检查（Wayland/X11、IME、HiDPI、插拔 U 盘、拖拽、打开方式等）必须在一台 Linux 机器上完成，本机无法替代。
-2. **官网下载页**：`release.ts` / `types.ts` / `DownloadDialog.astro` / `HomePage.astro` / `zh.ts` / `en.ts`。建议与首次 Linux 发布同一批提交，避免页面上出现指向不存在产物的链接。
+2. ~~**官网下载页**~~：已完成（`release.ts` / `types.ts` / `DownloadDialog.astro` / `HomePage.astro` / `zh.ts` / `en.ts`）。注意链接按命名规则提前拼好，首次 Linux 发布前点击会 404。
 3. **Linux 单测 CI**（可选）：在独立工作流中安装 GTK/Pango 运行库后跑 `go test ./...`，稳定后再并入发布流水线。
 4. **Windows / macOS 回归冒烟**：目录自动刷新、卷/盘符列表、打开方式子菜单三项人工确认一次。

@@ -6,7 +6,10 @@ export type DownloadOptionId =
   | 'windows-setup'
   | 'windows-portable'
   | 'macos-arm64'
-  | 'macos-x64';
+  | 'macos-x64'
+  | 'linux-deb-amd64'
+  | 'linux-rpm-x64'
+  | 'linux-tar-amd64';
 
 export type FeatureCard = {
   icon: IconName;
@@ -38,7 +41,6 @@ export type HomeCopy = {
     downloadWindows: string;
     downloadMacos: string;
     linux: string;
-    linuxSoon: string;
     size: string;
     platforms: string;
     free: string;
@@ -69,6 +71,7 @@ export type HomeCopy = {
   cta: {
     title: string;
     body: string;
+    downloadLinux: string;
     github: string;
   };
   structured: {
@@ -91,9 +94,8 @@ export type DialogCopy = {
   windowsHint: string;
   macosHint: string;
   macosCommand: string;
-  linuxTitle: string;
-  linuxBody: string;
-  linuxLink: string;
+  linuxHint: string;
+  linuxCommand: string;
 };
 
 export type ChangelogCopy = {

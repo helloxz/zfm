@@ -127,12 +127,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    name: Linux ${{ matrix.arch }}
+    name: Linux amd64
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v4
 
@@ -158,25 +154,21 @@ jobs:
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
-          go tool mygo build -platform "linux/${{ matrix.arch }}" -version "${GITHUB_REF_NAME}"
-          dir="dist/linux-${{ matrix.arch }}"
-          test -f "$dir/update-linux-${{ matrix.arch }}.json"
-          # 发布任务会把各架构 artifact 合并到同一目录：PKGBUILD 内容随架构不同，
-          # 这里加架构后缀避免互相覆盖；install.sh 各架构完全一致，只保留 amd64 的一份。
-          mv "$dir/PKGBUILD" "$dir/PKGBUILD-${{ matrix.arch }}"
-          if [ "${{ matrix.arch }}" != "amd64" ]; then rm -f "$dir/install.sh"; fi
+          go tool mygo build -platform "linux/amd64" -version "${GITHUB_REF_NAME}"
+          dir="dist/linux-amd64"
+          test -f "$dir/update-linux-amd64.json"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
+          name: linux-amd64
           path: |
-            dist/linux-${{ matrix.arch }}/*.deb
-            dist/linux-${{ matrix.arch }}/*.rpm
-            dist/linux-${{ matrix.arch }}/*.tar.gz
-            dist/linux-${{ matrix.arch }}/PKGBUILD-*
-            dist/linux-${{ matrix.arch }}/install.sh
-            dist/linux-${{ matrix.arch }}/update-*.json
-            dist/linux-${{ matrix.arch }}/*.delta
+            dist/linux-amd64/*.deb
+            dist/linux-amd64/*.rpm
+            dist/linux-amd64/*.tar.gz
+            dist/linux-amd64/PKGBUILD
+            dist/linux-amd64/install.sh
+            dist/linux-amd64/update-*.json
+            dist/linux-amd64/*.delta
           if-no-files-found: error
 
   release:

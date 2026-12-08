@@ -7,6 +7,9 @@
  *   macOS Intel       zfm-<version>-amd64.dmg
  *   Windows 安装包    zfm-setup-<version>-amd64.exe
  *   Windows 便携版    zfm-<version>-windows-amd64-portable.zip
+ *   Linux Debian      zfm_<version>_amd64.deb
+ *   Linux RPM         zfm-<version>-1.x86_64.rpm
+ *   Linux 压缩包      zfm-<version>-linux-amd64.tar.gz
  * 修改产物命名时必须同步修改这里，否则下载链接会 404。
  */
 import { readFileSync } from 'node:fs';
@@ -84,6 +87,20 @@ export const RELEASE: ReleaseInfo = {
         url: asset(`zfm-${version}-amd64.dmg`),
       },
     ],
-    linux: [],
+    linux: [
+      {
+        id: 'linux-deb-amd64',
+        url: asset(`zfm_${version}_amd64.deb`),
+        recommended: true,
+      },
+      {
+        id: 'linux-rpm-x64',
+        url: asset(`zfm-${version}-1.x86_64.rpm`),
+      },
+      {
+        id: 'linux-tar-amd64',
+        url: asset(`zfm-${version}-linux-amd64.tar.gz`),
+      },
+    ],
   },
 };

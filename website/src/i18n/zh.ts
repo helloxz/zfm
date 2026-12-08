@@ -34,7 +34,7 @@ export const zh: Copy = {
   home: {
     metaTitle: 'ZFM · 原生、简洁、零 WebView 的桌面文件管理器',
     metaDescription:
-      'ZFM 是一款原生、简洁、零 WebView 的桌面文件管理器：Go 与原生 GPU 渲染，内置图片查看器、文本编辑与 macOS OCR 文字提取。支持 macOS 与 Windows。',
+      'ZFM 是一款原生、简洁、零 WebView 的桌面文件管理器：Go 与原生 GPU 渲染，内置图片查看器、文本编辑与 macOS OCR 文字提取。支持 macOS、Windows 与 Linux。',
     hero: {
       title1: '原生、简洁',
       title2a: '零 WebView 的',
@@ -44,9 +44,8 @@ export const zh: Copy = {
       downloadWindows: '下载 Windows 版',
       downloadMacos: '下载 macOS 版',
       linux: 'Linux 版',
-      linuxSoon: '即将上线',
-      size: '安装包 7 MB 左右',
-      platforms: 'macOS 13+ / Windows 10+',
+      size: '安装包小于 10 MB',
+      platforms: 'macOS 13+ / Windows 10+ / Linux 64 位',
       free: '免费开源',
       noscriptBefore: '当前浏览器禁用了 JavaScript，可直接到',
       noscriptLink: 'GitHub Releases',
@@ -145,7 +144,7 @@ export const zh: Copy = {
         },
         {
           q: '支持哪些系统？',
-          a: '目前支持 macOS 13 Ventura 及以上（Apple 芯片与 Intel），以及 Windows 10 / 11 的 64 位版本。Linux 版本正在开发中。',
+          a: '支持 macOS 13 Ventura 及以上（Apple 芯片与 Intel）、Windows 10 / 11 的 64 位版本，以及 Linux 64 位（glibc 发行版，需要 GTK 3）。',
         },
         {
           q: 'macOS 提示「无法验证开发者」怎么办？',
@@ -184,11 +183,12 @@ export const zh: Copy = {
     },
     cta: {
       title: '换一个更顺手的文件管理器',
-      body: '免费开源，安装包 7 MB 左右，不装运行时、不留后台进程。卸载时删掉应用即可。',
-      github: '在 GitHub 上查看源码',
+      body: '免费开源，安装包小于 10 MB；没有 Electron / WebView 运行时，也不常驻后台。',
+      downloadLinux: '下载 Linux 版',
+      github: '在 GitHub 上查看源码 · AGPL-3.0',
     },
     structured: {
-      os: 'macOS 13+, Windows 10+',
+      os: 'macOS 13+, Windows 10+, Linux x64',
     },
   },
 
@@ -206,6 +206,9 @@ export const zh: Copy = {
       'windows-portable': { label: '便携版', detail: '.zip · 解压即用，不写注册表' },
       'macos-arm64': { label: 'Apple 芯片', detail: '.dmg · M 系列芯片' },
       'macos-x64': { label: 'Intel 芯片', detail: '.dmg · x86_64' },
+      'linux-deb-amd64': { label: 'Debian / Ubuntu', detail: '.deb · x86_64' },
+      'linux-rpm-x64': { label: 'Fedora / RHEL', detail: '.rpm · x86_64' },
+      'linux-tar-amd64': { label: '通用压缩包', detail: '.tar.gz · x86_64' },
     },
     recommended: '推荐',
     download: '下载',
@@ -217,9 +220,10 @@ export const zh: Copy = {
     macosHint:
       '当前版本尚未进行 Apple 开发者签名与公证，首次打开请在「应用程序」里右键 ZFM → 打开，或到「系统设置 → 隐私与安全性」选择「仍要打开」。如果提示损坏，确认安装包来自官方 Releases 后，可在终端执行：',
     macosCommand: 'sudo xattr -dr com.apple.quarantine /Applications/ZFM.app',
-    linuxTitle: 'Linux 版本正在开发中。',
-    linuxBody: '目前可以先用 macOS 或 Windows 版本。Linux 构建发布后会在 GitHub Releases 同步更新。',
-    linuxLink: '关注发布动态',
+    linuxHint:
+      '适用于 64 位 glibc 发行版（Debian / Ubuntu / Fedora / Arch 等），运行需要 GTK 3。也可以下载 deb / rpm 后用 apt install ./… 或 dnf install ./… 直接安装；不确定选哪个时用下面的一行安装脚本：',
+    linuxCommand:
+      'curl -fsSL https://github.com/helloxz/zfm/releases/latest/download/install.sh | sh',
   },
 
   changelogPage: {

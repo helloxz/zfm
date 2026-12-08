@@ -96,13 +96,10 @@ const structuredData = {
             <Icon name="brand-apple" class="size-[18px]" />
             {home.hero.downloadMacos}
           </button>
-          <span class="btn btn-disabled sm:min-w-[170px]" aria-disabled="true" title={home.hero.linuxSoon}>
+          <button type="button" data-download-trigger="linux" class="btn btn-secondary sm:min-w-[170px]">
             <Icon name="brand-ubuntu" class="size-[18px]" />
             {home.hero.linux}
-            <span class="rounded-md bg-surface-3 px-1.5 py-0.5 text-[10px] text-subtle">
-              {home.hero.linuxSoon}
-            </span>
-          </span>
+          </button>
         </div>
 
         <p class="mt-5 text-xs text-subtle">
@@ -261,6 +258,10 @@ const structuredData = {
         <button type="button" data-download-trigger="macos" class="btn btn-secondary sm:min-w-[200px]">
           <Icon name="brand-apple" class="size-[18px]" />
           {home.hero.downloadMacos}
+        </button>
+        <button type="button" data-download-trigger="linux" class="btn btn-secondary sm:min-w-[200px]">
+          <Icon name="brand-ubuntu" class="size-[18px]" />
+          {home.cta.downloadLinux}
         </button>
       </div>
       <a

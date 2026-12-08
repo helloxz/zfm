@@ -34,7 +34,7 @@ export const en: Copy = {
   home: {
     metaTitle: 'ZFM · A native, minimal, zero-WebView file manager',
     metaDescription:
-      'ZFM is a native, minimal desktop file manager with no webview: built with Go and native GPU rendering, with a built-in image viewer, text editor and offline OCR on macOS. Available for macOS and Windows.',
+      'ZFM is a native, minimal desktop file manager with no webview: built with Go and native GPU rendering, with a built-in image viewer, text editor and offline OCR on macOS. Available for macOS, Windows and Linux.',
     hero: {
       title1: 'Native, minimal',
       title2a: 'zero-WebView',
@@ -45,9 +45,8 @@ export const en: Copy = {
       downloadWindows: 'Download for Windows',
       downloadMacos: 'Download for macOS',
       linux: 'Linux',
-      linuxSoon: 'Coming soon',
-      size: '~7 MB download',
-      platforms: 'macOS 13+ / Windows 10+',
+      size: 'Under 10 MB',
+      platforms: 'macOS 13+ / Windows 10+ / 64-bit Linux',
       free: 'Free & open source',
       noscriptBefore: 'JavaScript is disabled. You can download the installer from',
       noscriptLink: 'GitHub Releases',
@@ -146,7 +145,7 @@ export const en: Copy = {
         },
         {
           q: 'Which platforms are supported?',
-          a: 'macOS 13 Ventura or later (Apple silicon and Intel), and 64-bit Windows 10 and 11. A Linux build is in development.',
+          a: 'macOS 13 Ventura or later (Apple silicon and Intel), 64-bit Windows 10 and 11, and 64-bit Linux (glibc distributions with GTK 3).',
         },
         {
           q: 'macOS says the developer cannot be verified. What should I do?',
@@ -185,11 +184,12 @@ export const en: Copy = {
     },
     cta: {
       title: 'A file manager that gets out of the way',
-      body: 'Free and open source. Around 7 MB, no runtime, no background process. Uninstall by deleting the app.',
-      github: 'View the source on GitHub',
+      body: 'Free and open source. Under 10 MB, with no Electron or WebView runtime, and nothing left running in the background.',
+      downloadLinux: 'Download for Linux',
+      github: 'View the source on GitHub · AGPL-3.0',
     },
     structured: {
-      os: 'macOS 13+, Windows 10+',
+      os: 'macOS 13+, Windows 10+, Linux x64',
     },
   },
 
@@ -207,6 +207,9 @@ export const en: Copy = {
       'windows-portable': { label: 'Portable', detail: '.zip · No install, no registry' },
       'macos-arm64': { label: 'Apple silicon', detail: '.dmg · M-series' },
       'macos-x64': { label: 'Intel', detail: '.dmg · x86_64' },
+      'linux-deb-amd64': { label: 'Debian / Ubuntu', detail: '.deb · x86_64' },
+      'linux-rpm-x64': { label: 'Fedora / RHEL', detail: '.rpm · x86_64' },
+      'linux-tar-amd64': { label: 'Universal tarball', detail: '.tar.gz · x86_64' },
     },
     recommended: 'Recommended',
     download: 'Download',
@@ -218,10 +221,10 @@ export const en: Copy = {
     macosHint:
       'This build is not signed or notarized by Apple. On first launch, right-click ZFM in Applications and choose Open, or allow it under System Settings → Privacy & Security. If macOS says the app is damaged, confirm the installer came from the official Releases and run this in Terminal:',
     macosCommand: 'sudo xattr -dr com.apple.quarantine /Applications/ZFM.app',
-    linuxTitle: 'The Linux build is in development.',
-    linuxBody:
-      'For now, use the macOS or Windows build. Linux builds will appear on GitHub Releases when they are ready.',
-    linuxLink: 'Follow releases',
+    linuxHint:
+      'For 64-bit glibc distributions (Debian, Ubuntu, Fedora, Arch, …); GTK 3 is required. You can also install the deb or rpm directly with apt install ./… or dnf install ./…, or use the one-line installer below:',
+    linuxCommand:
+      'curl -fsSL https://github.com/helloxz/zfm/releases/latest/download/install.sh | sh',
   },
 
   changelogPage: {
