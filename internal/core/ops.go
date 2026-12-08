@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
@@ -47,6 +48,7 @@ type TransferConflictState struct {
 type opResult struct {
 	paneID           uint64
 	refreshDirs      []string
+	refreshSilent    bool // true 时目录刷新走静默路径，不置 Loading 态
 	selectPath       string
 	selectPaths      []string
 	renamePath       string
@@ -61,6 +63,8 @@ type opResult struct {
 	externalOpen     *externalOpenBatch
 	viewerTrash      *imageViewerTrashResult
 	viewerOCR        *imageViewerOCRResult
+	deleteProgress   *DeleteTask // 非 nil 时新增或更新对应永久删除任务快照
+	deleteTaskDone   uint64      // 非 0 时移除该 ID 的永久删除任务快照
 	toast            *ToastNotice
 }
 
@@ -600,7 +604,13 @@ func (s *AppState) CancelPermanentDelete() {
 	s.DeleteConfirmNames = nil
 }
 
+// deleteProgressMinInterval 控制永久删除进度上报的最小间隔：
+// 批量选中上千个条目时避免每删一项就入队一次主线程唤醒，拖慢删除本身。
+const deleteProgressMinInterval = 80 * time.Millisecond
+
 // ConfirmPermanentDelete 用户确认后在后台执行永久删除并刷新当前目录。
+// 删除期间在状态栏显示「正在永久删除…」任务胶囊；单个条目失败不会中断整批，
+// 结束后按成功/失败数量汇总提示，并恢复监听驱动的目录刷新。
 func (s *AppState) ConfirmPermanentDelete() {
 	if len(s.DeleteConfirmPaths) == 0 {
 		s.CancelPermanentDelete()
@@ -618,22 +628,75 @@ func (s *AppState) ConfirmPermanentDelete() {
 	lang := s.Lang
 	s.CancelPermanentDelete()
 
+	// 先登记任务快照再起协程：底栏胶囊在下一帧起即可感知删除正在进行，
+	// 永久删除不可恢复，必须避免「点了没反应」的错觉导致用户重复确认。
+	// 显示名与基名不同时（Windows 回收站 $R* 还原原名）优先用显示名，避免胶囊展示 $R 前缀乱码。
+	displayByBase := make(map[string]string, len(targets))
+	for i, target := range targets {
+		if i < len(names) && names[i] != "" && names[i] != filepath.Base(target) {
+			displayByBase[filepath.Base(target)] = names[i]
+		}
+	}
+	displayName := filepath.Base(targets[0])
+	if len(names) > 0 && names[0] != "" {
+		displayName = names[0]
+	}
+
+	s.nextDeleteID++
+	task := DeleteTask{
+		ID:        s.nextDeleteID,
+		Count:     len(targets),
+		Current:   displayName,
+		StartedAt: time.Now(),
+	}
+	s.Deletes = append(s.Deletes, task)
+	s.holdWatchDir(dir)
+
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
-		if err := fsops.DeletePermanent(context.Background(), targets); err != nil {
-			s.enqueueOpResult(opResult{
-				paneID:      paneID,
-				refreshDirs: []string{dir},
-				toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: err.Error(), IsError: true},
-			})
-			return
+		defer s.releaseWatchDir(dir)
+
+		var lastEmit time.Time
+		onProgress := func(prog fsops.DeleteProgress) {
+			now := time.Now()
+			if prog.Done < prog.Total && !lastEmit.IsZero() && now.Sub(lastEmit) < deleteProgressMinInterval {
+				return
+			}
+			lastEmit = now
+			snapshot := task
+			snapshot.Done = prog.Done
+			if prog.Current != "" {
+				if display, ok := displayByBase[prog.Current]; ok {
+					snapshot.Current = display
+				} else {
+					snapshot.Current = prog.Current
+				}
+			}
+			s.enqueueOpResult(opResult{deleteProgress: &snapshot})
 		}
-		s.enqueueOpResult(opResult{
-			paneID:      paneID,
-			refreshDirs: []string{dir},
-			toast:       &ToastNotice{Title: outcomeTitle(lang, i18n.ToastDeleted, formatCountNamesDesc(lang, names, targets))},
-		})
+
+		res := fsops.DeletePermanentWithProgress(context.Background(), targets, onProgress)
+
+		out := opResult{
+			paneID:         paneID,
+			refreshDirs:    []string{dir},
+			refreshSilent:  true,
+			deleteTaskDone: task.ID,
+		}
+		switch {
+		case len(res.Failed) == 0:
+			out.toast = &ToastNotice{Title: outcomeTitle(lang, i18n.ToastDeleted, formatCountNamesDesc(lang, names, targets))}
+		case res.Deleted == 0:
+			out.toast = &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: res.FirstErr.Error(), IsError: true}
+		default:
+			out.toast = &ToastNotice{
+				Title:   fmt.Sprintf(i18n.T(lang, i18n.ToastDeletedPartial), res.Deleted, len(res.Failed)),
+				Desc:    res.FirstErr.Error(),
+				IsError: true,
+			}
+		}
+		s.enqueueOpResult(out)
 	}()
 }
 
@@ -756,6 +819,12 @@ func (s *AppState) applyOpResult(op opResult) {
 		s.Clipboard = ClipboardState{}
 		clear(s.cutSet)
 	}
+	if op.deleteProgress != nil {
+		s.upsertDeleteTask(*op.deleteProgress)
+	}
+	if op.deleteTaskDone != 0 {
+		s.removeDeleteTask(op.deleteTaskDone)
+	}
 	if op.volumes != nil {
 		s.applyVolumes(*op.volumes)
 	}
@@ -822,6 +891,12 @@ func (s *AppState) applyOpResult(op opResult) {
 		for _, tb := range s.Tabs {
 			for _, p := range tb.Panes {
 				if p.Path == clean {
+					// 无进度可展示的收尾刷新走静默路径：不置 Loading、不清空旧快照，
+					// 大目录删除结束后不会出现一次全表重绘的突兀感。
+					if op.refreshSilent {
+						s.triggerSilentLoad(p)
+						continue
+					}
 					s.triggerLoad(p)
 				}
 			}

@@ -430,6 +430,8 @@ type AppState struct {
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
 	TransferConflict   TransferConflictState
 	Transfers          []TransferTask // 当前正在后台进行的复制/移动任务快照（主线程只读消费，零锁）
+	Deletes            []DeleteTask   // 当前正在后台进行的永久删除任务快照（主线程只读消费，零锁）
+	nextDeleteID       uint64         // 永久删除任务自增 ID（仅主线程写入）
 
 	// 内置弹窗文本编辑器与内置图片查看器纯业务会话状态（不持有 UI 控件）
 	Editor      EditorSession
@@ -467,7 +469,10 @@ type AppState struct {
 	windowActive  bool
 	watchTimers   map[string]*watchTimerState
 	watchDirSizes map[string]int
-	watchPolicy   watchPolicy
+	// watchHolds 记录正被永久删除持有（引用计数）的目录：>0 时暂停该目录的监听静默刷新，
+	// 避免大目录逐项 unlink 期间每秒被全量重扫一次，删除结束后由最终一次刷新统一校准。
+	watchHolds  map[string]int
+	watchPolicy watchPolicy
 
 	// 路径栏补全的最近目录缓存（单槽，主线程读写）：避免在同一父目录内来回输入/退格时重复读盘
 	suggestCacheDir   string

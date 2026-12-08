@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -323,5 +324,57 @@ func TestCopyOrMoveWithProgressCancelCleansUpPartialFile(t *testing.T) {
 	got, readErr := os.ReadFile(existingDst)
 	if readErr != nil || string(got) != "original-intact" {
 		t.Fatalf("expected original target intact after cancel, got %q err=%v", string(got), readErr)
+	}
+}
+
+func TestDeletePermanentContinuesAfterFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 上只读目录仍允许删除子项，无法稳定构造失败场景")
+	}
+	root := t.TempDir()
+
+	okFile := filepath.Join(root, "ok.txt")
+	if err := os.WriteFile(okFile, []byte("delete me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blockedDir := filepath.Join(root, "blocked")
+	if err := os.MkdirAll(blockedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blockedDir, "child.txt"), []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// 去掉目录写权限，使其中的 child.txt 无法被 unlink
+	if err := os.Chmod(blockedDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	// t.Cleanup 后进先出：先恢复权限，再让 t.TempDir 清理
+	t.Cleanup(func() { _ = os.Chmod(blockedDir, 0o755) })
+
+	var lastProgress DeleteProgress
+	calls := 0
+	res := DeletePermanentWithProgress(context.Background(), []string{okFile, blockedDir}, func(p DeleteProgress) {
+		calls++
+		lastProgress = p
+	})
+
+	if res.Deleted != 1 {
+		t.Fatalf("expected 1 deleted item, got %d", res.Deleted)
+	}
+	if len(res.Failed) != 1 || res.Failed[0] != blockedDir {
+		t.Fatalf("expected blocked dir reported as failed, got %+v", res.Failed)
+	}
+	if res.Err() == nil {
+		t.Fatalf("expected first error to be kept")
+	}
+	// 单项失败不得中断后续条目：前面的 ok.txt 必须已被删除
+	if _, err := os.Stat(okFile); !os.IsNotExist(err) {
+		t.Fatalf("expected preceding item deleted despite later failure, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(blockedDir, "child.txt")); err != nil {
+		t.Fatalf("expected blocked content preserved, err=%v", err)
+	}
+	if calls == 0 || lastProgress.Total != 2 || lastProgress.Done != 2 {
+		t.Fatalf("unexpected final progress: calls=%d progress=%+v", calls, lastProgress)
 	}
 }

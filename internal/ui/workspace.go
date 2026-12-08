@@ -594,6 +594,9 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 				if v.renderStatusTransferProgress(c, pal) {
 					verticalDivider(c, pal, 14)
 				}
+				if v.renderStatusDeleteProgress(c, pal) {
+					verticalDivider(c, pal, 14)
+				}
 				if pane != nil {
 					sortBtn := ui.ButtonBase(c.Key("status-sort")).
 						Height(24).

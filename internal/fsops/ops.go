@@ -112,21 +112,76 @@ func Rename(oldPath, newName string) (string, error) {
 	return newPath, nil
 }
 
+// DeleteProgress 描述永久删除在「顶层条目」粒度的进度快照：
+// 大目录内部逐个子项删除不逐条上报，避免一次选中上万条时把 UI 队列塞满。
+type DeleteProgress struct {
+	Done    int    // 已处理的顶层条目数（含失败项）
+	Total   int    // 顶层条目总数
+	Current string // 当前正在处理的条目基名
+}
+
+// DeleteResult 汇总一次永久删除的结果。
+// 顶层条目之间相互独立：单项失败不会中断其余条目，调用方据此提示「已删除 x 项、y 项失败」。
+type DeleteResult struct {
+	Deleted  int      // 成功删除的顶层条目数
+	Failed   []string // 失败的顶层条目路径（保持输入顺序）
+	FirstErr error    // 首个错误，便于全部失败时复用原有错误详情
+}
+
+// Err 在存在失败条目时返回首个错误，兼容只关心成功/失败的调用方。
+func (r DeleteResult) Err() error {
+	return r.FirstErr
+}
+
 // DeletePermanent 永久递归删除指定路径列表（不可恢复，调用前必须由 UI 层完成二次确认）。
 // 若目标属于 Windows 回收站内的 $R* 条目，同步清理对应的 $I* 元数据文件。
+// 遇到单项失败只记录并继续删除后续条目，汇总结果见 DeletePermanentWithProgress。
 func DeletePermanent(ctx context.Context, paths []string) error {
-	for _, p := range paths {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err := os.RemoveAll(p); err != nil {
-			return err
-		}
-		if infoPath := companionRecycleInfoPath(p); infoPath != "" {
-			_ = os.Remove(infoPath)
+	return DeletePermanentWithProgress(ctx, paths, nil).Err()
+}
+
+// DeletePermanentWithProgress 逐个永久删除 paths，并在每个顶层条目开始/结束时通过 onProgress 上报进度。
+// onProgress 在调用方的后台 goroutine 中被调用（可为 nil），节流由调用方按需处理。
+func DeletePermanentWithProgress(ctx context.Context, paths []string, onProgress func(DeleteProgress)) DeleteResult {
+	var res DeleteResult
+	prog := DeleteProgress{Total: len(paths)}
+	report := func() {
+		if onProgress != nil {
+			onProgress(prog)
 		}
 	}
-	return nil
+
+	for i, p := range paths {
+		// 取消只发生在顶层条目之间：单个 os.RemoveAll 内部无安全中断点
+		if err := ctx.Err(); err != nil {
+			res.Failed = append(res.Failed, paths[i:]...)
+			if res.FirstErr == nil {
+				res.FirstErr = err
+			}
+			prog.Done = prog.Total
+			prog.Current = ""
+			report()
+			return res
+		}
+		prog.Current = filepath.Base(p)
+		report()
+
+		if err := os.RemoveAll(p); err != nil {
+			res.Failed = append(res.Failed, p)
+			if res.FirstErr == nil {
+				res.FirstErr = err
+			}
+		} else {
+			res.Deleted++
+			if infoPath := companionRecycleInfoPath(p); infoPath != "" {
+				_ = os.Remove(infoPath)
+			}
+		}
+
+		prog.Done = i + 1
+		report()
+	}
+	return res
 }
 
 // ConflictPolicy 指定跨目录复制/移动遇到同名目标时的处理策略。

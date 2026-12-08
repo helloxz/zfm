@@ -120,6 +120,54 @@ func (s *AppState) SetWindowActive(active bool) {
 	s.watchMu.Unlock()
 }
 
+// holdWatchDir 让指定目录在永久删除期间暂停监听驱动的静默刷新（引用计数）。
+// 大目录逐项 unlink 会持续产生目录 NOTE_WRITE，若每次都全量重扫既浪费 I/O，
+// 又会让列表在删除中途反复抖动；删除结束后由最终一次静默刷新统一校准。
+func (s *AppState) holdWatchDir(dir string) {
+	if dir == "" {
+		return
+	}
+	clean := platform.CleanPath(dir)
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	if s.watchHolds == nil {
+		s.watchHolds = make(map[string]int, 2)
+	}
+	s.watchHolds[clean]++
+	// 丢弃删除开始前已排队、尚未触发的刷新，避免删除刚启动就被旧事件刷一遍
+	if st := s.watchTimers[clean]; st != nil {
+		if st.timer != nil {
+			st.timer.Stop()
+		}
+		st.timer = nil
+		st.firstEventAt = time.Time{}
+		st.removed = false
+	}
+}
+
+// releaseWatchDir 释放 holdWatchDir 的引用计数；归零后恢复该目录的监听刷新。
+func (s *AppState) releaseWatchDir(dir string) {
+	if dir == "" {
+		return
+	}
+	clean := platform.CleanPath(dir)
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	if n := s.watchHolds[clean]; n > 1 {
+		s.watchHolds[clean] = n - 1
+	} else {
+		delete(s.watchHolds, clean)
+	}
+}
+
+// watchDirHeld 报告指定目录当前是否被永久删除持有（暂停监听刷新）。
+func (s *AppState) watchDirHeld(dir string) bool {
+	s.watchMu.Lock()
+	held := s.watchHolds[dir] > 0
+	s.watchMu.Unlock()
+	return held
+}
+
 // syncWatchedDirs 将当前激活标签页的可见面板路径同步给底层目录监听器（最多 2 个目录，去重且跳过虚拟路径）。
 // 必须在主线程调用（所有变更 ActiveTab / Panes / Pane.Path 的方法均在主线程）。
 func (s *AppState) syncWatchedDirs() {
@@ -547,6 +595,10 @@ func (s *AppState) drainWatchEvents(events []watchRefreshEvent) bool {
 	}
 	triggered := false
 	for _, ev := range events {
+		// 该目录正被永久删除持有：跳过监听刷新，由删除结束时的最终刷新统一校准
+		if s.watchDirHeld(ev.dir) {
+			continue
+		}
 		for _, p := range tb.Panes {
 			if p == nil || p.IsVirtualTrash() {
 				continue

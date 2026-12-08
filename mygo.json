@@ -2,7 +2,7 @@
   "name": "ZFM",
   "slug": "zfm",
   "identifier": "org.xiaoz.zfm",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "icon": "assets/icon.png",
   "main": "./cmd/zfm",
   "out": "dist",
