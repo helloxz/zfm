@@ -657,7 +657,7 @@ var zhTable = [keyCount]string{
 	BookmarkInvalidPath:         "无法收藏该位置",
 	BookmarkMissing:             "文件夹已不存在",
 	BookmarkAdded:               "已添加到个人收藏",
-	BookmarkRemoved:             "已从个人收藏中移除",
+	BookmarkRemoved:             "%s 已移除",
 }
 
 var enTable = [keyCount]string{
@@ -976,7 +976,7 @@ var enTable = [keyCount]string{
 	BookmarkInvalidPath:         "This location cannot be saved",
 	BookmarkMissing:             "Folder no longer exists",
 	BookmarkAdded:               "Added to Favorites",
-	BookmarkRemoved:             "Removed from Favorites",
+	BookmarkRemoved:             "Removed %s",
 }
 
 func init() {

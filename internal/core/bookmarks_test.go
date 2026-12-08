@@ -314,8 +314,13 @@ func TestToggleCurrentDirBookmark(t *testing.T) {
 		t.Fatalf("removing the highlighted bookmark must clear sidebar highlight, got %q", s.SidebarSelected)
 	}
 	toasts := s.DrainToasts()
-	if len(toasts) != 1 || toasts[0].Title != i18n.T(i18n.LangZH, i18n.BookmarkRemoved) {
+	wantTitle := outcomeTitle(i18n.LangZH, i18n.BookmarkRemoved, formatToastName(bookmarkPathName(root)))
+	if len(toasts) != 1 || toasts[0].Title != wantTitle {
 		t.Fatalf("unexpected removal toast: %+v", toasts)
+	}
+	// 单行提示：Description 必须为空，避免 MyGo 排成两行
+	if toasts[0].Desc != "" {
+		t.Fatalf("removal toast must stay single line, got desc %q", toasts[0].Desc)
 	}
 
 	// 快速访问中的目录不再重复收藏，只提示
@@ -327,5 +332,48 @@ func TestToggleCurrentDirBookmark(t *testing.T) {
 	toasts = s.DrainToasts()
 	if len(toasts) != 1 || toasts[0].Title != i18n.T(i18n.LangZH, i18n.BookmarkInQuickAccess) {
 		t.Fatalf("unexpected quick access toast: %+v", toasts)
+	}
+}
+
+// TestBookmarkRemoveToastSingleLine 验证移除收藏的结果提示为单行「名称 已移除」，
+// 超长名称在中间省略且保留首尾，Description 为空（不排第二行）。
+func TestBookmarkRemoveToastSingleLine(t *testing.T) {
+	root := t.TempDir()
+	s := NewAppStateWithPath(root)
+	s.WaitAllAsync()
+
+	longName := "2026-annual-design-assets-final-version-very-long-folder-name"
+	dir := filepath.Join(root, longName)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bm, ok := s.AddBookmark(dir)
+	if !ok {
+		t.Fatalf("add bookmark failed")
+	}
+	s.DrainToasts()
+
+	if !s.RemoveBookmarkWithToast(bm.ID) {
+		t.Fatalf("expected remove to succeed")
+	}
+	toasts := s.DrainToasts()
+	if len(toasts) != 1 {
+		t.Fatalf("expected one toast, got %+v", toasts)
+	}
+	got := toasts[0]
+	if got.IsError {
+		t.Fatalf("removal toast must not be an error: %+v", got)
+	}
+	if got.Desc != "" {
+		t.Fatalf("removal toast must stay single line, got desc %q", got.Desc)
+	}
+	if !strings.HasSuffix(got.Title, " 已移除") {
+		t.Fatalf("unexpected removal toast title %q", got.Title)
+	}
+	if !strings.Contains(got.Title, "…") {
+		t.Fatalf("expected middle ellipsis for long name, got %q", got.Title)
+	}
+	if !strings.HasPrefix(got.Title, "2026-annual") {
+		t.Fatalf("expected name head preserved, got %q", got.Title)
 	}
 }

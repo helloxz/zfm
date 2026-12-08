@@ -358,7 +358,8 @@ func (s *AppState) RemoveBookmarkWithToast(id string) bool {
 	if !s.RemoveBookmark(id) {
 		return false
 	}
-	s.pushToast(i18n.T(s.Lang, i18n.BookmarkRemoved), label, false)
+	// 单行结果提示：长名称按中间省略，保持与复制/删除等操作一致的一行节奏。
+	s.pushToast(outcomeTitle(s.Lang, i18n.BookmarkRemoved, formatToastName(label)), "", false)
 	return true
 }
 
@@ -451,7 +452,7 @@ func (s *AppState) ToggleCurrentDirBookmark() {
 	}
 	if bm, ok := s.BookmarkByPath(p.Path); ok {
 		s.RemoveBookmark(bm.ID)
-		s.pushToast(i18n.T(s.Lang, i18n.BookmarkRemoved), bm.DisplayLabel(), false)
+		s.pushToast(outcomeTitle(s.Lang, i18n.BookmarkRemoved, formatToastName(bm.DisplayLabel())), "", false)
 		return
 	}
 	s.AddBookmark(p.Path)
@@ -461,7 +462,7 @@ func (s *AppState) ToggleCurrentDirBookmark() {
 func (s *AppState) ToggleBookmark(path string) {
 	if bm, ok := s.BookmarkByPath(path); ok {
 		s.RemoveBookmark(bm.ID)
-		s.pushToast(i18n.T(s.Lang, i18n.BookmarkRemoved), bm.DisplayLabel(), false)
+		s.pushToast(outcomeTitle(s.Lang, i18n.BookmarkRemoved, formatToastName(bm.DisplayLabel())), "", false)
 		return
 	}
 	s.AddBookmark(path)
