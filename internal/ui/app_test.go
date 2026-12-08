@@ -691,9 +691,9 @@ func TestSidebarOpenInNewTabGestures(t *testing.T) {
 	state := core.NewAppStateWithPath(root)
 	state.WaitAllAsync()
 	// 用受控条目替换真实个人收藏，避免依赖当前机器的 Home/桌面目录
-	state.Favorites = []core.SidebarEntry{
-		{ID: "home", Path: root, LabelKey: i18n.Home, Icon: icons.Home, Group: core.GroupFavorites},
-		{ID: "target", Path: target, LabelKey: i18n.Downloads, Icon: icons.Download, Group: core.GroupFavorites},
+	state.QuickAccess = []core.SidebarEntry{
+		{ID: "home", Path: root, LabelKey: i18n.Home, Icon: icons.Home, Group: core.GroupQuickAccess},
+		{ID: "target", Path: target, LabelKey: i18n.Downloads, Icon: icons.Download, Group: core.GroupQuickAccess},
 	}
 	v := NewAppView(state, nil)
 	tt := ui.NewTester(v.View, 1120, 720)

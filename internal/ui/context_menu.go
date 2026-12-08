@@ -118,6 +118,10 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuProperties)).Disabled(!single || inVirtualTrash).Chosen() {
 		v.state.OpenProperties(entry)
 	}
+	// 个人收藏只接受真实目录：文件、废纸篓与虚拟回收站内的条目都不提供该动作。
+	if single && entry.IsDir && !inTrash && !inVirtualTrash {
+		v.buildBookmarkToggleItem(m, entry.Path)
+	}
 
 	m.Separator()
 
@@ -205,6 +209,10 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	}
 	if m.Item(i18n.T(lang, i18n.RefreshDir)).Shortcut(ui.Cmd, ui.KeyR).Chosen() {
 		v.state.RefreshCurrent()
+	}
+	// 空白区右键同时提供「收藏当前文件夹」，与条目右键的收藏动作保持同一套判定。
+	if pane != nil && !pane.IsTrash() && !pane.IsVirtualTrash() {
+		v.buildBookmarkToggleItem(m, pane.Path)
 	}
 	if pane != nil {
 		m.Separator()
@@ -401,5 +409,24 @@ func (v *AppView) renderRenameInput(c *ui.Context, pal *theme.Palette, pane *cor
 	// 点击其他文件/空白区（PressedOutside）或键盘焦点离开（FocusLeft）时，提交重命名并立即释放状态
 	if ti.PressedOutside() || ti.FocusLeft() {
 		v.state.CommitRename()
+	}
+}
+
+// buildBookmarkToggleItem 渲染「添加到个人收藏 / 从个人收藏中移除」单项：
+// 已在快速访问中的位置直接禁用并说明原因，避免用户收藏后侧边栏出现两条完全相同的入口。
+func (v *AppView) buildBookmarkToggleItem(m *ui.Menu, path string) {
+	lang := v.state.Lang
+	if v.state.IsBookmarked(path) {
+		if m.Item(i18n.T(lang, i18n.MenuRemoveBookmark)).Shortcut(ui.Cmd, ui.KeyD).Chosen() {
+			v.state.ToggleBookmark(path)
+		}
+		return
+	}
+	if v.state.IsQuickAccessPath(path) {
+		m.Item(i18n.T(lang, i18n.BookmarkInQuickAccess)).Disabled(true)
+		return
+	}
+	if m.Item(i18n.T(lang, i18n.MenuAddBookmark)).Shortcut(ui.Cmd, ui.KeyD).Chosen() {
+		v.state.AddBookmark(path)
 	}
 }

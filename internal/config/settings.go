@@ -16,11 +16,12 @@ import (
 // Paths 统一管理应用的配置、持久业务数据（如索引库）与可重建缓存目录。
 // 生产环境遵循各平台系统标准路径；dev 开发模式自动隔离在项目根目录的 data/ 下，避免与正式版冲突。
 type Paths struct {
-	ConfigDir    string // 轻量配置目录（settings.json、快捷键、收藏夹等）
-	DataDir      string // 持久业务数据目录（搜索索引、历史库等）
-	CacheDir     string // 可随时清空重建的缓存目录（缩略图、图标磁盘缓存等）
-	SettingsPath string // 主设置文件完整路径
-	IsDev        bool   // 当前是否处于开发隔离模式
+	ConfigDir     string // 轻量配置目录（settings.json、bookmarks.json、快捷键等）
+	DataDir       string // 持久业务数据目录（搜索索引、历史库等）
+	CacheDir      string // 可随时清空重建的缓存目录（缩略图、图标磁盘缓存等）
+	SettingsPath  string // 主设置文件完整路径
+	BookmarksPath string // 个人收藏独立存储文件（有序列表 + 颜色 + 别名）
+	IsDev         bool   // 当前是否处于开发隔离模式
 }
 
 // Settings 表示需要跨会话持久化的轻量用户设置。
@@ -36,6 +37,8 @@ type Settings struct {
 	EditorWordWrap bool `json:"editor_word_wrap"`
 	// AnonymousStats 是匿名使用统计开关（默认开启，仅上报版本/系统/架构等非个人信息）。
 	AnonymousStats bool `json:"anonymous_stats"`
+	// BookmarksCollapsed 记忆侧边栏「个人收藏」分组的折叠状态（默认展开）。
+	BookmarksCollapsed bool `json:"bookmarks_collapsed"`
 }
 
 // DefaultSettings 返回默认设置。
@@ -99,11 +102,12 @@ func ResolvePaths() (Paths, error) {
 	}
 
 	return Paths{
-		ConfigDir:    configDir,
-		DataDir:      dataDir,
-		CacheDir:     cacheDir,
-		SettingsPath: filepath.Join(configDir, "settings.json"),
-		IsDev:        false,
+		ConfigDir:     configDir,
+		DataDir:       dataDir,
+		CacheDir:      cacheDir,
+		SettingsPath:  filepath.Join(configDir, "settings.json"),
+		BookmarksPath: filepath.Join(configDir, "bookmarks.json"),
+		IsDev:         false,
 	}, nil
 }
 
@@ -119,11 +123,12 @@ func DefaultPath() (string, error) {
 func buildScopedPaths(root string, isDev bool) Paths {
 	cfgDir := filepath.Join(root, "config")
 	return Paths{
-		ConfigDir:    cfgDir,
-		DataDir:      filepath.Join(root, "data"),
-		CacheDir:     filepath.Join(root, "cache"),
-		SettingsPath: filepath.Join(cfgDir, "settings.json"),
-		IsDev:        isDev,
+		ConfigDir:     cfgDir,
+		DataDir:       filepath.Join(root, "data"),
+		CacheDir:      filepath.Join(root, "cache"),
+		SettingsPath:  filepath.Join(cfgDir, "settings.json"),
+		BookmarksPath: filepath.Join(cfgDir, "bookmarks.json"),
+		IsDev:         isDev,
 	}
 }
 
@@ -201,12 +206,18 @@ func SaveTo(path string, p Settings) error {
 	if path == "" {
 		return nil
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data)
+}
+
+// writeFileAtomic 以同目录临时文件 + rename 的方式落盘：任何时刻磁盘上都是一份完整文件，
+// 进程异常退出也不会留下半截 JSON。
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
@@ -250,6 +261,7 @@ func Apply(s *core.AppState, p Settings) {
 	s.FoldersFirst = p.FoldersFirst
 	s.EditorWordWrap = p.EditorWordWrap
 	s.AnonymousStats = p.AnonymousStats
+	s.BookmarksCollapsed = p.BookmarksCollapsed
 
 	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
 	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
@@ -295,6 +307,7 @@ func Snapshot(s *core.AppState) Settings {
 	p.FoldersFirst = s.FoldersFirst
 	p.EditorWordWrap = s.EditorWordWrap
 	p.AnonymousStats = s.AnonymousStats
+	p.BookmarksCollapsed = s.BookmarksCollapsed
 	p.SortBy = s.SortBy.String()
 	p.SortAsc = s.SortAsc
 	return p

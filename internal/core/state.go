@@ -29,7 +29,7 @@ const (
 type SidebarGroup uint8
 
 const (
-	GroupFavorites SidebarGroup = iota
+	GroupQuickAccess SidebarGroup = iota
 	GroupLocations
 )
 
@@ -52,16 +52,16 @@ func (e SidebarEntry) Label(lang i18n.Lang) string {
 	return i18n.T(lang, e.LabelKey)
 }
 
-// knownFolderFavorite 定义「系统已知文件夹」到侧边栏展示文案与图标的静态映射。
-type knownFolderFavorite struct {
+// knownFolderQuickAccess 定义「系统已知文件夹」到侧边栏展示文案与图标的静态映射。
+type knownFolderQuickAccess struct {
 	id    platform.KnownFolderID
 	label i18n.Key
 	icon  icons.Name
 }
 
-// knownFolderFavorites 的顺序与平台探测顺序一致（桌面、文稿、下载、图片、音乐、影片），
+// knownFolderQuickAccessList 的顺序与平台探测顺序一致（桌面、文稿、下载、图片、音乐、影片），
 // 与访达/资源管理器的常用入口顺序保持接近。
-var knownFolderFavorites = [...]knownFolderFavorite{
+var knownFolderQuickAccessList = [...]knownFolderQuickAccess{
 	{platform.KnownFolderDesktop, i18n.Desktop, icons.Desktop},
 	{platform.KnownFolderDocuments, i18n.Documents, icons.FileText},
 	{platform.KnownFolderDownloads, i18n.Downloads, icons.Download},
@@ -70,15 +70,16 @@ var knownFolderFavorites = [...]knownFolderFavorite{
 	{platform.KnownFolderMovies, i18n.Movies, icons.Film},
 }
 
-// defaultFavorites 依据平台真实探测到的「已知文件夹」构建个人收藏：
+// defaultQuickAccess 依据平台真实探测到的「已知文件夹」构建快速访问：
 // 主目录固定置顶，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
 // 平台层返回的路径已兼容 macOS 目录名、Windows 已知文件夹重定向与 OneDrive 场景。
-func defaultFavorites(home string) []SidebarEntry {
+// 该分组由系统探测驱动、用户不可增删；用户自己挑选的目录属于「个人收藏」（Bookmarks）。
+func defaultQuickAccess(home string) []SidebarEntry {
 	folders := platform.KnownFolders()
 	entries := make([]SidebarEntry, 0, 1+len(folders))
-	entries = append(entries, SidebarEntry{ID: "home", Path: home, LabelKey: i18n.Home, Icon: icons.Home, Group: GroupFavorites})
+	entries = append(entries, SidebarEntry{ID: "home", Path: home, LabelKey: i18n.Home, Icon: icons.Home, Group: GroupQuickAccess})
 	for _, folder := range folders {
-		for _, mapping := range knownFolderFavorites {
+		for _, mapping := range knownFolderQuickAccessList {
 			if mapping.id != folder.ID {
 				continue
 			}
@@ -87,7 +88,7 @@ func defaultFavorites(home string) []SidebarEntry {
 				Path:     folder.Path,
 				LabelKey: mapping.label,
 				Icon:     mapping.icon,
-				Group:    GroupFavorites,
+				Group:    GroupQuickAccess,
 			})
 			break
 		}
@@ -386,9 +387,11 @@ type AppState struct {
 	nextPaneID  uint64
 
 	// 侧边栏导航项与选中状态
-	Favorites       []SidebarEntry
-	Locations       []SidebarEntry
-	SidebarSelected string
+	QuickAccess        []SidebarEntry
+	Bookmarks          []Bookmark
+	BookmarksCollapsed bool
+	Locations          []SidebarEntry
+	SidebarSelected    string
 
 	// 本机可用的外部打开目标与已安装应用缓存（异步探测并更新，渲染帧零 I/O 直接消费）
 	OpenInTargets   []platform.OpenInTarget
@@ -445,6 +448,9 @@ type AppState struct {
 	// 由入口层按 config.ResolvePaths 注入；为空时相关功能不落盘（便于无头测试隔离）。
 	CacheDir string
 
+	// 个人收藏（用户自选目录）的自增 ID 与后台可用性探测状态。
+	nextBookmarkSeq uint64
+
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
 	asyncMu              sync.Mutex
 	pending              []loadResult
@@ -461,9 +467,12 @@ type AppState struct {
 	openInLoading        bool
 	installedAppsLoading bool
 	finderLoading        bool
+	bookmarksChecking    bool
 	onWake               func()
 	onPrefsChange        func()
-	loadGroup            sync.WaitGroup
+	// onBookmarksChange 在收藏增删改排序后触发，由入口层异步写入独立的 bookmarks.json。
+	onBookmarksChange func()
+	loadGroup         sync.WaitGroup
 
 	// 可见面板单层目录监听与动态节流状态（独立细粒度锁，不阻塞主渲染帧）
 	watchMu       sync.Mutex
@@ -509,7 +518,7 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		watchPolicy:    defaultWatchPolicy(),
 	}
 
-	s.Favorites = defaultFavorites(home)
+	s.QuickAccess = defaultQuickAccess(home)
 
 	s.RefreshVolumes()
 	s.RefreshOpenInTargetsAsync()
@@ -538,6 +547,11 @@ func (s *AppState) Wake() {
 // SetOnPrefsChange 注册用户偏好变更回调（主题、语言、视图模式、隐藏文件），供入口层异步落盘保存。
 func (s *AppState) SetOnPrefsChange(fn func()) {
 	s.onPrefsChange = fn
+}
+
+// SetOnBookmarksChange 注册收藏变更回调，供入口层把个人收藏异步写入独立的 bookmarks.json。
+func (s *AppState) SetOnBookmarksChange(fn func()) {
+	s.onBookmarksChange = fn
 }
 
 func (s *AppState) notifyPrefsChange() {
@@ -625,6 +639,8 @@ func (s *AppState) applyVolumes(vols []platform.Volume) {
 	}
 	s.Locations = locs
 	s.syncSidebarHighlight()
+	// 磁盘挂载会改变收藏目录的可用性：卷列表变化后顺带在后台复查一次（空列表时零开销）。
+	s.RefreshBookmarkAvailabilityAsync()
 }
 
 // ActiveTab 返回当前激活的标签页。
@@ -1652,9 +1668,16 @@ func (s *AppState) syncSidebarHighlight() {
 		s.SidebarSelected = "trash"
 		return
 	}
-	for _, e := range s.Favorites {
+	for _, e := range s.QuickAccess {
 		if platform.CleanPath(e.Path) == p.Path {
 			s.SidebarSelected = e.ID
+			return
+		}
+	}
+	// 用户收藏优先于系统卷参与高亮：同一路径被收藏后点侧边栏能正确定位到收藏项。
+	for _, b := range s.Bookmarks {
+		if b.Path == p.Path {
+			s.SidebarSelected = b.ID
 			return
 		}
 	}

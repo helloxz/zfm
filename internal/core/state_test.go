@@ -149,8 +149,8 @@ func TestOpenSidebarInNewTab(t *testing.T) {
 	}
 
 	s := NewAppStateWithPath(root)
-	entry := SidebarEntry{ID: "sub", Path: sub, LabelKey: i18n.Home, Group: GroupFavorites}
-	s.Favorites = append(s.Favorites, entry)
+	entry := SidebarEntry{ID: "sub", Path: sub, LabelKey: i18n.Home, Group: GroupQuickAccess}
+	s.QuickAccess = append(s.QuickAccess, entry)
 	s.WaitAllAsync()
 
 	s.OpenSidebarInNewTab(entry)
@@ -529,20 +529,20 @@ func TestDefaultFavoritesUsesKnownFolders(t *testing.T) {
 	defer platform.SetKnownFoldersHandler(nil)
 
 	s := NewAppStateWithPath(root)
-	if len(s.Favorites) != 3 {
-		t.Fatalf("expected home + 2 known folders, got %+v", s.Favorites)
+	if len(s.QuickAccess) != 3 {
+		t.Fatalf("expected home + 2 known folders, got %+v", s.QuickAccess)
 	}
-	if s.Favorites[0].ID != "home" || s.Favorites[0].Path != platform.HomeDir() {
-		t.Fatalf("expected home entry first, got %+v", s.Favorites[0])
+	if s.QuickAccess[0].ID != "home" || s.QuickAccess[0].Path != platform.HomeDir() {
+		t.Fatalf("expected home entry first, got %+v", s.QuickAccess[0])
 	}
-	if s.Favorites[1].ID != string(platform.KnownFolderDesktop) || s.Favorites[1].Path != desktop {
-		t.Fatalf("unexpected desktop entry: %+v", s.Favorites[1])
+	if s.QuickAccess[1].ID != string(platform.KnownFolderDesktop) || s.QuickAccess[1].Path != desktop {
+		t.Fatalf("unexpected desktop entry: %+v", s.QuickAccess[1])
 	}
-	if s.Favorites[2].ID != string(platform.KnownFolderPictures) || s.Favorites[2].Path != pictures {
-		t.Fatalf("unexpected pictures entry: %+v", s.Favorites[2])
+	if s.QuickAccess[2].ID != string(platform.KnownFolderPictures) || s.QuickAccess[2].Path != pictures {
+		t.Fatalf("unexpected pictures entry: %+v", s.QuickAccess[2])
 	}
-	if s.Favorites[2].Label(i18n.LangZH) != "图片" {
-		t.Fatalf("unexpected pictures label: %q", s.Favorites[2].Label(i18n.LangZH))
+	if s.QuickAccess[2].Label(i18n.LangZH) != "图片" {
+		t.Fatalf("unexpected pictures label: %q", s.QuickAccess[2].Label(i18n.LangZH))
 	}
 }
 

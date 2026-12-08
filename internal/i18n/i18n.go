@@ -315,6 +315,29 @@ const (
 	// 手动刷新（工具栏 / 右键 / 快捷键）完成或失败的结果提示。
 	ToastDirRefreshed
 	ToastRefreshFailed
+	// 个人收藏（用户自选目录）：侧边栏分组、右键动作、颜色与失效提示。
+	QuickAccess
+	MenuAddBookmark
+	MenuRemoveBookmark
+	MenuOpenInNewTab
+	MenuBookmarkColor
+	BookmarkColorNone
+	BookmarkColorRed
+	BookmarkColorOrange
+	BookmarkColorYellow
+	BookmarkColorGreen
+	BookmarkColorBlue
+	BookmarkColorPurple
+	BookmarkColorGray
+	BookmarkColorGrayDefault
+	BookmarkInQuickAccess
+	BookmarkDuplicate
+	BookmarkLimitReached
+	BookmarkLimitDesc
+	BookmarkInvalidPath
+	BookmarkMissing
+	BookmarkAdded
+	BookmarkRemoved
 	keyCount
 )
 
@@ -613,6 +636,28 @@ var zhTable = [keyCount]string{
 	ToastDirRemovedFallback:     "已返回上级目录：%s",
 	ToastDirRefreshed:           "刷新完成",
 	ToastRefreshFailed:          "刷新失败",
+	QuickAccess:                 "快速访问",
+	MenuAddBookmark:             "添加到个人收藏",
+	MenuRemoveBookmark:          "从个人收藏中移除",
+	MenuOpenInNewTab:            "在新标签页打开",
+	MenuBookmarkColor:           "颜色",
+	BookmarkColorNone:           "无颜色",
+	BookmarkColorRed:            "红色",
+	BookmarkColorOrange:         "橙色",
+	BookmarkColorYellow:         "黄色",
+	BookmarkColorGreen:          "绿色",
+	BookmarkColorBlue:           "蓝色",
+	BookmarkColorPurple:         "紫色",
+	BookmarkColorGray:           "灰色",
+	BookmarkColorGrayDefault:    "灰色（默认）",
+	BookmarkInQuickAccess:       "该位置已在快速访问中",
+	BookmarkDuplicate:           "已在个人收藏中",
+	BookmarkLimitReached:        "个人收藏已满",
+	BookmarkLimitDesc:           "最多可收藏 %d 个文件夹",
+	BookmarkInvalidPath:         "无法收藏该位置",
+	BookmarkMissing:             "文件夹已不存在",
+	BookmarkAdded:               "已添加到个人收藏",
+	BookmarkRemoved:             "已从个人收藏中移除",
 }
 
 var enTable = [keyCount]string{
@@ -910,6 +955,28 @@ var enTable = [keyCount]string{
 	ToastDirRemovedFallback:     "Returned to %s",
 	ToastDirRefreshed:           "Refreshed",
 	ToastRefreshFailed:          "Refresh failed",
+	QuickAccess:                 "Quick Access",
+	MenuAddBookmark:             "Add to Favorites",
+	MenuRemoveBookmark:          "Remove from Favorites",
+	MenuOpenInNewTab:            "Open in New Tab",
+	MenuBookmarkColor:           "Color",
+	BookmarkColorNone:           "No Color",
+	BookmarkColorRed:            "Red",
+	BookmarkColorOrange:         "Orange",
+	BookmarkColorYellow:         "Yellow",
+	BookmarkColorGreen:          "Green",
+	BookmarkColorBlue:           "Blue",
+	BookmarkColorPurple:         "Purple",
+	BookmarkColorGray:           "Gray",
+	BookmarkColorGrayDefault:    "Gray (Default)",
+	BookmarkInQuickAccess:       "This location is already in Quick Access",
+	BookmarkDuplicate:           "Already in Favorites",
+	BookmarkLimitReached:        "Favorites is full",
+	BookmarkLimitDesc:           "You can save up to %d folders",
+	BookmarkInvalidPath:         "This location cannot be saved",
+	BookmarkMissing:             "Folder no longer exists",
+	BookmarkAdded:               "Added to Favorites",
+	BookmarkRemoved:             "Removed from Favorites",
 }
 
 func init() {

@@ -39,6 +39,15 @@ func main() {
 	}
 	// 应用持久化偏好；首屏目录此时正在后台扫描，DrainAsync 会在结果落地时自动按最新设置过滤与排序，无需取消重扫磁盘。
 	config.Apply(state, settings)
+	// 个人收藏独立存储：文件损坏时保留原件（改名为 .bad）后以空列表启动，绝不静默覆盖用户数据。
+	if pathsErr == nil {
+		bookmarks, err := config.LoadBookmarks(paths.BookmarksPath)
+		if err != nil {
+			log.Printf("zfm: bookmarks unreadable, quarantined: %v", err)
+			_ = config.QuarantineBookmarks(paths.BookmarksPath)
+		}
+		state.SetBookmarks(bookmarks)
+	}
 
 	appView := zfmui.NewAppView(state, syncNativeTheme)
 	// 启动时缓存版本号，供设置/关于弹窗在渲染帧零 I/O 读取（打包版取 bundle 版本，开发版为空时显示 dev）
@@ -113,6 +122,53 @@ func main() {
 			saveMu.Lock()
 			defer saveMu.Unlock()
 			_ = config.SaveTo(settingsPath, snap)
+		}()
+	})
+
+	// 个人收藏单独落盘到 bookmarks.json：与全局设置解耦，改颜色或拖拽排序不必重写整个 settings.json。
+	// 用「最新快照 + 单写入协程」串行合并写入：连续快速操作只落盘最终状态，且不会出现旧快照覆盖新状态。
+	var bookmarksPath string
+	if pathsErr == nil {
+		bookmarksPath = paths.BookmarksPath
+	}
+	var (
+		bookmarksSaveMu      sync.Mutex
+		bookmarksPendingSnap []core.Bookmark
+		bookmarksHasPending  bool
+		bookmarksSaving      bool
+	)
+	state.SetOnBookmarksChange(func() {
+		if bookmarksPath == "" {
+			return
+		}
+		// 快照必须在主线程取好，后台协程只负责写盘，不读 AppState。
+		snap := state.BookmarkSnapshot()
+		bookmarksSaveMu.Lock()
+		bookmarksPendingSnap = snap
+		bookmarksHasPending = true
+		if bookmarksSaving {
+			bookmarksSaveMu.Unlock()
+			return
+		}
+		bookmarksSaving = true
+		bookmarksSaveMu.Unlock()
+
+		go func() {
+			for {
+				bookmarksSaveMu.Lock()
+				// 注意：空列表是合法状态（删掉最后一条收藏），必须落盘，不能用 nil 判断是否有待写数据。
+				if !bookmarksHasPending {
+					bookmarksSaving = false
+					bookmarksSaveMu.Unlock()
+					return
+				}
+				next := bookmarksPendingSnap
+				bookmarksHasPending = false
+				bookmarksSaveMu.Unlock()
+				if err := config.SaveBookmarks(bookmarksPath, next); err != nil {
+					log.Printf("zfm: save bookmarks: %v", err)
+				}
+			}
 		}()
 	})
 
@@ -195,6 +251,8 @@ func main() {
 		}
 		// 以系统实际状态回读「接管访达打开」开关（用户可能在访达「显示简介」里改了回去）
 		state.RefreshSystemFileViewerAsync()
+		// 后台复查一次收藏目录是否仍存在（≤20 次 stat），失效项只置灰、不自动删除
+		state.RefreshBookmarkAvailabilityAsync()
 		// 若启动初始目录在窗口挂载前已完成，主动请求首帧同步
 		win.Invalidate()
 	})

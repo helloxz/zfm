@@ -63,9 +63,11 @@ type opResult struct {
 	externalOpen     *externalOpenBatch
 	viewerTrash      *imageViewerTrashResult
 	viewerOCR        *imageViewerOCRResult
-	deleteProgress   *DeleteTask // 非 nil 时新增或更新对应永久删除任务快照
-	deleteTaskDone   uint64      // 非 0 时移除该 ID 的永久删除任务快照
-	toast            *ToastNotice
+	// bookmarkAvailability 是后台收藏可用性探测结果（ID → 目录是否存在）。
+	bookmarkAvailability map[string]bool
+	deleteProgress       *DeleteTask // 非 nil 时新增或更新对应永久删除任务快照
+	deleteTaskDone       uint64      // 非 0 时移除该 ID 的永久删除任务快照
+	toast                *ToastNotice
 }
 
 // DrainToasts 取出当前所有待展示的通知消息（主线程调用）。
@@ -861,6 +863,13 @@ func (s *AppState) applyOpResult(op opResult) {
 	}
 	if op.conflict != nil {
 		s.TransferConflict = *op.conflict
+	}
+	if op.bookmarkAvailability != nil {
+		for i := range s.Bookmarks {
+			if exists, ok := op.bookmarkAvailability[s.Bookmarks[i].ID]; ok {
+				s.Bookmarks[i].Missing = !exists
+			}
+		}
 	}
 	if op.toast != nil {
 		s.asyncMu.Lock()

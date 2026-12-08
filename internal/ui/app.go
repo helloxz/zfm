@@ -290,6 +290,17 @@ type AppView struct {
 	visibleDeletesBuf       []core.DeleteTask
 	// takeOverConfirm 记录「接管访达打开」的首次确认是否展开（UI 瞬态，不落盘）。
 	takeOverConfirm bool
+	// 侧边栏收藏的行内重命名瞬态（不落盘，关闭即释放）。
+	bookmarkRenameID     string
+	bookmarkRenameText   string
+	bookmarkRenameFocus  bool
+	bookmarkRenameHandle ui.Handle
+	// pendingBookmarkMove 暂存拖拽排序结果，在下一帧开头落地，
+	// 避免在遍历收藏列表的渲染过程中原地改动切片顺序。
+	pendingBookmarkMove bookmarkMove
+	// bookmarkDragActive 标记本帧是否正在拖动收藏项，用于侧边栏拖拽自动滚动。
+	bookmarkDragActive bool
+	sidebarScroll      ui.ScrollState
 	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。
 	AppVersion string
 	// OnCheckUpdates 触发手动检查更新；由入口层注入 mygo 原生更新插件的 CheckForUpdates。
@@ -396,6 +407,11 @@ func (v *AppView) View(c *ui.Context) {
 
 	// 主线程每帧先批量消费已完成的后台目录扫描、文件操作结果与 Toast 提示
 	v.state.DrainAsync()
+	// 上一帧松手的收藏拖拽排序在此落地（早于任何侧边栏渲染，避免渲染中改动切片顺序）
+	if v.pendingBookmarkMove.pending {
+		v.state.MoveBookmark(v.pendingBookmarkMove.from, v.pendingBookmarkMove.to)
+		v.pendingBookmarkMove = bookmarkMove{}
+	}
 	// 当后台探测到新的外部打开目标或本机应用列表时，一次性异步预热菜单 16pt 应用图标
 	if v.state.MenuAppsVersion != v.lastMenuAppsVer {
 		v.lastMenuAppsVer = v.state.MenuAppsVersion
@@ -750,6 +766,12 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 
 	// 当焦点位于文本输入框（路径编辑 / 过滤框 / 行内重命名）时，避免劫持复制粘贴删除等文本快捷键
 	if c.FocusTakesText() {
+		return
+	}
+
+	// 个人收藏：Cmd/Ctrl+D 收藏或取消收藏当前目录（与浏览器书签一致，且未被其它快捷键占用）
+	if c.Shortcut(ui.Cmd, ui.KeyD) {
+		v.state.ToggleCurrentDirBookmark()
 		return
 	}
 

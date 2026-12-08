@@ -90,7 +90,7 @@ export const en: Copy = {
           body: 'Uses the system Vision framework to read text from screenshots and scans offline. Images never leave your Mac.',
         },
       ],
-      more: 'Also: tabs · split view · drag and drop · Finder takeover (macOS) · dark and light themes',
+      more: 'Also: favorites · tabs · split view · drag and drop · Finder takeover (macOS) · dark and light themes',
     },
     screens: {
       blocks: [

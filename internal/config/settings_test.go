@@ -29,6 +29,8 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 		SortBy:         "size",
 		SortAsc:        true,
 		EditorWordWrap: true,
+		// 收藏分组的折叠状态属于纯界面偏好，与主题、语言一起走 settings.json
+		BookmarksCollapsed: true,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -51,6 +53,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if !st.EditorWordWrap {
 		t.Fatal("Apply should restore the editor word wrap preference")
+	}
+	if !st.BookmarksCollapsed {
+		t.Fatal("Apply should restore the favorites collapsed preference")
 	}
 	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
 		t.Fatalf("Apply sort not propagated to pane: %+v", pane)

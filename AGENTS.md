@@ -18,7 +18,7 @@ cd website && pnpm build                  # 官网构建，产物在 website/dis
 
 ## 3. 目录架构与职责边界
 - `cmd/zfm/`：程序入口、原生窗口配置（`TitleBarHidden`）、偏好加载/异步落盘与系统主题同步。
-- `internal/config/`：配置与数据目录解析（`ResolvePaths`）及轻量用户设置持久化（主题、语言、视图模式、隐藏文件、文件夹置顶、排序，原子写入 `settings.json`）。
+- `internal/config/`：配置与数据目录解析（`ResolvePaths`）及轻量用户设置持久化（主题、语言、视图模式、隐藏文件、文件夹置顶、排序，原子写入 `settings.json`）；个人收藏作为有序实体列表独立写入 `bookmarks.json`（带 `version`，损坏时备份为 `.bad`）。
 - `internal/core/`：纯业务状态与编排（`AppState` / `Tab` / `PaneState` / 异步操作队列），**禁止引入 UI 渲染依赖**。
 - `internal/fsops/`：分批可取消目录扫描、低分配排序过滤、文件增删改查与流式复制/移动。
 - `internal/platform/`：按 `darwin`/`windows` build tag 隔离平台能力（回收站、卷/盘符、隐藏文件、默认打开）。
@@ -43,7 +43,7 @@ cd website && pnpm build                  # 官网构建，产物在 website/dis
 - 统一由 `internal/config.ResolvePaths()` 按环境分层解析（`ConfigDir` / `DataDir` / `CacheDir`），防止开发版与正式版配置冲突：
   - **环境变量覆盖**：设置 `ZFM_DATA_DIR` 时，全部落盘到 `<ZFM_DATA_DIR>/{config,data,cache}`。
   - **开发模式**（`go tool mygo dev` 自动注入 `MYGO_DEV=1`）：隔离到 `<项目根目录>/data/{config,data,cache}`（已加入 `.gitignore`）。
-  - **生产环境**：遵循系统标准目录——macOS 配置与持久数据位于 `~/Library/Application Support/zfm`，可重建缓存位于 `~/Library/Caches/zfm`；Windows 配置位于 `%AppData%\zfm`，持久数据与缓存分别位于 `%LocalAppData%\zfm` 与 `%LocalAppData%\zfm\cache`。
+  - **生产环境**：遵循系统标准目录——macOS 配置与持久数据位于 `~/Library/Application Support/zfm`（`settings.json`、`bookmarks.json`），可重建缓存位于 `~/Library/Caches/zfm`；Windows 配置位于 `%AppData%\zfm`，持久数据与缓存分别位于 `%LocalAppData%\zfm` 与 `%LocalAppData%\zfm\cache`。
 
 ### 二期双栏预留约定
 - 一期**不做分屏**；每个 `Tab` 持有一个 `Panes []*PaneState` 切片（一期长度为 1），二期扩展为最多 2 个即可无缝支持**左右双栏分屏**（不做上下/嵌套分屏）。
@@ -57,6 +57,8 @@ cd website && pnpm build                  # 官网构建，产物在 website/dis
 - **右键新建**：详细列表行满宽铺满视口时没有空白像素可右键，因此**条目右键菜单末尾同样提供「新建文件夹 / 新建文件」**（与空白区背景菜单判定一致，虚拟回收站内不提供）；网格视图共用同一菜单。
 - **图标规范**：应用内界面控件与回退用的文件类型矢量图标**统一使用 [Tabler Icons](https://tabler.io/icons)（MIT 协议）**，后续新增或替换图标均须从 Tabler Icons 官方 SVG 按需提取，**禁止手画或混用其他图标库**。合入 `assets/icons/` 时保持 `viewBox="0 0 24 24"`、移除 Tabler 占位空路径（`M0 0h24v24H0z`），描边图标统一 `stroke-width="1.8"`（`folder.svg` 例外，使用 Tabler `filled/folder.svg` 实心样式）。**文件条目图标优先取系统原生图标**（文档类型图标按扩展名缓存，`.app`/`.exe`/`.msi` 按路径缓存），文件夹、图片缩略图缺失与无扩展名条目仍用 Tabler 回退。
 - **隐藏规则**：默认隐藏对齐系统语义——macOS 识别 `UF_HIDDEN` 标志（`/usr`、`/etc`、`~/Library` 等，与访达一致），Windows 识别 Hidden + System 属性（与资源管理器「隐藏受保护的操作系统文件」一致）。工具栏「隐藏文件」开关可临时显示；手动输入/补全路径不受隐藏过滤限制，系统目录仍可直接进入。
+- **侧边栏分组**：快速访问（系统探测的已知文件夹，用户不可增删）→ 个人收藏（用户自选，空组隐藏、可折叠，折叠状态存 `settings.json`）→ 位置与设备。
+- **个人收藏**：文件夹右键 / 目录空白区右键 / `Cmd(Ctrl)+D` 添加；上限 20 条，按路径去重，已在快速访问中的路径不重复添加；颜色默认灰色、共 7 色，圆点固定在名称右侧（仅存于 `bookmarks.json`，**不写入 Finder 标签扩展属性**）；右键可重命名、设色、拖拽排序与移除；失效目录只置灰不自动删除。收藏行**不接受文件拖放**（只接受收藏项排序负载），避免把文件误移动到收藏目录。
 - **根目录识别**：macOS 系统盘根目录下 Applications / Library / System / Users 在列表「类型」列与网格副标题显示用途文案（应用程序 / 资源库 / 系统 / 用户），**不改变真实名称、排序与搜索**，避免“显示中文名、输入英文路径”的割裂。
 
 ### 系统集成：接管访达打开（macOS）

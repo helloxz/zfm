@@ -107,6 +107,18 @@ func ToggleDarkLight(curDark bool) Mode {
 	return ModeDark
 }
 
+// BookmarkTagColors 是「个人收藏」可选的 7 种小圆点颜色，索引对应 core.BookmarkColor 的红…灰。
+// 与访达标签一致使用固定色值、不随明暗主题切换；黄色略微压深，保证在亮色侧边栏上也能辨认。
+var BookmarkTagColors = [...]ui.Color{
+	ui.Hex("#FF3B30"), // 红
+	ui.Hex("#FF9500"), // 橙
+	ui.Hex("#E8B500"), // 黄
+	ui.Hex("#34C759"), // 绿
+	ui.Hex("#0A84FF"), // 蓝
+	ui.Hex("#AF52DE"), // 紫
+	ui.Hex("#8E8E93"), // 灰
+}
+
 func buildDarkPalette() *Palette {
 	t := ui.DarkTheme()
 	t.Background = ui.Hex("#1e1e22")
