@@ -340,6 +340,17 @@ const (
 	BookmarkRemoved
 	// 卷列表：Linux 根卷的展示名（macOS/Windows 由系统提供卷名，无需此键）。
 	RootVolume
+	// 音频迷你播放器：折叠条与展开播放列表的按钮文案与错误提示。
+	AudioPlay
+	AudioPause
+	AudioPrev
+	AudioNext
+	AudioLoading
+	AudioExpand
+	AudioCollapse
+	AudioVolume
+	AudioPlayFailed
+	AudioClose
 	keyCount
 )
 
@@ -661,6 +672,16 @@ var zhTable = [keyCount]string{
 	BookmarkMissing:             "文件夹已不存在",
 	BookmarkAdded:               "已添加到个人收藏",
 	BookmarkRemoved:             "%s 已移除",
+	AudioPlay:                   "播放",
+	AudioPause:                  "暂停",
+	AudioPrev:                   "上一首",
+	AudioNext:                   "下一首",
+	AudioLoading:                "正在载入…",
+	AudioExpand:                 "展开播放列表",
+	AudioCollapse:               "收起播放列表",
+	AudioVolume:                 "音量",
+	AudioPlayFailed:             "无法播放该音频",
+	AudioClose:                  "关闭播放器",
 }
 
 var enTable = [keyCount]string{
@@ -981,6 +1002,16 @@ var enTable = [keyCount]string{
 	BookmarkMissing:             "Folder no longer exists",
 	BookmarkAdded:               "Added to Favorites",
 	BookmarkRemoved:             "Removed %s",
+	AudioPlay:                   "Play",
+	AudioPause:                  "Pause",
+	AudioPrev:                   "Previous track",
+	AudioNext:                   "Next track",
+	AudioLoading:                "Loading…",
+	AudioExpand:                 "Show playlist",
+	AudioCollapse:               "Hide playlist",
+	AudioVolume:                 "Volume",
+	AudioPlayFailed:             "Cannot play this audio",
+	AudioClose:                  "Close player",
 }
 
 func init() {

@@ -287,6 +287,7 @@ type AppView struct {
 	lastAppProbeAt          time.Time
 	editorView              editorViewState
 	imageViewerView         imageViewerViewState
+	audioBar                audioBarViewState
 	// pendingMDPreview 记录通过空格快速预览打开、等待内容加载完成后自动进入
 	// Markdown 预览的路径（UI 瞬态，不落盘）；路径不匹配或弹窗关闭时立即清除。
 	pendingMDPreview string
@@ -511,18 +512,22 @@ func (v *AppView) View(c *ui.Context) {
 		Children(func() {
 			if v.sidebarCollapsed {
 				renderMain()
-				return
+			} else {
+				ui.Split(c, &v.sidebarWidth, func() {
+					v.renderSidebar(c, pal, bar)
+				}, renderMain).
+					SplitLimits(ui.SplitLimits{
+						FirstMin:  core.MinSidebarWidth,
+						FirstMax:  core.MaxSidebarWidth,
+						SecondMin: sidebarMinContentWidth,
+					}).
+					SplitReset(core.DefaultSidebarWidth).
+					Fill()
 			}
-			ui.Split(c, &v.sidebarWidth, func() {
-				v.renderSidebar(c, pal, bar)
-			}, renderMain).
-				SplitLimits(ui.SplitLimits{
-					FirstMin:  core.MinSidebarWidth,
-					FirstMax:  core.MaxSidebarWidth,
-					SecondMin: sidebarMinContentWidth,
-				}).
-				SplitReset(core.DefaultSidebarWidth).
-				Fill()
+
+			// 右下角悬浮音频迷你条：绝对定位、非模态，盖在内容之上但不拦截面板外点击。
+			// 必须最后渲染，保证绘制在文件区与状态栏之上；模态弹窗随后绘制会盖住它。
+			v.renderAudioBar(c, pal)
 		})
 
 	// 模态弹窗覆盖层：设置/关于弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器
@@ -788,6 +793,11 @@ func (v *AppView) previewSelected(pane *core.PaneState, pv *paneViewState) {
 	// 图片：复用内置查看器（同目录图片可左右切换），空格再次按下关闭查看器
 	if fsops.CanPreviewImageEntry(target) {
 		v.state.OpenImageViewer(target)
+		return
+	}
+	// 音频：右下角非模态迷你播放器；当前曲目再按空格切换播放/暂停
+	if fsops.CanPreviewAudioEntry(target) {
+		v.state.PreviewAudio(target)
 		return
 	}
 	if !fsops.CanEditEntry(target) {

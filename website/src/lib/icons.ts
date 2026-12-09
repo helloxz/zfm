@@ -18,11 +18,11 @@ import handClick from '../icons/hand-click.svg?raw';
 import layoutColumns from '../icons/layout-columns.svg?raw';
 import list from '../icons/list.svg?raw';
 import moon from '../icons/moon.svg?raw';
+import music from '../icons/music.svg?raw';
 import photo from '../icons/photo.svg?raw';
 import shieldLock from '../icons/shield-lock.svg?raw';
 import sun from '../icons/sun.svg?raw';
 import textRecognition from '../icons/text-recognition.svg?raw';
-import worldOff from '../icons/world-off.svg?raw';
 import x from '../icons/x.svg?raw';
 
 export const ICONS = {
@@ -42,11 +42,11 @@ export const ICONS = {
   'layout-columns': layoutColumns,
   list,
   moon,
+  music,
   photo,
   'shield-lock': shieldLock,
   sun,
   'text-recognition': textRecognition,
-  'world-off': worldOff,
   x,
 } as const;
 

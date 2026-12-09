@@ -33,6 +33,8 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 		BookmarksCollapsed: true,
 		// 侧边栏宽度同样持久化，加载后应原样恢复
 		SidebarWidth: 288,
+		// 音频迷你播放器音量同样跨会话记忆
+		AudioVolume: 0.65,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -61,6 +63,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if st.SidebarWidth != 288 {
 		t.Fatalf("Apply should restore the sidebar width, got %v", st.SidebarWidth)
+	}
+	if v := st.AudioVolumePreference(); v != 0.65 {
+		t.Fatalf("Apply should restore the audio volume, got %v", v)
 	}
 	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
 		t.Fatalf("Apply sort not propagated to pane: %+v", pane)
@@ -103,6 +108,10 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	// 老配置缺少 anonymous_stats 时必须按默认（开启）处理，否则老用户会被静默关闭统计。
 	if !got.AnonymousStats {
 		t.Fatal("missing anonymous_stats should default to true")
+	}
+	// 老配置缺少 audio_volume 时回退默认音量，而不是静音。
+	if got.AudioVolume != core.DefaultAudioVolume {
+		t.Fatalf("missing audio_volume should default to %v, got %v", core.DefaultAudioVolume, got.AudioVolume)
 	}
 
 	// 未知排序标识回退名称排序，不 panic
@@ -260,4 +269,38 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 			t.Fatalf("unexpected override paths: %+v", p)
 		}
 	})
+}
+
+// TestAudioVolumePersistedAndClamped 验证音频音量落盘回读、静音值保留与越界钳制。
+func TestAudioVolumePersistedAndClamped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cases := []struct {
+		raw  string
+		want float64
+	}{
+		{`{"audio_volume":0.35}`, 0.35},
+		{`{"audio_volume":0}`, 0}, // 显式 0 表示静音，必须保留
+		{`{"audio_volume":2}`, 1},
+		{`{"audio_volume":-1}`, core.DefaultAudioVolume},
+		{`{}`, core.DefaultAudioVolume},
+	}
+	for _, tc := range cases {
+		if err := os.WriteFile(path, []byte(tc.raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := LoadFrom(path).AudioVolume; got != tc.want {
+			t.Fatalf("%s: audio_volume = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+
+	// 运行时 setter 同样钳制越界值，并能被 Snapshot 回读
+	st := core.NewAppStateWithPath(t.TempDir())
+	st.WaitAllAsync()
+	st.SetAudioVolume(2)
+	if v := st.AudioVolumePreference(); v != 1 {
+		t.Fatalf("SetAudioVolume should clamp to 1, got %v", v)
+	}
+	if snap := Snapshot(st); snap.AudioVolume != 1 {
+		t.Fatalf("Snapshot should carry the clamped audio volume, got %v", snap.AudioVolume)
+	}
 }

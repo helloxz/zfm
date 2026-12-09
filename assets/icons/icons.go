@@ -27,6 +27,7 @@ const (
 	ChevronLeft
 	ChevronRight
 	ChevronDown
+	ChevronUp
 	ArrowUp
 	Search
 	List
@@ -68,6 +69,11 @@ const (
 	Copy
 	TextRecognition
 	Hamburger
+	PlayerPlay
+	PlayerPause
+	PlayerPrev
+	PlayerNext
+	Volume
 	iconCount
 )
 
@@ -123,6 +129,12 @@ var fileNames = [iconCount]string{
 	Copy:            "copy.svg",
 	TextRecognition: "text-recognition.svg",
 	Hamburger:       "menu-2.svg",
+	PlayerPlay:      "player-play.svg",
+	PlayerPause:     "player-pause.svg",
+	PlayerPrev:      "player-prev.svg",
+	PlayerNext:      "player-next.svg",
+	Volume:          "volume.svg",
+	ChevronUp:       "chevron-up.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

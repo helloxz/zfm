@@ -64,11 +64,6 @@ export const en: Copy = {
           body: 'Go and MyGo draw the UI through Metal and Direct3D, so scrolling, selecting and dragging feel native.',
         },
         {
-          icon: 'world-off',
-          title: 'No webview',
-          body: 'No Electron. No WebView2. Faster startup and smoother use.',
-        },
-        {
           icon: 'hand-click',
           title: 'Minimal',
           body: 'Common actions are visible at a glance. No nested menus, almost nothing to learn.',
@@ -76,12 +71,17 @@ export const en: Copy = {
         {
           icon: 'photo',
           title: 'Image viewer',
-          body: 'Double-click to preview, scroll to switch, check dimensions and file info, and delete without leaving the viewer.',
+          body: 'Double-click or press Space to preview, scroll to switch images, check dimensions and file info, and delete right there.',
         },
         {
           icon: 'file-text',
           title: 'Text editor',
-          body: 'A built-in editor with live Markdown preview. Tweak a config file without launching another app.',
+          body: 'Press Space or use the right-click menu to edit text with live Markdown preview.',
+        },
+        {
+          icon: 'music',
+          title: 'Mini music player',
+          body: 'A built-in mini player: hover an audio file and press Space to start playing.',
         },
         {
           icon: 'text-recognition',

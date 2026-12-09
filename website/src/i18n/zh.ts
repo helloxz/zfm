@@ -63,11 +63,6 @@ export const zh: Copy = {
           body: 'Go + MyGo 直接调用 Metal / Direct3D 绘制界面，滚动、选中、拖拽都是系统级手感。',
         },
         {
-          icon: 'world-off',
-          title: '零 WebView',
-          body: '没有 Electron，也没有 WebView2：启动更快，使用更流畅。',
-        },
-        {
           icon: 'hand-click',
           title: '简洁易用',
           body: '常用操作一眼可见，没有多级菜单，几乎没有学习成本。',
@@ -75,12 +70,17 @@ export const zh: Copy = {
         {
           icon: 'photo',
           title: '图片查看器',
-          body: '双击预览、滚轮切图，随时查看尺寸与文件信息，也能直接删除。',
+          body: '双击或空格键预览、滚轮切图，随时查看尺寸与文件信息，也能直接删除。',
         },
         {
           icon: 'file-text',
           title: '文本编辑',
-          body: '内置编辑器与 Markdown 即时预览，改两行配置不用再开一个应用。',
+          body: '按空格键或通过鼠标右键菜单即可编辑文本与 Markdown 即时预览。',
+        },
+        {
+          icon: 'music',
+          title: '迷你音乐播放器',
+          body: '内置迷你音乐播放器，鼠标移动到音频文件，按空格键即可触发，听音乐更方便。',
         },
         {
           icon: 'text-recognition',

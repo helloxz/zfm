@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,8 @@ type Settings struct {
 	BookmarksCollapsed bool `json:"bookmarks_collapsed"`
 	// SidebarWidth 是左侧边栏的用户拖拽宽度（DIP），越界值加载时统一钳制。
 	SidebarWidth float32 `json:"sidebar_width"`
+	// AudioVolume 是音频迷你播放器记住的音量（0~1）；缺省字段回退内置默认值。
+	AudioVolume float64 `json:"audio_volume"`
 }
 
 // DefaultSettings 返回默认设置。
@@ -57,6 +60,8 @@ func DefaultSettings() Settings {
 		AnonymousStats: true,
 		// 侧边栏默认宽度（与最小值一致，只能向右拖宽）
 		SidebarWidth: core.DefaultSidebarWidth,
+		// 音频迷你播放器默认音量
+		AudioVolume: core.DefaultAudioVolume,
 	}
 }
 
@@ -196,12 +201,23 @@ func LoadFrom(path string) Settings {
 	}
 	// 侧边栏宽度：旧配置没有该字段（零值）时回退默认宽度，异常值钳制到合法区间。
 	p.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
+	// 音频音量：非法值（NaN/负数）回退默认，超过 1 钳制到 1；缺省字段在下面按默认处理。
+	switch {
+	case math.IsNaN(p.AudioVolume) || p.AudioVolume < 0:
+		p.AudioVolume = def.AudioVolume
+	case p.AudioVolume > 1:
+		p.AudioVolume = 1
+	}
 	// anonymous_stats 默认 true：老版本配置文件没有该字段时必须按「开启」处理，
 	// 否则 bool 零值会让所有老用户被静默当成已关闭，统计数据直接归零。
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) == nil {
 		if _, ok := fields["anonymous_stats"]; !ok {
 			p.AnonymousStats = def.AnonymousStats
+		}
+		// audio_volume 缺省时回退默认音量；显式写入 0 表示静音，需要保留。
+		if _, ok := fields["audio_volume"]; !ok {
+			p.AudioVolume = def.AudioVolume
 		}
 	}
 	return p
@@ -269,6 +285,7 @@ func Apply(s *core.AppState, p Settings) {
 	s.AnonymousStats = p.AnonymousStats
 	s.BookmarksCollapsed = p.BookmarksCollapsed
 	s.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
+	s.SetAudioVolume(p.AudioVolume)
 
 	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
 	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
@@ -316,6 +333,7 @@ func Snapshot(s *core.AppState) Settings {
 	p.AnonymousStats = s.AnonymousStats
 	p.BookmarksCollapsed = s.BookmarksCollapsed
 	p.SidebarWidth = core.ClampSidebarWidth(s.SidebarWidth)
+	p.AudioVolume = s.AudioVolumePreference()
 	p.SortBy = s.SortBy.String()
 	p.SortAsc = s.SortAsc
 	return p

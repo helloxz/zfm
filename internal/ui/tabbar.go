@@ -268,8 +268,13 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		v.state.CloseTab(tb.ID)
 	})
 
+	// 该标签页拥有音频迷你播放器时改用音乐图标与音频语义色，方便在多个标签页之间辨认。
+	hasAudio := v.state.Audio.Open && v.state.Audio.TabID == tb.ID
+
 	iconName := icons.Folder
 	switch {
+	case hasAudio:
+		iconName = icons.Music
 	case isTrash:
 		iconName = icons.Trash
 	case isVolume:
@@ -278,11 +283,18 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	}
 	iconColor := pal.TextMuted
 	textColor := pal.TextSecondary
+	if hasAudio {
+		// 非激活标签页也保留音频色，便于一眼看出哪个标签页挂着播放器
+		iconColor = pal.AudioColor
+	}
 	if active {
 		tab.Background(pal.CanvasBg).Border(1, pal.Border).KeepFocus()
-		if isTrash {
+		switch {
+		case hasAudio:
+			iconColor = pal.AudioColor
+		case isTrash:
 			iconColor = pal.Accent
-		} else {
+		default:
 			iconColor = pal.FolderColor
 		}
 		textColor = pal.TextPrimary
