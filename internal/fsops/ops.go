@@ -293,7 +293,7 @@ func (r *transferReporter) ensureMeasured(ctx context.Context, sources []string,
 	r.measured = true
 
 	var (
-		hasDir     bool
+		dirs       []string
 		firstDir   string
 		totalBytes int64
 		totalItems int
@@ -321,7 +321,7 @@ func (r *transferReporter) ensureMeasured(ctx context.Context, sources []string,
 			if isSubPath(cleanDest, cleanSrc) {
 				continue
 			}
-			hasDir = true
+			dirs = append(dirs, cleanSrc)
 			if firstDir == "" {
 				firstDir = filepath.Base(cleanSrc)
 			}
@@ -333,30 +333,16 @@ func (r *transferReporter) ensureMeasured(ctx context.Context, sources []string,
 		}
 	}
 
-	if hasDir {
+	if len(dirs) > 0 {
 		r.state.Phase = TransferPhasePreparing
 		r.state.CurrentName = firstDir
 		r.emit(true)
 
-		for _, src := range sources {
+		for _, dir := range dirs {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			cleanSrc := filepath.Clean(src)
-			sameDir := filepath.Dir(cleanSrc) == cleanDest
-			if cut && sameDir {
-				continue
-			}
-			if !sameDir && policy == ConflictSkip {
-				if _, err := os.Lstat(filepath.Join(cleanDest, filepath.Base(cleanSrc))); err == nil {
-					continue
-				}
-			}
-			info, err := os.Lstat(cleanSrc)
-			if err != nil || !info.IsDir() || isSubPath(cleanDest, cleanSrc) {
-				continue
-			}
-			if err := measureDirRecursive(ctx, cleanSrc, &totalBytes, &totalItems, r); err != nil {
+			if err := measureDirRecursive(ctx, dir, &totalBytes, &totalItems, r); err != nil {
 				return err
 			}
 		}
@@ -385,20 +371,18 @@ func measureDirRecursive(ctx context.Context, dir string, totalBytes *int64, tot
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		childPath := filepath.Join(dir, de.Name())
-		info, err := os.Lstat(childPath)
-		if err != nil {
-			continue
-		}
-		if info.IsDir() {
-			if err := measureDirRecursive(ctx, childPath, totalBytes, totalItems, rep); err != nil {
+		if de.IsDir() {
+			if err := measureDirRecursive(ctx, filepath.Join(dir, de.Name()), totalBytes, totalItems, rep); err != nil {
 				return err
 			}
 			continue
 		}
 		*totalItems++
-		if info.Mode()&os.ModeSymlink == 0 {
-			*totalBytes += info.Size()
+		// 符号链接不计入字节数；普通文件用 de.Info()（Windows 下直接复用 FindNextFile 元数据零 syscall）
+		if de.Type()&os.ModeSymlink == 0 {
+			if info, err := de.Info(); err == nil && info.Mode()&os.ModeSymlink == 0 {
+				*totalBytes += info.Size()
+			}
 		}
 		// 大目录统计期间定期节流刷新准备态，保持取消响应与界面活性
 		rep.state.TotalBytes = *totalBytes
@@ -619,12 +603,12 @@ func copyPathRecursive(ctx context.Context, src, dst string, info os.FileInfo, b
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		childSrc := filepath.Join(src, de.Name())
-		childDst := filepath.Join(dst, de.Name())
-		childInfo, err := os.Lstat(childSrc)
+		childInfo, err := de.Info()
 		if err != nil {
 			return err
 		}
+		childSrc := filepath.Join(src, de.Name())
+		childDst := filepath.Join(dst, de.Name())
 		if err := copyPathRecursive(ctx, childSrc, childDst, childInfo, buf, rep); err != nil {
 			return err
 		}

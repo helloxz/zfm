@@ -66,6 +66,15 @@ type marqueeState struct {
 	baseSel      map[string]struct{}
 	autoScrollAt time.Time
 	lastScrollY  float32
+
+	// 命中区间缓存：拖动指针每次微动 1px 但命中行列未变时跳过全量选区重建。
+	hasLastHit bool
+	lastHitVer uint64
+	lastHitHas bool
+	lastRowLo  int
+	lastRowHi  int
+	lastColLo  int
+	lastColHi  int
 }
 
 func (m *marqueeState) active() bool {
@@ -83,7 +92,10 @@ func (m *marqueeState) reset() {
 	m.curY = 0
 	m.autoScrollAt = time.Time{}
 	m.lastScrollY = 0
-	if len(m.baseSel) > 0 {
+	m.hasLastHit = false
+	if len(m.baseSel) > 64 {
+		m.baseSel = nil
+	} else if len(m.baseSel) > 0 {
 		clear(m.baseSel)
 	}
 }
@@ -109,6 +121,7 @@ func (m *marqueeState) begin(kind marqueeViewKind, x, contentY, curY float32, mo
 	m.curY = curY
 	m.autoScrollAt = time.Time{}
 	m.lastScrollY = contentY - curY
+	m.hasLastHit = false
 
 	if len(m.baseSel) > 0 {
 		clear(m.baseSel)
@@ -226,6 +239,7 @@ func applyGridMarqueeSelection(pane *core.PaneState, pv *paneViewState, gap floa
 	entries := pane.Visible
 	if len(entries) == 0 {
 		pv.selection.Clear()
+		pv.markSelectionDirty()
 		pane.SelectedRow = -1
 		return
 	}
@@ -240,6 +254,22 @@ func applyGridMarqueeSelection(pane *core.PaneState, pv *paneViewState, gap floa
 	minY, maxY := min(m.startContentY, curContentY), max(m.startContentY, curContentY)
 
 	rowLo, rowHi, colLo, colHi, hasHits := geom.hitRange(len(entries), minX, maxX, minY, maxY)
+	if m.hasLastHit &&
+		m.lastHitVer == pane.Version &&
+		m.lastHitHas == hasHits &&
+		m.lastRowLo == rowLo &&
+		m.lastRowHi == rowHi &&
+		m.lastColLo == colLo &&
+		m.lastColHi == colHi {
+		return
+	}
+	m.hasLastHit = true
+	m.lastHitVer = pane.Version
+	m.lastHitHas = hasHits
+	m.lastRowLo = rowLo
+	m.lastRowHi = rowHi
+	m.lastColLo = colLo
+	m.lastColHi = colHi
 	applyMarqueeHits(pane, pv, m, entries, func(emit func(idx int)) {
 		if !hasHits {
 			return
@@ -290,6 +320,7 @@ func applyListMarqueeSelection(pane *core.PaneState, pv *paneViewState) {
 	entries := pane.Visible
 	if len(entries) == 0 {
 		pv.selection.Clear()
+		pv.markSelectionDirty()
 		pane.SelectedRow = -1
 		return
 	}
@@ -301,6 +332,20 @@ func applyListMarqueeSelection(pane *core.PaneState, pv *paneViewState) {
 		minY = bodyTop
 	}
 	rowLo, rowHi, hasHits := listMarqueeHitRange(len(entries), bodyTop, listRowHeight, minY, maxY)
+	if m.hasLastHit &&
+		m.lastHitVer == pane.Version &&
+		m.lastHitHas == hasHits &&
+		m.lastRowLo == rowLo &&
+		m.lastRowHi == rowHi {
+		return
+	}
+	m.hasLastHit = true
+	m.lastHitVer = pane.Version
+	m.lastHitHas = hasHits
+	m.lastRowLo = rowLo
+	m.lastRowHi = rowHi
+	m.lastColLo = 0
+	m.lastColHi = 0
 	applyMarqueeHits(pane, pv, m, entries, func(emit func(idx int)) {
 		if !hasHits {
 			return
@@ -314,6 +359,7 @@ func applyListMarqueeSelection(pane *core.PaneState, pv *paneViewState) {
 // applyMarqueeHits 统一按替换 / Cmd 反选 / Shift 并集语义将命中条目写入 pv.selection 与 pane.SelectedRow。
 func applyMarqueeHits(pane *core.PaneState, pv *paneViewState, m *marqueeState, entries []fsops.Entry, visitHits func(emit func(idx int))) {
 	pv.selection.Clear()
+	pv.markSelectionDirty()
 	lastIdx := -1
 
 	switch m.combine {

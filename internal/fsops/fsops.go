@@ -269,16 +269,22 @@ type Subdir struct {
 // CollectSubdirs 从已读取的目录条目中提取直属子目录并按名称（不区分大小写）排序。
 // 在后台目录扫描完成时调用一次，之后渲染帧与输入时只做内存前缀过滤，零磁盘访问。
 func CollectSubdirs(entries []Entry) []Subdir {
-	if len(entries) == 0 {
+	count := 0
+	for i := range entries {
+		if entries[i].IsDir {
+			count++
+		}
+	}
+	if count == 0 {
 		return nil
 	}
-	// 目录实为少数时按四分之一预留容量，避免大文件目录下过度分配
-	out := make([]Subdir, 0, len(entries)/4+1)
-	for _, e := range entries {
-		if !e.IsDir {
+	// 先精确计数再分配，避免大纯文件目录（0 子目录）在 PaneState.Subdirs 上长期滞留大块空容量。
+	out := make([]Subdir, 0, count)
+	for i := range entries {
+		if !entries[i].IsDir {
 			continue
 		}
-		out = append(out, Subdir{Name: e.Name, NameLower: e.NameLower, Hidden: e.Hidden})
+		out = append(out, Subdir{Name: entries[i].Name, NameLower: entries[i].NameLower, Hidden: entries[i].Hidden})
 	}
 	slices.SortFunc(out, func(a, b Subdir) int {
 		return cmp.Compare(a.NameLower, b.NameLower)

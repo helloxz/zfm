@@ -1115,6 +1115,7 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 		p.SearchQuery = ""
 		p.Entries = nil
 		p.Visible = nil
+		p.Subdirs = nil
 		p.SelectedRow = -1
 		p.NavVersion++
 	}
@@ -1135,6 +1136,7 @@ func (s *AppState) BackCurrent() bool {
 	p.SearchQuery = ""
 	p.Entries = nil
 	p.Visible = nil
+	p.Subdirs = nil
 	p.PendingSelectPaths = nil
 	p.SelectSyncPaths = nil
 	p.EditingPath = false
@@ -1161,6 +1163,7 @@ func (s *AppState) ForwardCurrent() bool {
 	p.SearchQuery = ""
 	p.Entries = nil
 	p.Visible = nil
+	p.Subdirs = nil
 	p.PendingSelectPaths = nil
 	p.SelectSyncPaths = nil
 	p.EditingPath = false
@@ -1484,6 +1487,11 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		p.cancelSilent()
 		p.cancelSilent = nil
 	}
+	if p.filterTimer != nil {
+		p.filterTimer.Stop()
+		p.filterTimer = nil
+	}
+	p.filterSeq++
 	p.silentLoading = false
 	p.silentRescan = false
 	p.deferredSilent = nil
@@ -1639,6 +1647,7 @@ func (s *AppState) DrainAsync() bool {
 		if res.err != nil {
 			p.Entries = nil
 			p.Visible = nil
+			p.Subdirs = nil
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = os.IsPermission(res.err) || errors.Is(res.err, os.ErrPermission)

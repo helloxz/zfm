@@ -174,18 +174,42 @@ func (w *DirWatcher) loop() {
 	}
 }
 
-// readEvents 把内核队列里的事件全部读完（非阻塞读到 EAGAIN），并逐条回调。
+// readEvents 把内核队列里的事件全部读完（非阻塞读到 EAGAIN），按目录合并后统一回调，
+// 避免高频写入时单次 16KB 读出数百条事件导致重复重建防抖定时器。
 // 返回 false 表示 inotify 实例已不可用，调用方应结束监听循环。
 func (w *DirWatcher) readEvents(buf []byte, pathToWD map[string]int, wdToPath map[int]string) bool {
+	var batch map[string]bool
+	record := func(dir string, removed bool) {
+		if w.onEvent == nil || dir == "" {
+			return
+		}
+		if batch == nil {
+			batch = make(map[string]bool, 2)
+		}
+		if removed {
+			batch[dir] = true
+		} else if _, exists := batch[dir]; !exists {
+			batch[dir] = false
+		}
+	}
+	flush := func() {
+		for dir, removed := range batch {
+			w.onEvent(DirWatchEvent{Dir: dir, Removed: removed})
+		}
+	}
+
 	for {
 		n, err := unix.Read(w.inotifyFD, buf)
 		if err != nil {
 			if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
+				flush()
 				return true
 			}
+			flush()
 			return false
 		}
 		if n <= 0 {
+			flush()
 			return true
 		}
 		for offset := 0; offset+unix.SizeofInotifyEvent <= n; {
@@ -195,9 +219,7 @@ func (w *DirWatcher) readEvents(buf []byte, pathToWD map[string]int, wdToPath ma
 			// 内核队列溢出：无法得知具体变了哪些目录，只能让全部可见目录各刷新一次。
 			if raw.Mask&unix.IN_Q_OVERFLOW != 0 {
 				for _, dir := range wdToPath {
-					if w.onEvent != nil {
-						w.onEvent(DirWatchEvent{Dir: dir})
-					}
+					record(dir, false)
 				}
 				continue
 			}
@@ -216,9 +238,7 @@ func (w *DirWatcher) readEvents(buf []byte, pathToWD map[string]int, wdToPath ma
 				}
 				w.dropDesired(dir)
 			}
-			if w.onEvent != nil {
-				w.onEvent(DirWatchEvent{Dir: dir, Removed: removed})
-			}
+			record(dir, removed)
 		}
 	}
 }

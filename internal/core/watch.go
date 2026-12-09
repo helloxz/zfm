@@ -59,6 +59,7 @@ type watchTimerState struct {
 	firstEventAt time.Time
 	timer        *time.Timer
 	removed      bool
+	gen          uint64
 }
 
 type watchRefreshEvent struct {
@@ -142,9 +143,7 @@ func (s *AppState) holdWatchDir(dir string) {
 		if st.timer != nil {
 			st.timer.Stop()
 		}
-		st.timer = nil
-		st.firstEventAt = time.Time{}
-		st.removed = false
+		delete(s.watchTimers, clean)
 	}
 }
 
@@ -204,6 +203,15 @@ func (s *AppState) syncWatchedDirs() {
 			}
 		}
 	}
+	// 停止并清理已离开目录的挂起防抖定时器，防止旧目录定时器继续唤醒 UI 或导致 map 持续增长。
+	for dir, st := range s.watchTimers {
+		if _, keep := s.watchDirSizes[dir]; !keep {
+			if st.timer != nil {
+				st.timer.Stop()
+			}
+			delete(s.watchTimers, dir)
+		}
+	}
 	s.watchMu.Unlock()
 
 	if w != nil {
@@ -236,6 +244,12 @@ func (s *AppState) handleDirWatchEvent(ev platform.DirWatchEvent) {
 
 	s.watchMu.Lock()
 	if s.dirWatcher == nil {
+		s.watchMu.Unlock()
+		return
+	}
+	// 永久删除持有该目录期间跳过普通写入事件的定时器重建与 UI 唤醒，待删除结束后统一校准；
+	// 若目录自身被移除（ev.Removed）则仍正常放行以便及时回退父目录。
+	if !ev.Removed && s.watchHolds[dir] > 0 {
 		s.watchMu.Unlock()
 		return
 	}
@@ -286,26 +300,28 @@ func (s *AppState) handleDirWatchEvent(ev platform.DirWatchEvent) {
 	if st.timer != nil {
 		st.timer.Stop()
 	}
+	st.gen++
+	gen := st.gen
 	st.timer = time.AfterFunc(delay, func() {
-		s.fireWatchRefresh(dir)
+		s.fireWatchRefresh(dir, gen)
 	})
 	s.watchMu.Unlock()
 }
 
-func (s *AppState) fireWatchRefresh(dir string) {
+func (s *AppState) fireWatchRefresh(dir string, gen uint64) {
 	s.watchMu.Lock()
 	if s.dirWatcher == nil {
 		s.watchMu.Unlock()
 		return
 	}
 	st := s.watchTimers[dir]
-	removed := false
-	if st != nil {
-		removed = st.removed
-		st.firstEventAt = time.Time{}
-		st.removed = false
-		st.timer = nil
+	if st == nil || st.gen != gen {
+		// 已被新事件覆盖或离开目录时主动取消，跳过本次过期回调
+		s.watchMu.Unlock()
+		return
 	}
+	removed := st.removed
+	delete(s.watchTimers, dir)
 	s.watchMu.Unlock()
 
 	s.asyncMu.Lock()
@@ -474,6 +490,7 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 			}
 			p.Entries = nil
 			p.Visible = nil
+			p.Subdirs = nil
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = false
@@ -488,6 +505,7 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 			}
 			p.Entries = nil
 			p.Visible = nil
+			p.Subdirs = nil
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = isPerm

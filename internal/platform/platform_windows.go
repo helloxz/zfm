@@ -64,13 +64,14 @@ func listVolumesPlatform() []Volume {
 
 // volumeDisplayName 生成盘符的友好展示名（与资源管理器一致，如「本地磁盘 (C:)」「数据 (D:)」）。
 // 优先走 Shell 的 SHGFI_DISPLAYNAME（自带本地化与卷标），失败时回退「卷标 (C:)」，最后回退「C:」。
-// 网络盘与光驱跳过 Shell 调用，避免断线共享或空光驱在启动枚举时长时间阻塞。
+// 网络盘与光驱跳过 Shell 与卷标查询，避免断线共享或空光驱在启动枚举时长时间阻塞。
 func volumeDisplayName(root string, letter byte) string {
 	dt := driveTypeOf(root)
-	if dt != driveRemote && dt != driveCDROM {
-		if name := volumeShellDisplayName(root); name != "" {
-			return name
-		}
+	if dt == driveRemote || dt == driveCDROM {
+		return fmt.Sprintf("%c:", letter)
+	}
+	if name := volumeShellDisplayName(root); name != "" {
+		return name
 	}
 	if label := volumeLabel(root); label != "" {
 		return fmt.Sprintf("%s (%c:)", label, letter)

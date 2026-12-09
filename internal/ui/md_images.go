@@ -59,6 +59,10 @@ const (
 	mdPreviewHTTPTimeout = 15 * time.Second
 	// mdPreviewDownloadSlots 限制同时下载的网络图片数量。
 	mdPreviewDownloadSlots = 4
+	// mdPreviewDecodeSlots 限制同时执行光栅原图解码的并发数（与缩略图慢通道一致为 1）：
+	// ui.DecodeBitmapScaled 会先整图解压再缩小，串行解码可避免多张高分辨率本地图或缓存命中图
+	// 同时驻留 Go 堆导致瞬时峰值内存飙升，且每张解完即触发重绘逐张呈现。
+	mdPreviewDecodeSlots = 1
 	// mdPreviewUserAgent 标识请求来源，便于图床统计与限流。
 	mdPreviewUserAgent = "zfm-markdown-preview/1.0"
 )
@@ -97,9 +101,10 @@ type mdImageMeta struct {
 type mdImageLoader struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
-	baseDir  string // Markdown 文件所在目录，相对图片路径基于它解析
-	cacheDir string // 网络图片磁盘缓存目录；为空则不落盘
-	sem      chan struct{}
+	baseDir   string // Markdown 文件所在目录，相对图片路径基于它解析
+	cacheDir  string // 网络图片磁盘缓存目录；为空则不落盘
+	sem       chan struct{}
+	decodeSem chan struct{}
 
 	mu      sync.Mutex
 	closed  bool
@@ -114,11 +119,12 @@ type mdImageLoader struct {
 func newMDImageLoader(parent context.Context, baseDir, cacheDir string) *mdImageLoader {
 	ctx, cancel := context.WithCancel(parent)
 	l := &mdImageLoader{
-		ctx:      ctx,
-		cancel:   cancel,
-		baseDir:  baseDir,
-		cacheDir: cacheDir,
-		sem:      make(chan struct{}, mdPreviewDownloadSlots),
+		ctx:       ctx,
+		cancel:    cancel,
+		baseDir:   baseDir,
+		cacheDir:  cacheDir,
+		sem:       make(chan struct{}, mdPreviewDownloadSlots),
+		decodeSem: make(chan struct{}, mdPreviewDecodeSlots),
 	}
 	l.startCachePrune()
 	return l
@@ -230,6 +236,12 @@ func (l *mdImageLoader) decodeRaster(data []byte, cfg image.Config) (ui.ImageSou
 			return nil, errMDImageBudget
 		}
 	}
+
+	if err := l.acquireDecode(); err != nil {
+		l.unreserve(bytesNeeded)
+		return nil, err
+	}
+	defer l.releaseDecode()
 
 	bmp, err := ui.DecodeBitmapScaled(data, side)
 	if err != nil {
@@ -450,6 +462,28 @@ func (l *mdImageLoader) acquire() error {
 }
 
 func (l *mdImageLoader) release() { <-l.sem }
+
+func (l *mdImageLoader) acquireDecode() error {
+	if l.decodeSem == nil {
+		return l.ctx.Err()
+	}
+	select {
+	case l.decodeSem <- struct{}{}:
+		if err := l.ctx.Err(); err != nil {
+			<-l.decodeSem
+			return err
+		}
+		return nil
+	case <-l.ctx.Done():
+		return l.ctx.Err()
+	}
+}
+
+func (l *mdImageLoader) releaseDecode() {
+	if l.decodeSem != nil {
+		<-l.decodeSem
+	}
+}
 
 // download 下载一张网络图片；返回 (nil, meta, nil) 表示 304 未修改。
 func (l *mdImageLoader) download(raw string, meta mdImageMeta) ([]byte, mdImageMeta, error) {

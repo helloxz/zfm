@@ -77,18 +77,19 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		if row >= 0 && row < len(entries) && !pv.selection.Has(entries[row].Path) {
 			pv.selection.Clear()
 			pv.selection.Add(entries[row].Path)
+			pv.markSelectionDirty()
 			pane.SelectedRow = row
 		}
 		v.buildEntryMenu(m, pane, pv, row)
 	}
 
-	// 多选超过 1 项时复用缓冲一次收集有序路径，单项拖拽走值字段避免每个表格单元堆分配
+	// 仅在无头测试（disableNativeDrag）时预收集多选拖拽路径；生产环境改由 DragDataFrom 起拖瞬间惰性收集，避免大目录每帧 O(N) 扫描。
 	var multiDragPaths []string
-	if !pane.IsVirtualTrash() && pane.RenamingPath == "" && pv.selection.Len() > 1 {
+	if v.disableNativeDrag && !pane.IsVirtualTrash() && pane.RenamingPath == "" && pv.selection.Len() > 1 {
 		pv.dragPathsBuf = pv.dragPathsBuf[:0]
-		for _, e := range entries {
-			if pv.selection.Has(e.Path) {
-				pv.dragPathsBuf = append(pv.dragPathsBuf, e.Path)
+		for i := range entries {
+			if pv.selection.Has(entries[i].Path) {
+				pv.dragPathsBuf = append(pv.dragPathsBuf, entries[i].Path)
 			}
 		}
 		if len(pv.dragPathsBuf) > 1 {
@@ -238,17 +239,7 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		// 非回收站且非重命名态：每个单元格挂接原生跨应用拖出与点选/多选/双击交互；
 		// 文件名列直接复用元素快照作为拖拽预览，其余元信息列使用缓存的文件卡片图标避免只截出日期或大小文字。
 		if !pane.IsVirtualTrash() && pane.RenamingPath == "" {
-			payload := fileDragPayload{
-				SourcePaneID: pane.ID,
-				SourceDir:    pane.Path,
-				SourceVolKey: pane.VolumeKey,
-			}
-			if multiDragPaths != nil && pv.selection.Has(entry.Path) {
-				payload.Paths = multiDragPaths
-			} else {
-				payload.SinglePath = entry.Path
-			}
-			v.attachFileDragSource(cellEl, payload, cols[col].ID != colIDName)
+			v.attachFileDragSource(cellEl, pane, pv, entry.Path, multiDragPaths, cols[col].ID != colIDName)
 			v.bindEntryPointerInteractions(c, cellEl, pane, pv, slotIdx, row, entry, isSplit, isActive, true)
 		}
 
@@ -312,6 +303,7 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 							applyListMarqueeSelection(pane, pv)
 						} else if combine == marqueeReplace {
 							pv.selection.Clear()
+							pv.markSelectionDirty()
 							pane.SelectedRow = -1
 							v.focusWorkspace = true
 						}
@@ -326,6 +318,9 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		v.buildBackgroundMenu(m)
 	})
 	pv.listRect = tbl.Bounds()
+	if tbl.Changed() {
+		pv.markSelectionDirty()
+	}
 	if pv.dragHoverFolderPath != nextOtherColHoverFolder {
 		pv.dragHoverFolderPath = nextOtherColHoverFolder
 		c.Invalidate()

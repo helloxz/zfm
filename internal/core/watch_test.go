@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"zfm/internal/fsops"
+	"zfm/internal/platform"
 )
 
 func fastWatchPolicy() watchPolicy {
@@ -254,5 +255,59 @@ func TestDirWatchAutoRefreshSingleSplitAndDeletedFallback(t *testing.T) {
 	toasts := s.DrainToasts()
 	if len(toasts) == 0 {
 		t.Fatalf("expected fallback toast when active directory is deleted externally")
+	}
+}
+
+// TestWatchTimersCleanedOnNavigateAndSkippedWhileHeld 验证离开目录时旧防抖定时器被清理，
+// 且永久删除持有目录期间普通写入事件不再创建无意义的防抖定时器。
+func TestWatchTimersCleanedOnNavigateAndSkippedWhileHeld(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	s := NewAppStateWithPath(dirA)
+	s.watchPolicy = watchPolicy{
+		largeDirThreshold: 5000,
+		debounceFocused:   time.Hour,
+		throttleFocused:   time.Hour,
+		debounceUnfocused: time.Hour,
+		throttleUnfocused: time.Hour,
+		debounceLarge:     time.Hour,
+		throttleLarge:     time.Hour,
+		debounceRemoved:   time.Hour,
+	}
+	s.WaitAllAsync()
+
+	if err := s.StartDirWatch(); err != nil {
+		t.Fatalf("StartDirWatch: %v", err)
+	}
+	defer s.Close()
+
+	// 1. 持有目录期间普通写入事件不创建定时器
+	s.holdWatchDir(dirA)
+	s.handleDirWatchEvent(platform.DirWatchEvent{Dir: dirA, Removed: false})
+	s.watchMu.Lock()
+	heldTimers := len(s.watchTimers)
+	s.watchMu.Unlock()
+	if heldTimers != 0 {
+		t.Fatalf("expected no watch timer created while dir held, got %d", heldTimers)
+	}
+	s.releaseWatchDir(dirA)
+
+	// 2. 释放持有后产生待触发定时器，导航离开 dirA 时应立即停止并从 watchTimers 清理
+	s.handleDirWatchEvent(platform.DirWatchEvent{Dir: dirA, Removed: false})
+	s.watchMu.Lock()
+	beforeNav := len(s.watchTimers)
+	s.watchMu.Unlock()
+	if beforeNav != 1 {
+		t.Fatalf("expected 1 pending watch timer before navigation, got %d", beforeNav)
+	}
+
+	s.NavigateCurrent(dirB)
+	s.WaitAllAsync()
+	s.watchMu.Lock()
+	afterNav := len(s.watchTimers)
+	s.watchMu.Unlock()
+	if afterNav != 0 {
+		t.Fatalf("expected stale watch timers cleared after navigating away, got %d", afterNav)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
@@ -759,5 +760,56 @@ func TestDisplayNameUsesVolumeNameForRoot(t *testing.T) {
 	}
 	if got := NewPaneState(3, filepath.Join(root, "Users")).DisplayName(); got != "Users" {
 		t.Fatalf("nested DisplayName = %q, want Users", got)
+	}
+}
+
+// TestNavigateCancelsDebouncedFilterAndClearsSubdirs 验证在大目录输入防抖过滤后立即切目录时，
+// 过期防抖定时器会被取消且不会覆盖新目录的可视列表，同时旧 Subdirs 也被清空。
+func TestNavigateCancelsDebouncedFilterAndClearsSubdirs(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirB, "fresh.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(dirA)
+	s.WaitAllAsync()
+
+	pane := s.ActivePane()
+	// 注入 >2000 个合成条目以触发 SetSearchQuery 的 80ms 后台防抖路径
+	const n = 2100
+	entries := make([]fsops.Entry, n)
+	for i := range n {
+		name := fmt.Sprintf("old_%04d.txt", i)
+		entries[i] = fsops.Entry{
+			Name:      name,
+			NameLower: name,
+			Path:      filepath.Join(dirA, name),
+			Kind:      fsops.KindText,
+		}
+	}
+	pane.Entries = entries
+	pane.Visible = entries
+	pane.Subdirs = []fsops.Subdir{{Name: "stale_sub", NameLower: "stale_sub"}}
+
+	s.SetSearchQuery("old_0001")
+	if pane.filterTimer == nil {
+		t.Fatalf("expected debounced filterTimer scheduled for >2000 entries")
+	}
+
+	// 立即切到 dirB：应停掉 filterTimer、清空 Subdirs，且 120ms 后不会被旧防抖结果覆盖
+	s.NavigateCurrent(dirB)
+	if pane.filterTimer != nil {
+		t.Fatalf("expected filterTimer canceled on navigation")
+	}
+	if pane.Subdirs != nil {
+		t.Fatalf("expected stale Subdirs cleared on navigation")
+	}
+	s.WaitAllAsync()
+	time.Sleep(120 * time.Millisecond)
+	s.DrainAsync()
+
+	if len(pane.Visible) != 1 || pane.Visible[0].Name != "fresh.txt" {
+		t.Fatalf("expected new directory Visible intact after stale filter window, got %+v", pane.Visible)
 	}
 }

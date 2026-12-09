@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 
@@ -191,17 +190,30 @@ func fallbackDragPreviewImage() image.Image {
 	return fallbackDragPreviewImg
 }
 
-// attachFileDragSource 为文件行单元格或网格卡片绑定拖拽源：
-//   - 生产环境通过 DragDataFrom 在起拖瞬间惰性生成 transfer.FileData，同时支持拖出到浏览器/访达/外部应用与本应用内跨栏/子文件夹投放；
-//   - 无头单测（disableNativeDrag=true）回退到纯窗口内 Drag(payload)，便于 ui.Tester 驱动 Press/Move/Release 回归验证。
-func (v *AppView) attachFileDragSource(elem ui.Element, payload fileDragPayload, useFallbackPreview bool) {
-	if v.disableNativeDrag {
-		elem.Drag(payload)
-		return
+// collectOrderedSelectedPaths 在真正起拖瞬间按目录展示顺序收集当前多选路径；
+// 若目标项不在多选集中或仅单选，直接返回单项切片，避免渲染帧每帧扫描整目录。
+func collectOrderedSelectedPaths(entries []fsops.Entry, sel *ui.Selection[string], fallbackPath string) []string {
+	if sel != nil && sel.Len() > 1 && sel.Has(fallbackPath) {
+		paths := make([]string, 0, sel.Len())
+		for i := range entries {
+			if sel.Has(entries[i].Path) {
+				paths = append(paths, entries[i].Path)
+			}
+		}
+		if len(paths) > 0 {
+			return paths
+		}
 	}
-	opts := transfer.DragOptions{
-		Operations: transfer.Copy | transfer.Move,
-		Done: func(res transfer.Result) {
+	if fallbackPath == "" {
+		return nil
+	}
+	return []string{fallbackPath}
+}
+
+// nativeDragDoneHandler 返回复用的原生拖拽结束回调，避免在每个可见单元格每帧分配 Done 闭包。
+func (v *AppView) nativeDragDoneHandler() func(transfer.Result) {
+	if v.onNativeDragDone == nil {
+		v.onNativeDragDone = func(res transfer.Result) {
 			// 注意：macOS AppKit 与 Windows OLE 均在 DropData 渲染帧之前同步调用 Done。
 			// 因此此处只记录结束状态，延迟到下一渲染帧工作区消费完 DropData 后再统一清理。
 			v.nativeDragEnded = true
@@ -210,21 +222,50 @@ func (v *AppView) attachFileDragSource(elem ui.Element, payload fileDragPayload,
 			} else {
 				v.nativeDragEndedOp = transfer.None
 			}
-		},
+		}
+	}
+	return v.onNativeDragDone
+}
+
+// attachFileDragSource 为文件行单元格或网格卡片绑定拖拽源：
+//   - 生产环境通过 DragDataFrom 在起拖瞬间惰性收集多选路径并生成 transfer.FileData，
+//     渲染帧零全目录遍历，同时支持拖出到外部应用与本应用内跨栏/子文件夹投放；
+//   - 无头单测（disableNativeDrag=true）回退到纯窗口内 Drag(payload)，便于 ui.Tester 驱动 Press/Move/Release 回归验证。
+func (v *AppView) attachFileDragSource(elem ui.Element, pane *core.PaneState, pv *paneViewState, entryPath string, multiDragPaths []string, useFallbackPreview bool) {
+	if v.disableNativeDrag {
+		payload := fileDragPayload{
+			SourcePaneID: pane.ID,
+			SourceDir:    pane.Path,
+			SourceVolKey: pane.VolumeKey,
+		}
+		if multiDragPaths != nil && pv.selection.Has(entryPath) {
+			payload.Paths = multiDragPaths
+		} else {
+			payload.SinglePath = entryPath
+		}
+		elem.Drag(payload)
+		return
+	}
+	opts := transfer.DragOptions{
+		Operations: transfer.Copy | transfer.Move,
+		Done:       v.nativeDragDoneHandler(),
 	}
 	if useFallbackPreview {
 		opts.Preview = fallbackDragPreviewImage()
 		opts.Hotspot = image.Pt(18, 18)
 	}
 	elem.DragDataFrom(func() transfer.Data {
-		paths := slices.Clone(payload.paths())
+		paths := collectOrderedSelectedPaths(pane.Visible, &pv.selection, entryPath)
 		data, err := buildFileDragData(paths)
 		if err != nil || len(data.Formats()) == 0 {
 			return transfer.Data{}
 		}
-		snap := payload
-		snap.SinglePath = ""
-		snap.Paths = paths
+		snap := fileDragPayload{
+			SourcePaneID: pane.ID,
+			SourceDir:    pane.Path,
+			SourceVolKey: pane.VolumeKey,
+			Paths:        paths,
+		}
 		v.activeNativeDrag = &snap
 		v.nativeDragEnded = false
 		v.nativeDragEndedOp = transfer.None
@@ -264,19 +305,22 @@ func (v *AppView) bindDirDropTarget(c *ui.Context, elem ui.Element, pane *core.P
 	}
 	over := false
 
-	// 1. 窗口内 Go 值拖拽（供 disableNativeDrag 无头测试驱动）
-	if payload, ok := ui.DragOver[fileDragPayload](elem); ok && canDropIntoDir(payload, destDir) {
-		over = true
-		v.activeDropHint = dropHint{
-			Active:   true,
-			DestName: destName,
-			Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
-			SameVol:  isSameVolume(payload.SourceVolKey, pane.VolumeKey),
+	// 1. 窗口内 Go 值拖拽（仅在 disableNativeDrag 无头测试模式启用；生产环境全程走原生 transfer.FileList，
+	//    跳过可避免每帧在所有可见文件夹单元格上重复注册泛型 DragOver/Drop 分配）。
+	if v.disableNativeDrag {
+		if payload, ok := ui.DragOver[fileDragPayload](elem); ok && canDropIntoDir(payload, destDir) {
+			over = true
+			v.activeDropHint = dropHint{
+				Active:   true,
+				DestName: destName,
+				Move:     dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers()),
+				SameVol:  isSameVolume(payload.SourceVolKey, pane.VolumeKey),
+			}
 		}
-	}
-	if payload, ok := ui.Drop[fileDragPayload](elem); ok && canDropIntoDir(payload, destDir) {
-		move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
-		v.state.DropTransfer(payload.paths(), destPaneID, destDir, move)
+		if payload, ok := ui.Drop[fileDragPayload](elem); ok && canDropIntoDir(payload, destDir) {
+			move := dragShouldMove(payload.SourceVolKey, pane.VolumeKey, c.Modifiers())
+			v.state.DropTransfer(payload.paths(), destPaneID, destDir, move)
+		}
 	}
 
 	// 2. 系统原生数据拖拽（本窗口发起的原生拖出回落 + 外部应用拖入）
@@ -377,6 +421,7 @@ func (v *AppView) bindEntryPointerInteractions(c *ui.Context, elem ui.Element, p
 			pv.selection.Add(entry.Path)
 			pane.SelectedRow = idx
 		}
+		pv.markSelectionDirty()
 		if isList {
 			pv.table.FocusWith(ui.FocusOptions{PreventScroll: true}, c)
 		} else {
@@ -394,6 +439,7 @@ func (v *AppView) bindEntryPointerInteractions(c *ui.Context, elem ui.Element, p
 			if !pv.selection.Has(entry.Path) {
 				pv.selection.Clear()
 				pv.selection.Add(entry.Path)
+				pv.markSelectionDirty()
 				pane.SelectedRow = idx
 				v.focusWorkspace = true
 			}

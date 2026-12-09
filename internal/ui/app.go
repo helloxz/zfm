@@ -77,6 +77,25 @@ type paneViewState struct {
 	// 拖拽投放悬停的文件夹路径（用于列表多列整行联动高亮）与网格多选拖拽复用路径缓冲。
 	dragHoverFolderPath string
 	dragPathsBuf        []string
+
+	// 大选区状态栏统计缓存（>64 项时生效）：避免 Cmd+A 全选大目录后每帧遍历整个选中集。
+	selStatsValid   bool
+	selStatsDirty   bool
+	selStatsVersion uint64
+	selStatsRawLen  int
+	selStatsCount   int
+	selStatsBytes   int64
+}
+
+const (
+	// selStatsCacheThreshold 超过该选区数量时启用状态栏选中统计缓存，小选区直接 O(k) 计算保证零误差。
+	selStatsCacheThreshold = 64
+	// largeMapResetThreshold 切目录时超过该规模的 map 直接重建以释放底层哈希桶，防止大目录内存长期常驻。
+	largeMapResetThreshold = 512
+)
+
+func (pv *paneViewState) markSelectionDirty() {
+	pv.selStatsDirty = true
 }
 
 // listBodyTop 返回详细列表第 0 行顶部相对于 Table 容器左上角的 Y 偏移（自动扣除表头与分割线高度）。
@@ -88,9 +107,23 @@ func (pv *paneViewState) listBodyTop() float32 {
 }
 
 // selectedStats 在 O(已选数量) 内计算当前可视列表中被选中条目的数量与文件总字节数。
+// 大选区（>64 项）在目录版本与选中集合未变化时直接命中缓存，避免全选万级目录后每帧重复遍历。
 func (pv *paneViewState) selectedStats(pane *core.PaneState) (count int, totalBytes int64) {
-	if pane == nil || pv.selection.Len() == 0 {
+	if pane == nil {
 		return 0, 0
+	}
+	selLen := pv.selection.Len()
+	if selLen == 0 {
+		pv.selStatsValid = false
+		pv.selStatsDirty = false
+		return 0, 0
+	}
+	if selLen > selStatsCacheThreshold &&
+		pv.selStatsValid &&
+		!pv.selStatsDirty &&
+		pv.selStatsVersion == pane.Version &&
+		pv.selStatsRawLen == selLen {
+		return pv.selStatsCount, pv.selStatsBytes
 	}
 	if pv.lastVersion != pane.Version || pv.entryIndex == nil {
 		pv.rebuildIndex(pane)
@@ -105,6 +138,17 @@ func (pv *paneViewState) selectedStats(pane *core.PaneState) (count int, totalBy
 		if !e.IsDir {
 			totalBytes += e.Size
 		}
+	}
+	if selLen > selStatsCacheThreshold {
+		pv.selStatsValid = true
+		pv.selStatsDirty = false
+		pv.selStatsVersion = pane.Version
+		pv.selStatsRawLen = selLen
+		pv.selStatsCount = count
+		pv.selStatsBytes = totalBytes
+	} else {
+		pv.selStatsValid = false
+		pv.selStatsDirty = false
 	}
 	return count, totalBytes
 }
@@ -150,6 +194,7 @@ func (pv *paneViewState) prepareScrollForRender(pane *core.PaneState, mode core.
 				pane.SelectedRow = idx
 				pv.selection.Clear()
 				pv.selection.Add(pos.selectedPath)
+				pv.markSelectionDirty()
 			}
 		}
 
@@ -273,12 +318,13 @@ type AppView struct {
 	sidebarWidthDirty       bool               // 宽度变化后等待一次落盘提交
 	focusWorkspace          bool               // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
 	activeDropHint          dropHint           // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
-	activeNativeDrag        *fileDragPayload   // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
-	nativeDragEnded         bool               // 标记系统拖拽 Done 已触发（Done 早于消费 DropData 的渲染帧执行）
-	nativeDragEndedOp       transfer.Operation // Done 回调报告的最终原生操作结果
-	nativeDragDroppedInApp  bool               // 标记当前原生拖拽是否已在本应用内落盘，用于区分外部移动刷新
-	lastNativeDropSuggested transfer.Operation // 最近一帧原生拖拽悬停的修饰键建议（Option/Ctrl 复制、Cmd/Shift 移动）
-	disableNativeDrag       bool               // 仅用于无头测试器模拟窗口内 Press/Move/Release 拖拽，生产环境始终为 false
+	activeNativeDrag        *fileDragPayload     // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
+	nativeDragEnded         bool                 // 标记系统拖拽 Done 已触发（Done 早于消费 DropData 的渲染帧执行）
+	nativeDragEndedOp       transfer.Operation   // Done 回调报告的最终原生操作结果
+	nativeDragDroppedInApp  bool                 // 标记当前原生拖拽是否已在本应用内落盘，用于区分外部移动刷新
+	lastNativeDropSuggested transfer.Operation   // 最近一帧原生拖拽悬停的修饰键建议（Option/Ctrl 复制、Cmd/Shift 移动）
+	onNativeDragDone        func(transfer.Result) // 复用的原生拖拽结束回调，避免每个可见单元格每帧分配闭包
+	disableNativeDrag       bool                 // 仅用于无头测试器模拟窗口内 Press/Move/Release 拖拽，生产环境始终为 false
 	tabScroll               ui.ScrollState
 	lastActiveTabID         int
 	pendingTabMenu          tabMenuAction // 标签右键菜单的延迟操作，避免在 Tab 遍历渲染期间原地缩容
@@ -559,6 +605,7 @@ func (v *AppView) syncPendingSelections(tb *core.Tab) {
 			for _, targetPath := range p.SelectSyncPaths {
 				spv.selection.Add(targetPath)
 			}
+			spv.markSelectionDirty()
 			p.SelectSyncPaths = nil
 			spv.pendingRestorePath = ""
 			if p.SelectedRow >= 0 && p.SelectedRow < len(p.Visible) {
@@ -574,6 +621,7 @@ func (v *AppView) syncPendingSelections(tb *core.Tab) {
 			targetPath := p.Visible[p.SelectedRow].Path
 			spv.selection.Clear()
 			spv.selection.Add(targetPath)
+			spv.markSelectionDirty()
 			if v.state.ViewMode == core.ViewGrid {
 				spv.grid.ScrollIntoView(p.SelectedRow)
 			} else {
@@ -625,12 +673,26 @@ func (v *AppView) paneViewForSlot(pane *core.PaneState, slotIdx int) *paneViewSt
 		pv.grid = &slot.grid
 		pv.gridScroll = &slot.gridScroll
 	}
-	// 切换目录时清空旧目录的选中集合：若目标目录有历史滚动记忆则等待异步加载后恢复，否则回到顶部
+	// 切换目录时清空旧目录的选中集合：若目标目录有历史滚动记忆则等待异步加载后恢复，否则回到顶部。
+	// Go 的 clear(map) 不缩容底层哈希桶：访问过大目录后超过阈值直接重建，避免空桶数组在长生命周期 Tab 中常驻。
 	if pv.lastNavVersion != pane.NavVersion {
 		pv.lastNavVersion = pane.NavVersion
 		pv.marquee.reset()
-		pv.selection.Clear()
-		clear(pv.entryIndex)
+		if pv.selection.Len() > largeMapResetThreshold {
+			pv.selection = ui.Selection[string]{}
+		} else {
+			pv.selection.Clear()
+		}
+		pv.markSelectionDirty()
+		if len(pv.entryIndex) > largeMapResetThreshold {
+			pv.entryIndex = nil
+		} else {
+			clear(pv.entryIndex)
+		}
+		if cap(pv.dragPathsBuf) > 0 {
+			clear(pv.dragPathsBuf[:cap(pv.dragPathsBuf)])
+			pv.dragPathsBuf = nil
+		}
 		pv.activePath = ""
 		pv.hasSavedTabScroll = false
 
@@ -654,6 +716,9 @@ func (v *AppView) paneViewForSlot(pane *core.PaneState, slotIdx int) *paneViewSt
 			}
 			for _, path := range stale {
 				pv.selection.Remove(path)
+			}
+			if len(stale) > 0 {
+				pv.markSelectionDirty()
 			}
 		}
 	}

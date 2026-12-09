@@ -109,6 +109,71 @@ func TestLargeDir10kVirtualizationAndMemory(t *testing.T) {
 	}
 }
 
+// TestLargeDirSelectionStatsAndMapRelease 验证大选区状态栏统计缓存准确更新，
+// 且切换目录后会释放大 map（entryIndex/selection）与 dragPathsBuf 避免内存常驻。
+func TestLargeDirSelectionStatsAndMapRelease(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+
+	state := core.NewAppStateWithPath(dirA)
+	state.WaitAllAsync()
+	pane := state.ActivePane()
+	populateSynthetic10k(pane)
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.Frame()
+
+	pv := v.paneViewFor(pane)
+	// 模拟全选前 800 个条目（超过 selStatsCacheThreshold=64 和 largeMapResetThreshold=512）
+	var wantBytes int64
+	for i := range 800 {
+		e := pane.Visible[i]
+		pv.selection.Add(e.Path)
+		if !e.IsDir {
+			wantBytes += e.Size
+		}
+	}
+	pv.markSelectionDirty()
+	pv.dragPathsBuf = append(pv.dragPathsBuf, pane.Visible[0].Path, pane.Visible[1].Path)
+
+	gotCount, gotBytes := pv.selectedStats(pane)
+	if gotCount != 800 || gotBytes != wantBytes {
+		t.Fatalf("selectedStats first = (%d, %d), want (800, %d)", gotCount, gotBytes, wantBytes)
+	}
+	if !pv.selStatsValid || pv.selStatsDirty {
+		t.Fatalf("expected large selection stats cached")
+	}
+
+	// 命中缓存复算结果一致；修改选区并标记脏后立即重算
+	c2, b2 := pv.selectedStats(pane)
+	if c2 != gotCount || b2 != gotBytes {
+		t.Fatalf("selectedStats cached = (%d, %d), want (%d, %d)", c2, b2, gotCount, gotBytes)
+	}
+	removed := pane.Visible[799]
+	pv.selection.Remove(removed.Path)
+	pv.markSelectionDirty()
+	c3, b3 := pv.selectedStats(pane)
+	if c3 != 799 || b3 != wantBytes-removed.Size {
+		t.Fatalf("selectedStats after remove = (%d, %d), want (799, %d)", c3, b3, wantBytes-removed.Size)
+	}
+
+	// 切换到新目录后，大 entryIndex / selection 与 dragPathsBuf 均应释放重建
+	state.NavigateCurrent(dirB)
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if pv.selection.Len() != 0 {
+		t.Fatalf("expected selection cleared after navigation, got %d", pv.selection.Len())
+	}
+	if pv.entryIndex != nil && len(pv.entryIndex) != 0 {
+		t.Fatalf("expected entryIndex released after navigation, len=%d", len(pv.entryIndex))
+	}
+	if pv.dragPathsBuf != nil {
+		t.Fatalf("expected dragPathsBuf released after navigation, cap=%d", cap(pv.dragPathsBuf))
+	}
+}
+
 // BenchmarkAppViewFrame10k 基准测试万级文件目录下单帧 UI 渲染构建开销。
 func BenchmarkAppViewFrame10k(b *testing.B) {
 	state := core.NewAppStateWithPath(b.TempDir())

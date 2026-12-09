@@ -580,11 +580,13 @@ func (s *AppState) RequestPermanentDelete(paths []string) {
 func (s *AppState) resolveDisplayNames(paths []string) []string {
 	names := make([]string, len(paths))
 	p := s.ActivePane()
+	// 仅虚拟回收站（如 Windows 跨盘聚合回收站 $R* 还原原名）才存在展示名与 filepath.Base 不一致，
+	// 普通目录直接取基名，避免在万级大目录删单项时于主线程按全目录长度分配 map。
 	var nameMap map[string]string
-	if p != nil && len(p.Visible) > 0 {
+	if p != nil && p.IsVirtualTrash() && len(p.Visible) > 0 {
 		nameMap = make(map[string]string, len(p.Visible))
-		for _, e := range p.Visible {
-			nameMap[e.Path] = e.Name
+		for i := range p.Visible {
+			nameMap[p.Visible[i].Path] = p.Visible[i].Name
 		}
 	}
 	for i, target := range paths {
@@ -625,18 +627,23 @@ func (s *AppState) ConfirmPermanentDelete() {
 		paneID = p.ID
 		dir = p.Path
 	}
-	targets := slices.Clone(s.DeleteConfirmPaths)
-	names := slices.Clone(s.DeleteConfirmNames)
+	// CancelPermanentDelete 随后会把两字段置 nil，此处直接接管所有权避免多余切片克隆
+	targets := s.DeleteConfirmPaths
+	names := s.DeleteConfirmNames
 	lang := s.Lang
 	s.CancelPermanentDelete()
 
 	// 先登记任务快照再起协程：底栏胶囊在下一帧起即可感知删除正在进行，
 	// 永久删除不可恢复，必须避免「点了没反应」的错觉导致用户重复确认。
-	// 显示名与基名不同时（Windows 回收站 $R* 还原原名）优先用显示名，避免胶囊展示 $R 前缀乱码。
-	displayByBase := make(map[string]string, len(targets))
+	// 显示名与基名不同时（Windows 回收站 $R* 还原原名）才按需建立映射，普通目录零分配。
+	var displayByBase map[string]string
 	for i, target := range targets {
-		if i < len(names) && names[i] != "" && names[i] != filepath.Base(target) {
-			displayByBase[filepath.Base(target)] = names[i]
+		base := filepath.Base(target)
+		if i < len(names) && names[i] != "" && names[i] != base {
+			if displayByBase == nil {
+				displayByBase = make(map[string]string, len(targets))
+			}
+			displayByBase[base] = names[i]
 		}
 	}
 	displayName := filepath.Base(targets[0])
