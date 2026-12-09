@@ -287,10 +287,18 @@ type AppView struct {
 	lastAppProbeAt          time.Time
 	editorView              editorViewState
 	imageViewerView         imageViewerViewState
-	transferPopoverOpen     bool
-	transferPopoverScroll   ui.ScrollState
-	visibleTransfersBuf     []core.TransferTask
-	visibleDeletesBuf       []core.DeleteTask
+	// pendingMDPreview 记录通过空格快速预览打开、等待内容加载完成后自动进入
+	// Markdown 预览的路径（UI 瞬态，不落盘）；路径不匹配或弹窗关闭时立即清除。
+	pendingMDPreview string
+	// pendingSpacePreview 记录本帧空格触发的快速预览，延迟到下一帧开头执行：
+	// 若在渲染中直接打开弹窗，本帧仍会注册工作区空格快捷键，下一帧按键会被
+	// 路由回文件区而不是弹窗，导致图片查看器无法用空格关闭。
+	pendingSpacePreview   bool
+	pendingSpacePaneID    uint64
+	transferPopoverOpen   bool
+	transferPopoverScroll ui.ScrollState
+	visibleTransfersBuf   []core.TransferTask
+	visibleDeletesBuf     []core.DeleteTask
 	// takeOverConfirm 记录「接管访达打开」的首次确认是否展开（UI 瞬态，不落盘）。
 	takeOverConfirm bool
 	// 侧边栏收藏的行内重命名瞬态（不落盘，关闭即释放）。
@@ -455,6 +463,15 @@ func (v *AppView) View(c *ui.Context) {
 	tb := v.state.ActiveTab()
 	pane := v.state.ActivePane()
 	pv := v.paneViewFor(pane)
+
+	// 上一帧空格触发的快速预览在此落地：此时尚未渲染，弹窗打开后本帧不会再注册
+	// 工作区空格快捷键，后续空格才能落到弹窗自身（图片查看器关闭）。
+	if v.pendingSpacePreview {
+		v.pendingSpacePreview = false
+		if pane != nil && pane.ID == v.pendingSpacePaneID {
+			v.previewSelected(pane, pv)
+		}
+	}
 
 	// 处理全局导航、文件操作、分栏与标签页快捷键
 	v.handleGlobalShortcuts(c, pane, pv)
@@ -744,6 +761,45 @@ func (v *AppView) hasModalOpen() bool {
 		v.state.TransferConflict.Open ||
 		v.state.Editor.Open ||
 		v.state.ImageViewer.Open
+}
+
+// previewSelected 处理文件工作区的空格快速预览：
+// 仅当恰好选中一个文件时生效——内置图片查看器支持的格式打开查看器，
+// 文本类文件打开内置编辑器（Markdown 在内容加载完成后自动进入预览），
+// 目录、多选与其余类型一律无动作。虚拟回收站条目的路径不可靠，直接跳过。
+func (v *AppView) previewSelected(pane *core.PaneState, pv *paneViewState) {
+	if pane == nil || pv == nil || v.hasModalOpen() || pane.IsVirtualTrash() {
+		return
+	}
+	if pv.selection.Len() != 1 {
+		return
+	}
+	var target fsops.Entry
+	found := false
+	for _, e := range pane.Visible {
+		if pv.selection.Has(e.Path) {
+			target, found = e, true
+			break
+		}
+	}
+	if !found || target.IsDir {
+		return
+	}
+	// 图片：复用内置查看器（同目录图片可左右切换），空格再次按下关闭查看器
+	if fsops.CanPreviewImageEntry(target) {
+		v.state.OpenImageViewer(target)
+		return
+	}
+	if !fsops.CanEditEntry(target) {
+		return
+	}
+	// 文本：打开内置编辑器；系统废纸篓内沿用只读语义，避免误改已删除文件
+	v.state.OpenTextEditor(target, pane.IsTrash())
+	// Markdown 记录待自动预览路径，由编辑器在内容加载完成那一帧消费；
+	// 超过编辑器体积上限的文件不会真正打开，不记录待预览状态。
+	if target.Size <= fsops.MaxEditableFileSize && isMarkdownPath(target.Path, target.Name) {
+		v.pendingMDPreview = target.Path
+	}
 }
 
 func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv *paneViewState) {

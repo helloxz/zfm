@@ -71,6 +71,10 @@ type imageViewerViewState struct {
 	stageScrollAccum  float32
 	stageLastScrollAt time.Time
 	stageLastStepAt   time.Time
+
+	// focusInit 标记打开后是否已把键盘焦点交给弹窗面板：
+	// 弹窗需要自己的焦点持有者，否则焦点仍留在底层文件列表，空格会被列表翻页消费。
+	focusInit bool
 }
 
 func (iv *imageViewerViewState) reset() {
@@ -89,6 +93,7 @@ func (iv *imageViewerViewState) reset() {
 	iv.stageScrollAccum = 0
 	iv.stageLastScrollAt = time.Time{}
 	iv.stageLastStepAt = time.Time{}
+	iv.focusInit = false
 }
 
 // consumeStageScroll 将主画布的滚轮或触控板滑动事件收敛为切图步进（-1 上一张、+1 下一张、0 暂不切换）。
@@ -272,6 +277,12 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 			v.closeImageViewer()
 			return
 		}
+		// 空格再次按下关闭查看器（与访达 Quick Look 一致）；OCR 抽屉打开时不拦截，
+		// 避免与抽屉内文本选择等操作抢键。
+		if !sess.OCROpen && back.OverlayShortcut(0, ui.KeySpace) {
+			v.closeImageViewer()
+			return
+		}
 		if back.OverlayShortcut(0, ui.KeyEscape) {
 			if sess.OCROpen {
 				v.state.CloseImageViewerOCR()
@@ -300,8 +311,12 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 			v.state.TrashCurrentImageViewerImage()
 		}
 
+		var panel ui.Element
 		back.Children(func() {
-			ui.Column(c.Key("image-viewer-panel")).
+			panel = ui.Column(c.Key("image-viewer-panel")).
+				TabStop(false).
+				// 面板只用来承接键盘焦点（让空格等按键落到弹窗快捷键上），不显示焦点环
+				FocusRing(false).
 				Width(modalW).
 				Height(modalH).
 				Radius(10).
@@ -334,6 +349,13 @@ func (v *AppView) renderImageViewerModal(c *ui.Context, pal *theme.Palette) {
 					v.renderImageViewerFooter(c, pal, sess, iv)
 				})
 		})
+
+		// 打开后把键盘焦点交给弹窗面板：避免焦点留在底层文件列表，否则空格
+		// 会被列表翻页消费，无法落到弹窗自身的快捷键上。
+		if !iv.focusInit {
+			iv.focusInit = true
+			panel.Focus(ui.FocusOptions{PreventScroll: true})
+		}
 	})
 }
 

@@ -127,6 +127,7 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 
 		// 内容容器承接跨栏拖拽投放与外部应用拖入（悬停非文件夹行或空白区时触发整栏落点高亮；子文件夹行作为内层落点优先命中）
 		contentBox := ui.Column(c).
+			Key(paneSlotKey(slotIdx) + "-content").
 			Grow(1).
 			MinHeight(0).
 			MinWidth(0).
@@ -187,6 +188,16 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 				themed.DrawOver(func(p *ui.Painter, _ ui.Rect) {
 					paintMarqueeOverlay(p, pal, pv)
 				})
+			}
+
+			// 空格快速预览：快捷键绑定在文件工作区容器上，而不是窗口级快捷键。
+			// 这样焦点在工具栏按钮、侧边栏等控件时空格仍归它们处理（MyGo 的按键路由语义），
+			// 输入框（搜索框、路径编辑、行内重命名）获得焦点时也不会触发预览。
+			// 模态弹窗打开时不注册，避免抢占弹窗自身绑定的按键（如图片查看器的空格关闭）。
+			// 命中后只记录意图，由下一帧开头统一打开，避免本帧继续注册并抢走后续空格。
+			if !v.hasModalOpen() && !c.FocusTakesText() && contentBox.Shortcut(0, ui.KeySpace) {
+				v.pendingSpacePreview = true
+				v.pendingSpacePaneID = pane.ID
 			}
 
 			// 切 Tab、切分栏或切换视图后，若当前没有打开输入框或模态弹窗，将焦点交还给当前激活面板的文件视图

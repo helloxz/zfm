@@ -121,6 +121,8 @@ func editorLanguageList() []*editor.Language {
 func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 	sess := &v.state.Editor
 	if !sess.Open {
+		// 弹窗关闭时清除空格预览的待自动预览标记，避免下次以其它方式打开同一文件被误触发
+		v.pendingMDPreview = ""
 		if v.editorView.buf != nil || v.editorView.state != nil {
 			v.editorView.reset()
 		}
@@ -161,6 +163,23 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 		ed.focusPending = true
 		ed.cachedCursorOff = -1
 		ed.cachedSizeDisk = -1
+
+		// 空格快速预览的 Markdown 文件：内容就绪后自动进入预览态。
+		// 超过预览上限（1 MB / 1000 行）时留在正文并提示，避免超大文档拖慢界面。
+		if v.pendingMDPreview != "" && v.pendingMDPreview == sess.Path && isMarkdownEditor(sess, ed) {
+			v.pendingMDPreview = ""
+			ed.md.enter(sess, ed.buf, v.state.CacheDir)
+			if ed.md.tooLarge {
+				ed.md.reset()
+				c.AddToast(ui.Toast{
+					Title:       i18n.T(lang, i18n.EditorPreviewTooLarge),
+					Description: i18n.T(lang, i18n.EditorPreviewTooLargeDesc),
+				})
+			} else {
+				// 预览滚动区接管键盘焦点，不再把焦点交给正文缓冲区
+				ed.focusPending = false
+			}
+		}
 	}
 
 	// 2. 后台保存成功后同步清除缓冲区修改标记

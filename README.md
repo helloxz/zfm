@@ -54,6 +54,7 @@ macOS 使用 `⌘`，Windows / Linux 使用 `Ctrl`。
 | 切换左右分栏 | `⌘ \` | `Ctrl \` |
 | 切换分栏焦点 | `⇧ ⌘ \` | `Ctrl ⇧ \` |
 | 打开选中项 | `Enter` / 双击 | `Enter` / 双击 |
+| 快速预览（图片 / 文本 / Markdown） | `Space` | `Space` |
 | 重命名 | `F2` | `F2` |
 | 返回上级目录 | `⌘ ↑` | `Ctrl ↑` |
 | 查看属性 | `⌘ I` | `Ctrl I` |
@@ -73,7 +74,7 @@ macOS 使用 `⌘`，Windows / Linux 使用 `Ctrl`。
 | 第一张 / 最后一张 | `Home` / `End` |
 | 显示 / 隐藏信息面板 | `I` |
 | 移入回收站 | `⌘ ⌫`（macOS）/ `Delete` |
-| 关闭 | `Esc` 或 `⌘ W` |
+| 关闭 | `Esc`、`⌘ W` 或 `Space` |
 
 ### 文本编辑器
 

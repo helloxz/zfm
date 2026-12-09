@@ -110,13 +110,21 @@ func isMarkdownEditor(sess *core.EditorSession, ed *editorViewState) bool {
 			return true
 		}
 	}
-	switch ext := filepath.Ext(sess.Path); {
+	name := sess.DisplayName
+	if name == "" {
+		name = filepath.Base(sess.Path)
+	}
+	return isMarkdownPath(sess.Path, name)
+}
+
+// isMarkdownPath 按路径与展示名判断文件是否应按 Markdown 处理：
+// 常见 Markdown 扩展名，以及 README / CHANGELOG 这类无扩展名约定文件。
+func isMarkdownPath(path, name string) bool {
+	switch ext := filepath.Ext(path); {
 	case strings.EqualFold(ext, ".md"), strings.EqualFold(ext, ".markdown"),
 		strings.EqualFold(ext, ".mdx"), strings.EqualFold(ext, ".mkd"):
 		return true
 	}
-	// README / CHANGELOG 等无扩展名文件：编辑器也按 Markdown 识别。
-	name := sess.DisplayName
 	return strings.EqualFold(name, "readme") || strings.EqualFold(name, "changelog")
 }
 
