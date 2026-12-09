@@ -268,6 +268,9 @@ type AppView struct {
 	lastMenuAppsVer         uint64
 	slots                   [2]paneSlot
 	sidebarCollapsed        bool
+	sidebarWidth            float32            // 侧边栏实际渲染宽度（ui.Split 拖动时直接写入）
+	sidebarWidthLastFrame   float32            // 上一帧宽度，用于判断拖动是否已停下
+	sidebarWidthDirty       bool               // 宽度变化后等待一次落盘提交
 	focusWorkspace          bool               // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
 	activeDropHint          dropHint           // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
 	activeNativeDrag        *fileDragPayload   // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
@@ -333,6 +336,11 @@ func NewAppView(state *core.AppState, onThemeChange func(mode theme.Mode)) *AppV
 		lastAppProbeAt: time.Now(),
 		OnThemeChange:  onThemeChange,
 	}
+	// 侧边栏宽度来自持久化偏好；ui.Split 直接写入该字段，宽度稳定后再异步落盘。
+	if state != nil {
+		v.sidebarWidth = core.ClampSidebarWidth(state.SidebarWidth)
+		v.sidebarWidthLastFrame = v.sidebarWidth
+	}
 	// 内置编辑器的自动换行是全局偏好：启动时从 settings.json 注入，切换后由 AppState 异步落盘。
 	if state != nil {
 		v.editorView.softWrap = state.EditorWordWrap
@@ -380,6 +388,16 @@ func (v *AppView) HandleCloseCommand() {
 // View 是 MyGo 每帧调用的声明式渲染入口。
 // 注意：渲染帧内仅读取内存状态与静态缓存，严禁执行阻塞磁盘 I/O 或高频大对象分配。
 func (v *AppView) View(c *ui.Context) {
+	// 侧边栏宽度由 ui.Split 在拖动/方向键调整时直接写入 v.sidebarWidth。
+	// 拖动期间宽度每帧都在变，这里等宽度连续一帧不再变化后才提交一次，
+	// 避免每帧触发 settings.json 异步落盘。
+	if v.sidebarWidth != v.sidebarWidthLastFrame {
+		v.sidebarWidthLastFrame = v.sidebarWidth
+		v.sidebarWidthDirty = true
+	} else if v.sidebarWidthDirty {
+		v.sidebarWidthDirty = false
+		v.state.SetSidebarWidth(v.sidebarWidth)
+	}
 	// 递增缩略图渲染帧号，使后台 worker 能即时跳过快速滚动中已经离屏的过期解码任务。
 	v.thumbs.BeginFrame()
 	// 窗口从后台重新激活时，即时异步刷新系统挂载卷列表（感知新挂载的 DMG / 移动盘）
@@ -441,35 +459,53 @@ func (v *AppView) View(c *ui.Context) {
 	// 处理全局导航、文件操作、分栏与标签页快捷键
 	v.handleGlobalShortcuts(c, pane, pv)
 
-	// 方案 A 顶层结构：左侧通栏边栏（支持分栏时折叠）+ 右侧一体化主工作区（顶栏 Tab + 工具栏 + 单/双栏内容区 + 共享状态栏）
+	// 右侧一体化主工作区（顶栏 Tab + 工具栏 + 单/双栏内容区 + 共享状态栏）。
+	// 抽成闭包，折叠与展开侧边栏时复用同一套渲染顺序。
+	renderMain := func() {
+		ui.Column(c).
+			Grow(1).
+			MinWidth(0).
+			AlignItems(ui.Stretch).
+			Children(func() {
+				v.renderTabBar(c, pal, bar)
+				// 若 Tab 栏当帧触发了新建/切换/关闭标签页，立刻同步本帧的激活面板与复用槽位，避免错位半帧
+				tb = v.state.ActiveTab()
+				v.syncSlotsForTab(tb)
+				// 同步后台粘贴、跨栏复制/移动、新建/重命名或外部定位产生的一次性选中集与滚动定位
+				v.syncPendingSelections(tb)
+				pane = v.state.ActivePane()
+				pv = v.paneViewFor(pane)
+				v.renderToolbar(c, pal, tb, pane, pv)
+				v.activeDropHint = dropHint{}
+				v.renderWorkspaces(c, pal, tb)
+				v.finalizeEndedNativeDrag()
+				v.renderStatusBar(c, pal, tb, pane, pv)
+			})
+	}
+
+	// 方案 A 顶层结构：左侧通栏边栏（支持分栏时折叠）+ 右侧主工作区。
+	// 展开状态下由 ui.Split 承载侧边栏，中间分割线可左右拖动：
+	// 宽度限制在 216（默认即最小，只能向右拖宽）~320，主内容区至少保留 480；
+	// 命中区、悬停高亮、双击复位与聚焦后方向键微调均由 MyGo 内建实现。
 	ui.Row(c).
 		Fill().
 		AlignItems(ui.Stretch).
 		Background(pal.CanvasBg).
 		Children(func() {
-			if !v.sidebarCollapsed {
-				v.renderSidebar(c, pal, bar)
+			if v.sidebarCollapsed {
+				renderMain()
+				return
 			}
-
-			ui.Column(c).
-				Grow(1).
-				MinWidth(0).
-				AlignItems(ui.Stretch).
-				Children(func() {
-					v.renderTabBar(c, pal, bar)
-					// 若 Tab 栏当帧触发了新建/切换/关闭标签页，立刻同步本帧的激活面板与复用槽位，避免错位半帧
-					tb = v.state.ActiveTab()
-					v.syncSlotsForTab(tb)
-					// 同步后台粘贴、跨栏复制/移动、新建/重命名或外部定位产生的一次性选中集与滚动定位
-					v.syncPendingSelections(tb)
-					pane = v.state.ActivePane()
-					pv = v.paneViewFor(pane)
-					v.renderToolbar(c, pal, tb, pane, pv)
-					v.activeDropHint = dropHint{}
-					v.renderWorkspaces(c, pal, tb)
-					v.finalizeEndedNativeDrag()
-					v.renderStatusBar(c, pal, tb, pane, pv)
-				})
+			ui.Split(c, &v.sidebarWidth, func() {
+				v.renderSidebar(c, pal, bar)
+			}, renderMain).
+				SplitLimits(ui.SplitLimits{
+					FirstMin:  core.MinSidebarWidth,
+					FirstMax:  core.MaxSidebarWidth,
+					SecondMin: sidebarMinContentWidth,
+				}).
+				SplitReset(core.DefaultSidebarWidth).
+				Fill()
 		})
 
 	// 模态弹窗覆盖层：设置/关于弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器

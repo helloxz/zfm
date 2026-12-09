@@ -39,6 +39,8 @@ type Settings struct {
 	AnonymousStats bool `json:"anonymous_stats"`
 	// BookmarksCollapsed 记忆侧边栏「个人收藏」分组的折叠状态（默认展开）。
 	BookmarksCollapsed bool `json:"bookmarks_collapsed"`
+	// SidebarWidth 是左侧边栏的用户拖拽宽度（DIP），越界值加载时统一钳制。
+	SidebarWidth float32 `json:"sidebar_width"`
 }
 
 // DefaultSettings 返回默认设置。
@@ -53,6 +55,8 @@ func DefaultSettings() Settings {
 		SortAsc:      false,
 		// 匿名统计默认开启（用户可在设置弹窗中随时关闭）
 		AnonymousStats: true,
+		// 侧边栏默认宽度（与最小值一致，只能向右拖宽）
+		SidebarWidth: core.DefaultSidebarWidth,
 	}
 }
 
@@ -190,6 +194,8 @@ func LoadFrom(path string) Settings {
 	if p.SortBy == "" {
 		p.SortBy = def.SortBy
 	}
+	// 侧边栏宽度：旧配置没有该字段（零值）时回退默认宽度，异常值钳制到合法区间。
+	p.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
 	// anonymous_stats 默认 true：老版本配置文件没有该字段时必须按「开启」处理，
 	// 否则 bool 零值会让所有老用户被静默当成已关闭，统计数据直接归零。
 	var fields map[string]json.RawMessage
@@ -262,6 +268,7 @@ func Apply(s *core.AppState, p Settings) {
 	s.EditorWordWrap = p.EditorWordWrap
 	s.AnonymousStats = p.AnonymousStats
 	s.BookmarksCollapsed = p.BookmarksCollapsed
+	s.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
 
 	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
 	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
@@ -308,6 +315,7 @@ func Snapshot(s *core.AppState) Settings {
 	p.EditorWordWrap = s.EditorWordWrap
 	p.AnonymousStats = s.AnonymousStats
 	p.BookmarksCollapsed = s.BookmarksCollapsed
+	p.SidebarWidth = core.ClampSidebarWidth(s.SidebarWidth)
 	p.SortBy = s.SortBy.String()
 	p.SortAsc = s.SortAsc
 	return p

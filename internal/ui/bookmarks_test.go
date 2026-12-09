@@ -403,7 +403,7 @@ func TestBookmarkTooltipPathOnRight(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected tooltip with full path, texts=%v", tt.Texts())
 	}
-	if tipRect.X <= sidebarWidth {
+	if tipRect.X <= core.MinSidebarWidth {
 		t.Fatalf("tooltip should appear right of the sidebar, got x=%.1f", tipRect.X)
 	}
 	// 气泡里只应有路径，不应重复别名或颜色名

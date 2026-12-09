@@ -12,9 +12,11 @@ import (
 )
 
 const (
-	sidebarWidth  float32 = 216
 	headerHeight  float32 = 42
 	toolbarHeight float32 = 44
+	// sidebarMinContentWidth 是拖动侧边栏时为主内容区保留的最小宽度，
+	// 保证窗口最小宽度下文件列表/网格仍有足够空间。
+	sidebarMinContentWidth float32 = 480
 	// 侧边栏导航行采用 28px 行高 + 4px 间距：单行节奏仍是 32px，侧边栏总高度不变，
 	// 但 hover/选中背景上下各多留 1px 呼吸，20 条收藏时不会显得挤在一起。
 	sidebarRowHeight  float32 = 28
@@ -26,16 +28,14 @@ const (
 
 // renderSidebar 渲染方案 A 的左侧通栏边栏：
 // 顶部保留干净的 macOS 交通灯避让与拖拽区，中部为个人收藏与位置/设备，底部为废纸篓与设置入口。
+// 宽度由外层 ui.Split 决定（可拖动），这里只负责填满第一栏；右侧 1px 分割线也由 Split 绘制。
 func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
 	lang := v.state.Lang
 	topH := max(bar.Height, headerHeight)
 
 	ui.Column(c).
-		Width(sidebarWidth).
-		Shrink(0).
+		Fill().
 		Background(pal.SidebarBg).
-		BorderWidth(0, 1, 0, 0).
-		BorderColor(pal.Border).
 		Children(func() {
 			// 顶部纯拖拽区：避开 macOS 左侧红黄绿交通灯，不堆叠多余文字
 			ui.Row(c).

@@ -379,6 +379,23 @@ func (t *Tab) OtherPane() *PaneState {
 	return t.Panes[1-active]
 }
 
+// 左侧边栏宽度约束（DIP）：最小宽度等于默认宽度，即只允许向右拖宽；
+// 上限 320 保证窗口最小宽度下主内容区仍有充足空间，双击分割线回到默认值。
+const (
+	DefaultSidebarWidth float32 = 216
+	MinSidebarWidth     float32 = 216
+	MaxSidebarWidth     float32 = 320
+)
+
+// ClampSidebarWidth 把侧边栏宽度钳制到合法区间（零值或负数回退默认宽度），
+// 供设置加载与运行时拖拽共用，避免历史配置里的异常值破坏布局。
+func ClampSidebarWidth(w float32) float32 {
+	if w <= 0 {
+		return DefaultSidebarWidth
+	}
+	return min(max(w, MinSidebarWidth), MaxSidebarWidth)
+}
+
 // AppState 为应用全局纯业务状态容器，不依赖任何 UI 渲染上下文。
 type AppState struct {
 	Tabs        []*Tab
@@ -410,6 +427,9 @@ type AppState struct {
 
 	// 内置文本编辑器的默认自动换行偏好（跨文件、跨会话持久化到 settings.json）
 	EditorWordWrap bool
+
+	// 左侧边栏宽度偏好（DIP，持久化到 settings.json；由界面层拖动分割线更新）
+	SidebarWidth float32
 
 	// 匿名使用统计开关（默认开启，持久化到 settings.json；入口层据此实时启停上报器）
 	AnonymousStats bool
@@ -511,6 +531,8 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		ThemeMode:  theme.ModeSystem,
 		Lang:       i18n.LangZH,
 		HomeDir:    home,
+		// 侧边栏宽度默认等于最小值（config.Apply 会用磁盘偏好覆盖）
+		SidebarWidth: DefaultSidebarWidth,
 		// 匿名使用统计默认开启（config.Apply 会在启动时用磁盘偏好覆盖）
 		AnonymousStats: true,
 		OpenInTargets:  platform.DefaultOpenInTargets(),
@@ -1362,6 +1384,17 @@ func (s *AppState) SetEditorWordWrap(on bool) {
 		return
 	}
 	s.EditorWordWrap = on
+	s.notifyPrefsChange()
+}
+
+// SetSidebarWidth 记录用户拖动后的侧边栏宽度并触发异步落盘；
+// 越界值统一钳制到 [MinSidebarWidth, MaxSidebarWidth]，非法值回退默认宽度。
+func (s *AppState) SetSidebarWidth(w float32) {
+	w = ClampSidebarWidth(w)
+	if s.SidebarWidth == w {
+		return
+	}
+	s.SidebarWidth = w
 	s.notifyPrefsChange()
 }
 

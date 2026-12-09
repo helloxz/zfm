@@ -31,6 +31,8 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 		EditorWordWrap: true,
 		// 收藏分组的折叠状态属于纯界面偏好，与主题、语言一起走 settings.json
 		BookmarksCollapsed: true,
+		// 侧边栏宽度同样持久化，加载后应原样恢复
+		SidebarWidth: 288,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -56,6 +58,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if !st.BookmarksCollapsed {
 		t.Fatal("Apply should restore the favorites collapsed preference")
+	}
+	if st.SidebarWidth != 288 {
+		t.Fatalf("Apply should restore the sidebar width, got %v", st.SidebarWidth)
 	}
 	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
 		t.Fatalf("Apply sort not propagated to pane: %+v", pane)
@@ -91,6 +96,10 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	if got.EditorWordWrap {
 		t.Fatal("missing editor_word_wrap should fall back to false")
 	}
+	// 老配置缺少 sidebar_width 时必须回退默认宽度，不能出现 0 宽侧边栏。
+	if got.SidebarWidth != core.DefaultSidebarWidth {
+		t.Fatalf("missing sidebar_width should default to %v, got %v", core.DefaultSidebarWidth, got.SidebarWidth)
+	}
 	// 老配置缺少 anonymous_stats 时必须按默认（开启）处理，否则老用户会被静默关闭统计。
 	if !got.AnonymousStats {
 		t.Fatal("missing anonymous_stats should default to true")
@@ -99,6 +108,37 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	// 未知排序标识回退名称排序，不 panic
 	if f := fsops.ParseSortField("bogus"); f != fsops.SortName {
 		t.Fatalf("expected unknown sort field to fall back to name, got %v", f)
+	}
+}
+
+// TestSidebarWidthPersistedAndClamped 验证侧边栏宽度落盘回读，以及越界/异常值被钳制到合法区间。
+func TestSidebarWidthPersistedAndClamped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	cases := []struct {
+		raw  string
+		want float32
+	}{
+		{`{"sidebar_width":288}`, 288},
+		{`{"sidebar_width":9999}`, core.MaxSidebarWidth},
+		{`{"sidebar_width":10}`, core.MinSidebarWidth},
+		{`{"sidebar_width":-4}`, core.DefaultSidebarWidth},
+		{`{}`, core.DefaultSidebarWidth},
+	}
+	for _, tc := range cases {
+		if err := os.WriteFile(path, []byte(tc.raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := LoadFrom(path).SidebarWidth; got != tc.want {
+			t.Fatalf("%s: sidebar_width = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
+
+	// 运行时 setter 同样钳制越界值
+	st := core.NewAppStateWithPath(t.TempDir())
+	st.WaitAllAsync()
+	st.SetSidebarWidth(9999)
+	if st.SidebarWidth != core.MaxSidebarWidth {
+		t.Fatalf("SetSidebarWidth should clamp to maximum, got %v", st.SidebarWidth)
 	}
 }
 
