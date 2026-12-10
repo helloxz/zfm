@@ -86,6 +86,17 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuOpen)).Shortcut(0, ui.KeyEnter).Chosen() {
 		_ = v.state.OpenEntry(entry)
 	}
+	// Linux 白名单内的可执行包（.appimage/.run/.bin）：xdg-open 不会执行它们，必须由应用自己拉起。
+	// 缺少执行位时先弹二次确认，确认后再补齐权限运行。
+	if single && !entry.IsDir && !inTrash && !inVirtualTrash && core.CanRunEntry(entry) {
+		runLabel := i18n.T(lang, i18n.MenuRun)
+		if !entry.Executable {
+			runLabel = i18n.T(lang, i18n.MenuRunMakeExec)
+		}
+		if m.Item(runLabel).Chosen() {
+			v.state.RunEntry(entry)
+		}
+	}
 	if single && entry.IsDir && !inVirtualTrash {
 		if m.Item(i18n.T(lang, i18n.MenuOpenInOtherPane)).Chosen() {
 			v.state.OpenInOtherPane(entry.Path)

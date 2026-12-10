@@ -351,6 +351,14 @@ const (
 	AudioVolume
 	AudioPlayFailed
 	AudioClose
+	// 直接运行可执行文件（Linux）：白名单类型（.appimage/.run/.bin）双击直接拉起，
+	// 缺少执行位时先二次确认再补齐权限运行。
+	MenuRun
+	MenuRunMakeExec
+	ConfirmRunTitle
+	ConfirmRunDesc
+	ConfirmRunOK
+	ToastRunFailed
 	keyCount
 )
 
@@ -682,6 +690,12 @@ var zhTable = [keyCount]string{
 	AudioVolume:                 "音量",
 	AudioPlayFailed:             "无法播放该音频",
 	AudioClose:                  "关闭播放器",
+	MenuRun:                     "运行",
+	MenuRunMakeExec:             "设为可执行并运行",
+	ConfirmRunTitle:             "设为可执行并运行？",
+	ConfirmRunDesc:              "“%s” 没有可执行权限，运行时将先为其添加执行权限。",
+	ConfirmRunOK:                "设为可执行并运行",
+	ToastRunFailed:              "运行失败",
 }
 
 var enTable = [keyCount]string{
@@ -1012,6 +1026,12 @@ var enTable = [keyCount]string{
 	AudioVolume:                 "Volume",
 	AudioPlayFailed:             "Cannot play this audio",
 	AudioClose:                  "Close player",
+	MenuRun:                     "Run",
+	MenuRunMakeExec:             "Make Executable and Run",
+	ConfirmRunTitle:             "Make Executable and Run?",
+	ConfirmRunDesc:              "“%s” is not executable. It will be made executable before running.",
+	ConfirmRunOK:                "Make Executable and Run",
+	ToastRunFailed:              "Failed to Run",
 }
 
 func init() {

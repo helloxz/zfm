@@ -453,6 +453,10 @@ type AppState struct {
 	DeleteConfirmOpen  bool
 	DeleteConfirmPaths []string
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
+	// 「设为可执行并运行」二次确认弹窗状态（仅 Linux 白名单类型缺少执行位时出现）
+	RunConfirmOpen bool
+	RunConfirmPath string
+	RunConfirmName string
 	TransferConflict   TransferConflictState
 	Transfers          []TransferTask // 当前正在后台进行的复制/移动任务快照（主线程只读消费，零锁）
 	Deletes            []DeleteTask   // 当前正在后台进行的永久删除任务快照（主线程只读消费，零锁）
@@ -1217,7 +1221,8 @@ func (s *AppState) RefreshDir(dir string) {
 	}
 }
 
-// OpenEntry 打开指定文件条目：目录则进入导航，支持内置预览的图片打开内置图片查看器，其余交由系统默认关联程序打开。
+// OpenEntry 打开指定文件条目：目录则进入导航，支持内置预览的图片打开内置图片查看器，
+// Linux 白名单内的可执行包（.appimage/.run/.bin）直接运行，其余交由系统默认关联程序打开。
 func (s *AppState) OpenEntry(entry fsops.Entry) error {
 	if entry.IsDir {
 		s.NavigateCurrent(entry.Path)
@@ -1227,7 +1232,16 @@ func (s *AppState) OpenEntry(entry fsops.Entry) error {
 		s.OpenImageViewer(entry)
 		return nil
 	}
-	return platform.OpenDefault(entry.Path)
+	if CanRunEntry(entry) {
+		s.RunEntry(entry)
+		return nil
+	}
+	if err := platform.OpenDefault(entry.Path); err != nil {
+		// 之前调用方直接丢弃该错误，xdg-open 缺失等场景会表现为「双击没反应」，这里统一给出提示。
+		s.pushToast(i18n.T(s.Lang, i18n.ToastOpFailed), err.Error(), true)
+		return err
+	}
+	return nil
 }
 
 // SelectSidebar 处理侧边栏左键点击事件：在当前激活标签页内导航。

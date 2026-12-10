@@ -634,6 +634,7 @@ func (v *AppView) View(c *ui.Context) {
 	v.renderAboutModal(c, pal)
 	v.renderPropertiesModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
+	v.renderRunConfirmModal(c, pal)
 	v.renderConflictModal(c, pal)
 	v.renderTextEditorModal(c, pal)
 	v.renderImageViewerModal(c, pal)

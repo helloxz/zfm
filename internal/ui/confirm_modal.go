@@ -91,6 +91,85 @@ func (v *AppView) renderDeleteConfirmModal(c *ui.Context, pal *theme.Palette) {
 	})
 }
 
+// renderRunConfirmModal 渲染「设为可执行并运行」的二次确认弹窗：
+// Linux 白名单内的可执行包（.appimage/.run/.bin）缺少执行位时，必须先明确告知会改动文件权限，
+// 用户确认后才补齐执行位并运行，避免静默修改用户文件。
+func (v *AppView) renderRunConfirmModal(c *ui.Context, pal *theme.Palette) {
+	lang := v.state.Lang
+
+	ui.Modal(c, &v.state.RunConfirmOpen, func() {
+		name := v.state.RunConfirmName
+		if name == "" && v.state.RunConfirmPath != "" {
+			name = filepath.Base(v.state.RunConfirmPath)
+		}
+
+		ui.Column(c).
+			Width(360).
+			Gap(14).
+			AlignItems(ui.Stretch).
+			Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).
+						Width(32).
+						Height(32).
+						Radius(8).
+						Background(pal.AccentSoft).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Children(func() {
+							ui.Icon(c, icons.Get(icons.Executable)).FontSize(16).TextColor(pal.Accent)
+						})
+
+					ui.Text(c, i18n.T(lang, i18n.ConfirmRunTitle)).
+						FontSize(14).
+						Bold().
+						TextColor(pal.TextPrimary).
+						SingleLine()
+				})
+
+				ui.Text(c, fmt.Sprintf(i18n.T(lang, i18n.ConfirmRunDesc), name)).
+					FontSize(12).
+					TextColor(pal.TextSecondary)
+
+				ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
+					if ui.Button(c.Key("confirm-run-cancel"), i18n.T(lang, i18n.Cancel)).Clicked() {
+						v.state.CancelRunExecutable()
+					}
+
+					okLabel := i18n.T(lang, i18n.ConfirmRunOK)
+					okBtn := ui.ButtonBase(c.Key("confirm-run-ok")).
+						Height(30).
+						Padding(0, 14).
+						Radius(7).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Cursor(ui.CursorPointer).
+						Background(pal.Accent).
+						Label(okLabel)
+					if okBtn.Hovered() {
+						okBtn.Opacity(0.9)
+					}
+					okBtn.Children(func() {
+						ui.Text(c, okLabel).
+							FontSize(12).
+							FontWeight(500).
+							TextColor(pal.AccentText).
+							SingleLine()
+					})
+					if okBtn.Clicked() {
+						v.state.ConfirmRunExecutable()
+					}
+				})
+			})
+	})
+
+	// 弹窗通过 Esc、遮罩或取消按钮关闭后，立即释放会话数据
+	if !v.state.RunConfirmOpen {
+		v.state.CancelRunExecutable()
+	}
+}
+
 // renderConflictModal 渲染跨目录复制/移动遇到同名项目时的汇总确认弹窗：
 // 单文件提供「取消 / 保留两者 / 替换」，多文件批量操作额外提供「跳过冲突」与「全部替换」。
 func (v *AppView) renderConflictModal(c *ui.Context, pal *theme.Palette) {

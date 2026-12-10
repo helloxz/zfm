@@ -91,6 +91,9 @@ type Entry struct {
 	ModTimeText string
 	IsDir       bool
 	Hidden      bool
+	// Executable 表示该条目是否为带执行位的普通文件（软链取目标文件判定）。
+	// 在后台扫描阶段一次性算好，供「直接运行」入口零 I/O 判断。
+	Executable bool
 }
 
 // ReadDir 分批读取指定目录，每批次检测 ctx 取消信号。
@@ -163,15 +166,20 @@ func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 	var modUnix int64
 	var modText string
 	var entryInfo os.FileInfo
+	// execInfo 仅用于判定执行位：软链必须取 os.Stat 的目标信息，
+	// 因为 Lstat 返回的链接自身权限位恒为 0777，直接用会把所有软链误判成可执行。
+	var execInfo os.FileInfo
 
 	// 对符号链接尝试跟随 Stat，以准确识别指向目录的软链；损坏软链则回退到 Lstat 信息。
 	// 隐藏标志必须取「链接自身」的 Lstat 信息：macOS 的 /etc、/var、/tmp 是带 hidden 标志的软链，
 	// 而目标 /private/etc 等反而没有标志，跟随目标会让它们误判为可见。
-	if de.Type()&os.ModeSymlink != 0 {
+	isSymlink := de.Type()&os.ModeSymlink != 0
+	if isSymlink {
 		if linkInfo, err := de.Info(); err == nil {
 			entryInfo = linkInfo
 		}
 		if targetInfo, err := os.Stat(fullPath); err == nil {
+			execInfo = targetInfo
 			isDir = targetInfo.IsDir()
 			if !isDir {
 				size = targetInfo.Size()
@@ -185,6 +193,9 @@ func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 	if modText == "" {
 		if info, err := de.Info(); err == nil {
 			entryInfo = info
+			if !isSymlink {
+				execInfo = info
+			}
 			if !isDir {
 				size = info.Size()
 			}
@@ -215,6 +226,12 @@ func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 		sizeText = FormatSize(size)
 	}
 
+	// 执行位只在「普通文件」上判定：目录、FIFO、套接字等即使带 x 位也不应作为可运行目标。
+	executable := false
+	if !isDir && execInfo != nil && execInfo.Mode().IsRegular() && execInfo.Mode().Perm()&0o111 != 0 {
+		executable = true
+	}
+
 	return Entry{
 		Name:        name,
 		NameLower:   nameLower,
@@ -228,6 +245,7 @@ func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 		ModTimeText: modText,
 		IsDir:       isDir,
 		Hidden:      platform.IsHiddenWithInfo(name, fullPath, entryInfo),
+		Executable:  executable,
 	}
 }
 
