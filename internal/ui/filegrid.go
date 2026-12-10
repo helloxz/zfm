@@ -10,12 +10,35 @@ import (
 )
 
 const (
-	gridMinCardWidth  float32 = 136
+	gridMinCardWidth float32 = 136
+	// gridCardHeight 固定卡片高度：内部高度全部由下面的固定行高与预览槽推导，
+	// 不再依赖系统字体的 ascent/descent，避免 Linux 回退字体行高偏大时
+	// 两行文件名把底部「大小」文字挤出卡片而被 Clip 裁掉。
+	// 预算（含 GridView 单元格上下各 2px 点击态边框）：
+	// 4 + 8 + 64 + 4 + 32 + 4 + 14 + 6 = 136，取 138 留 2px 取整余量。
 	gridCardHeight    float32 = 138
 	gridPreviewHeight float32 = 64
+	// gridNameLineHeight / gridNameSlotHeight 固定文件名行高与两行槽：
+	// 单行名字不再让整块内容在卡片内居中上移，所有卡片的图标行、名字起点
+	// 与底部「大小」基线才能严格对齐，重命名时内容也不会跳动。
+	gridNameLineHeight float32 = 16
+	gridNameSlotHeight float32 = 32
+	gridMetaLineHeight float32 = 14
+	// 卡片内边距与纵向间距：与固定行高一起构成上面的高度预算。
+	gridCardPadTop    float32 = 8
+	gridCardPadBottom float32 = 6
+	gridCardGap       float32 = 4
 	gridThumbMaxWidth float32 = 88
 	gridIconBoxSize   float32 = 56
 )
+
+// gridCardContentHeight 返回卡片内容（不含 GridView 单元格 2px 点击态边框）所需高度，
+// nameLines 为文件名最大行数；渲染层据此设定 gridCardHeight，测试据此守住预算，
+// 防止以后调整内边距或间距后底部元信息被裁掉。
+func gridCardContentHeight(nameLines float32) float32 {
+	return gridCardPadTop + gridPreviewHeight + gridCardGap +
+		nameLines*gridNameLineHeight + gridCardGap + gridMetaLineHeight + gridCardPadBottom
+}
 
 func gridSlotKey(slotIdx int) string {
 	if slotIdx == 1 {
@@ -61,8 +84,8 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 			Fill().
 			MinWidth(0).
 			Clip().
-			Padding(10, 8, 8, 8).
-			Gap(6).
+			Padding(gridCardPadTop, 8, gridCardPadBottom, 8).
+			Gap(gridCardGap).
 			AlignItems(ui.Center).
 			Justify(ui.Center).
 			ContextMenu(func(m *ui.Menu) {
@@ -107,23 +130,45 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 					v.renderGridCardPreview(c, pal, entry)
 				})
 
-			// 文件名或行内重命名输入框（FillWidth + MinWidth(0) + Clip 防止超长无空格英文/数字溢出卡片）
+			// 文件名固定占两行槽（16×2）：单行名字不会让内容块在卡片内居中上移，
+			// 保证所有卡片的预览图标、文件名起点与底部「大小」基线严格对齐；
+			// 行高固定后也不再受平台字体度量影响。超长无空格英文/数字由
+			// FillWidth + MinWidth(0) + 卡片 Clip 限制在卡片内。
 			if pane.RenamingPath == entry.Path {
-				ui.Row(c).FillWidth().MinWidth(0).Children(func() {
-					v.renderRenameInput(c, pal, pane, pv, true)
-				})
-			} else {
-				nameTxt := ui.Text(c, entry.Name).
+				ui.Box(c).
 					FillWidth().
+					Height(gridNameSlotHeight).
 					MinWidth(0).
-					FontSize(12).
-					TextColor(pal.TextPrimary).
-					TextAlign(ui.Center).
-					MaxLines(2).
-					TruncateMiddle()
-				if entry.IsDir {
-					nameTxt.FontWeight(500)
-				}
+					Shrink(0).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Children(func() {
+						ui.Row(c).FillWidth().MinWidth(0).Children(func() {
+							v.renderRenameInput(c, pal, pane, pv, true)
+						})
+					})
+			} else {
+				ui.Box(c).
+					FillWidth().
+					Height(gridNameSlotHeight).
+					MinWidth(0).
+					Shrink(0).
+					AlignItems(ui.Center).
+					Justify(ui.Start).
+					Children(func() {
+						nameTxt := ui.Text(c, entry.Name).
+							FillWidth().
+							MinWidth(0).
+							FontSize(12).
+							FixedLineHeight(gridNameLineHeight).
+							TextColor(pal.TextPrimary).
+							TextAlign(ui.Center).
+							MaxLines(2).
+							TruncateMiddle()
+						if entry.IsDir {
+							nameTxt.FontWeight(500)
+						}
+					})
 			}
 
 			// 轻量元信息：文件夹与应用显示类型，普通文件显示预格式化大小；
@@ -139,6 +184,7 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 				FillWidth().
 				MinWidth(0).
 				FontSize(11).
+				FixedLineHeight(gridMetaLineHeight).
 				TextColor(pal.TextMuted).
 				TextAlign(ui.Center).
 				SingleLine()

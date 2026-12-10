@@ -320,6 +320,71 @@ func TestAudioBarRebindsToNewTabPreview(t *testing.T) {
 	}
 }
 
+// TestAudioBarCollapsesOnOutsidePress 验证展开态下点击播放器外部只收起折叠，不停播也不销毁会话。
+func TestAudioBarCollapsesOnOutsidePress(t *testing.T) {
+	_, state, v, tt := setupAudioBarDir(t)
+
+	clickRow(t, tt, "a.wav")
+	pressPreviewSpace(t, tt, state)
+	if err := tt.Click(i18n.T(state.Lang, i18n.AudioExpand)); err != nil {
+		t.Fatalf("click expand: %v", err)
+	}
+	tt.Frame()
+	if !v.audioBar.expanded {
+		t.Fatal("expected expanded playlist")
+	}
+
+	// 点击文件行（播放器外部）：折叠播放列表，播放与会话保持不变
+	clickRow(t, tt, "notes.txt")
+	if v.audioBar.expanded {
+		t.Fatal("expected outside press to collapse the playlist")
+	}
+	snap := state.AudioSnapshot()
+	if !snap.Open || !snap.Playing || snap.Index != 0 {
+		t.Fatalf("outside press must not stop or reset playback: open=%v playing=%v index=%d",
+			snap.Open, snap.Playing, snap.Index)
+	}
+	if !barVisible(tt, state) {
+		t.Fatal("collapsed bar must stay visible after outside press")
+	}
+}
+
+// TestAudioBarStaysExpandedOnInsidePress 验证点击播放器内部不折叠，暂停后外部点击仍可折叠。
+func TestAudioBarStaysExpandedOnInsidePress(t *testing.T) {
+	_, state, v, tt := setupAudioBarDir(t)
+
+	clickRow(t, tt, "a.wav")
+	pressPreviewSpace(t, tt, state)
+	if err := tt.Click(i18n.T(state.Lang, i18n.AudioExpand)); err != nil {
+		t.Fatalf("click expand: %v", err)
+	}
+	tt.Frame()
+	if !v.audioBar.expanded {
+		t.Fatal("expected expanded playlist")
+	}
+
+	// 点击播放键（播放器内部）：只暂停，不折叠
+	if err := tt.Click(i18n.T(state.Lang, i18n.AudioPause)); err != nil {
+		t.Fatalf("click pause: %v", err)
+	}
+	tt.Frame()
+	if !v.audioBar.expanded {
+		t.Fatal("inside press must not collapse the playlist")
+	}
+	if state.AudioSnapshot().Playing {
+		t.Fatal("expected pause after clicking the play button")
+	}
+
+	// 暂停状态下点击外部同样只折叠，不销毁会话
+	clickRow(t, tt, "notes.txt")
+	if v.audioBar.expanded {
+		t.Fatal("expected outside press to collapse the paused playlist")
+	}
+	if !state.AudioSnapshot().Open {
+		t.Fatal("outside press must not close the player")
+	}
+}
+
 // TestAudioBarUnsupportedFormatNoop 验证非内置解码的音频格式空格不触发预览。
 func TestAudioBarUnsupportedFormatNoop(t *testing.T) {
 	_, state, _, tt := setupAudioBarDir(t)

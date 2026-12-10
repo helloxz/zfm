@@ -22,7 +22,8 @@ const (
 	audioBarPlaylistRowH  float32 = 28
 	audioBarPlaylistRows  int     = 6
 	// audioBarExpandedChrome 是展开态固定控制区高度（标题、进度、传输控制、分隔线）。
-	audioBarExpandedChrome float32 = 97
+	// 进度行随 MiniPlayerUI 的紧凑滑杆从 20 降到 15 高，整块控制区相应由 97 收窄到 92。
+	audioBarExpandedChrome float32 = 92
 	// audioBarFrameInterval 是播放中刷新进度与时间的帧间隔（10fps 足够顺滑且开销极低）。
 	audioBarFrameInterval = 100 * time.Millisecond
 )
@@ -207,7 +208,7 @@ func (v *AppView) renderAudioBar(c *ui.Context, pal *theme.Palette) {
 		shadowAlpha = 0.42
 	}
 
-	ui.Column(c).Key("audio-bar").
+	bar := ui.Column(c).Key("audio-bar").
 		Absolute().
 		Right(audioBarMargin).
 		Bottom(statusHeight+audioBarMargin).
@@ -225,6 +226,14 @@ func (v *AppView) renderAudioBar(c *ui.Context, pal *theme.Palette) {
 				v.renderAudioBarCollapsed(c, pal, snap, av, lang, barW)
 			}
 		})
+
+	// 展开态下点击播放器外部（文件区、工具栏、侧边栏、其它 Tab）只收起折叠：
+	// 不暂停播放、不调用 CloseAudioPreview，下一帧渲染折叠条继续播放。
+	// 有模态弹窗时跳过，避免在设置等弹窗里点一下就顺带折叠。
+	if av.expanded && !v.hasModalOpen() && bar.PressedOutside() {
+		av.expanded = false
+		c.Invalidate()
+	}
 
 	// 音量值稳定一帧后异步落盘，避免拖动过程中每帧写 settings.json
 	if av.volume != av.volumeLast {
@@ -357,14 +366,16 @@ func (v *AppView) renderAudioBarExpanded(c *ui.Context, pal *theme.Palette, snap
 
 		ui.Icon(c, icons.Get(icons.Volume)).FontSize(13).TextColor(pal.TextMuted).Shrink(0)
 		volumeLabel := i18n.T(lang, i18n.AudioVolume)
-		vol := ui.Slider(c.Key("audio-bar-volume"), &av.volume, 0, 1).
-			Width(84).
-			Shrink(0).
-			Label(volumeLabel).
-			Tooltip(volumeLabel)
-		if vol.Changed() {
-			v.state.SetAudioVolume(av.volume)
-		}
+		// 播放器滑杆套用紧凑主题：圆点 20×16 → 15×12，轨道同步变细，
+		// 拖动、键盘与无障碍语义仍由 MyGo 内置 Slider 实现。
+		ui.Themed(c, pal.MiniPlayerUI).Shrink(0).Children(func() {
+			vol := ui.Slider(c.Key("audio-bar-volume"), &av.volume, 0, 1).
+				Width(84).
+				Label(volumeLabel)
+			if vol.Changed() {
+				v.state.SetAudioVolume(av.volume)
+			}
+		})
 	})
 
 	ui.Divider(c)
@@ -435,17 +446,18 @@ func (v *AppView) renderAudioBarSeek(c *ui.Context, pal *theme.Palette, pos, dur
 			TextColor(pal.TextMuted).
 			FontFeatures("tnum").
 			Shrink(0)
-		seek := ui.Slider(c.Key("audio-bar-seek"), &av.seekValue, 0, durSec).
-			Grow(1).
-			MinWidth(0)
-		if seek.Pressed() {
-			av.seeking = true
-		} else {
-			av.seeking = false
-		}
-		if seek.Changed() && dur > 0 {
-			v.state.SeekAudio(time.Duration(av.seekValue * float64(time.Second)))
-		}
+		ui.Themed(c, pal.MiniPlayerUI).Grow(1).MinWidth(0).Children(func() {
+			seek := ui.Slider(c.Key("audio-bar-seek"), &av.seekValue, 0, durSec).
+				FillWidth()
+			if seek.Pressed() {
+				av.seeking = true
+			} else {
+				av.seeking = false
+			}
+			if seek.Changed() && dur > 0 {
+				v.state.SeekAudio(time.Duration(av.seekValue * float64(time.Second)))
+			}
+		})
 		ui.Text(c, av.clockText(dur, false)).
 			FontSize(10.5).
 			TextColor(pal.TextMuted).

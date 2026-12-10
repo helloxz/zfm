@@ -21,6 +21,10 @@ type Palette struct {
 	UI *ui.Theme
 	// WorkspaceUI 为文件列表与网格工作区专用静态主题（关闭悬停灰底，避免滚屏浏览文件时 hover 背景高频跳闪）。
 	WorkspaceUI *ui.Theme
+	// MiniPlayerUI 为音频迷你播放器内滑杆专用的紧凑主题：MyGo 滑杆的圆点与轨道尺寸
+	// 全部由 Spacing 推导，4 → 3 让胶囊圆点由 20×16 缩到 15×12，在 84 宽的音量轨上不再过大。
+	// Background 置为透明，保持迷你条自身的底色不被覆盖。
+	MiniPlayerUI *ui.Theme
 
 	// 方案 A 专属层级背景色
 	ShellBg       ui.Color // 顶部 Tab 栏背景
@@ -138,28 +142,33 @@ func buildDarkPalette() *Palette {
 	ws := *t
 	ws.SurfaceHover = ui.Transparent
 
+	mp := *t
+	mp.Spacing = 3
+	mp.Background = ui.Transparent
+
 	return &Palette{
-		Dark:          true,
-		UI:            t,
-		WorkspaceUI:   &ws,
-		ShellBg:       ui.Hex("#18181b"),
-		SidebarBg:     ui.Hex("#141417"),
-		CanvasBg:      ui.Hex("#1e1e22"),
-		SurfaceBg:     ui.Hex("#26262c"),
-		SurfaceHover:  ui.Hex("#2d2d35"),
-		SurfaceActive: ui.Hex("#35353f"),
-		Border:        ui.RGBA(255, 255, 255, 0.09),
-		BorderStrong:  ui.RGBA(255, 255, 255, 0.16),
-		TextPrimary:   ui.Hex("#f4f4f5"),
-		TextSecondary: ui.Hex("#a1a1aa"),
-		TextMuted:     ui.Hex("#71717a"),
-		Accent:        ui.Hex("#3b82f6"),
-		AccentHover:   ui.Hex("#60a5fa"),
-		AccentSoft:    ui.RGBA(59, 130, 246, 0.18),
-		AccentBorder:  ui.RGBA(59, 130, 246, 0.45),
-		AccentText:    ui.Hex("#ffffff"),
-		Danger:        ui.Hex("#f87171"),
-		DangerSoft:    ui.RGBA(248, 113, 113, 0.15),
+		Dark:              true,
+		UI:                t,
+		WorkspaceUI:       &ws,
+		MiniPlayerUI:      &mp,
+		ShellBg:           ui.Hex("#18181b"),
+		SidebarBg:         ui.Hex("#141417"),
+		CanvasBg:          ui.Hex("#1e1e22"),
+		SurfaceBg:         ui.Hex("#26262c"),
+		SurfaceHover:      ui.Hex("#2d2d35"),
+		SurfaceActive:     ui.Hex("#35353f"),
+		Border:            ui.RGBA(255, 255, 255, 0.09),
+		BorderStrong:      ui.RGBA(255, 255, 255, 0.16),
+		TextPrimary:       ui.Hex("#f4f4f5"),
+		TextSecondary:     ui.Hex("#a1a1aa"),
+		TextMuted:         ui.Hex("#71717a"),
+		Accent:            ui.Hex("#3b82f6"),
+		AccentHover:       ui.Hex("#60a5fa"),
+		AccentSoft:        ui.RGBA(59, 130, 246, 0.18),
+		AccentBorder:      ui.RGBA(59, 130, 246, 0.45),
+		AccentText:        ui.Hex("#ffffff"),
+		Danger:            ui.Hex("#f87171"),
+		DangerSoft:        ui.RGBA(248, 113, 113, 0.15),
 		FolderColor:       ui.Hex("#60a5fa"),
 		PDFColor:          ui.Hex("#f87171"),
 		DocColor:          ui.Hex("#818cf8"),
@@ -197,28 +206,33 @@ func buildLightPalette() *Palette {
 	ws := *t
 	ws.SurfaceHover = ui.Transparent
 
+	mp := *t
+	mp.Spacing = 3
+	mp.Background = ui.Transparent
+
 	return &Palette{
-		Dark:          false,
-		UI:            t,
-		WorkspaceUI:   &ws,
-		ShellBg:       ui.Hex("#ededf0"),
-		SidebarBg:     ui.Hex("#f5f5f7"),
-		CanvasBg:      ui.Hex("#ffffff"),
-		SurfaceBg:     ui.Hex("#f4f4f6"),
-		SurfaceHover:  ui.Hex("#eaecef"),
-		SurfaceActive: ui.Hex("#e2e5ea"),
-		Border:        ui.RGBA(15, 23, 42, 0.09),
-		BorderStrong:  ui.RGBA(15, 23, 42, 0.16),
-		TextPrimary:   ui.Hex("#18181b"),
-		TextSecondary: ui.Hex("#52525b"),
-		TextMuted:     ui.Hex("#71717a"),
-		Accent:        ui.Hex("#2563eb"),
-		AccentHover:   ui.Hex("#1d4ed8"),
-		AccentSoft:    ui.RGBA(37, 99, 235, 0.11),
-		AccentBorder:  ui.RGBA(37, 99, 235, 0.35),
-		AccentText:    ui.Hex("#ffffff"),
-		Danger:        ui.Hex("#dc2626"),
-		DangerSoft:    ui.RGBA(220, 38, 38, 0.10),
+		Dark:              false,
+		UI:                t,
+		WorkspaceUI:       &ws,
+		MiniPlayerUI:      &mp,
+		ShellBg:           ui.Hex("#ededf0"),
+		SidebarBg:         ui.Hex("#f5f5f7"),
+		CanvasBg:          ui.Hex("#ffffff"),
+		SurfaceBg:         ui.Hex("#f4f4f6"),
+		SurfaceHover:      ui.Hex("#eaecef"),
+		SurfaceActive:     ui.Hex("#e2e5ea"),
+		Border:            ui.RGBA(15, 23, 42, 0.09),
+		BorderStrong:      ui.RGBA(15, 23, 42, 0.16),
+		TextPrimary:       ui.Hex("#18181b"),
+		TextSecondary:     ui.Hex("#52525b"),
+		TextMuted:         ui.Hex("#71717a"),
+		Accent:            ui.Hex("#2563eb"),
+		AccentHover:       ui.Hex("#1d4ed8"),
+		AccentSoft:        ui.RGBA(37, 99, 235, 0.11),
+		AccentBorder:      ui.RGBA(37, 99, 235, 0.35),
+		AccentText:        ui.Hex("#ffffff"),
+		Danger:            ui.Hex("#dc2626"),
+		DangerSoft:        ui.RGBA(220, 38, 38, 0.10),
 		FolderColor:       ui.Hex("#3b82f6"),
 		PDFColor:          ui.Hex("#dc2626"),
 		DocColor:          ui.Hex("#4f46e5"),
