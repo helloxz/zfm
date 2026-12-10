@@ -529,6 +529,108 @@ func TestScrollPositionRestoredOnBack(t *testing.T) {
 			t.Fatalf("expected folder_060 visible in grid after returning to B1")
 		}
 	})
+
+	// 场景 3：网格视图滚到底部 -> 进入空的子文件夹 -> 点击后退 / 上级目录 -> 滚动条保持底部而非重置到 0
+	// 回归：进入空目录时 ui.GridView 不会布局，若提前调用 grid.ScrollTo(0) 会残留未消费的 req 顶掉返回时的 gridScroll.Y。
+	for _, tc := range []struct {
+		name      string
+		returnKey i18n.Key
+	}{
+		{name: "grid-view-empty-subfolder-back", returnKey: i18n.Back},
+		{name: "grid-view-empty-subfolder-up", returnKey: i18n.Up},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := core.NewAppStateWithPath(root)
+			state.SetViewMode(core.ViewGrid)
+			state.WaitAllAsync()
+			state.SetSort(fsops.SortName, true)
+
+			v := NewAppView(state, nil)
+			tt := ui.NewTester(v.View, 1120, 720)
+			tt.Frame()
+
+			pv := v.paneViewFor(state.ActivePane())
+			if pv.gridScroll.MaxY <= 0 {
+				t.Fatalf("expected scrollable grid, got MaxY=%v", pv.gridScroll.MaxY)
+			}
+			// 滚动到最底部，选中并进入最后一个空子文件夹 folder_119
+			pv.gridScroll.Y = pv.gridScroll.MaxY
+			tt.Frame()
+			tt.Frame()
+
+			beforeY := pv.gridScroll.Y
+			if beforeY < pv.gridScroll.MaxY-20 {
+				t.Fatalf("expected grid scrolled to bottom near %v, got Y=%v", pv.gridScroll.MaxY, beforeY)
+			}
+
+			emptySub := filepath.Join(root, "folder_119")
+			if err := tt.Click("folder_119"); err != nil {
+				t.Fatalf("click empty folder_119 at bottom: %v", err)
+			}
+			tt.Key(0, ui.KeyEnter)
+			state.WaitAllAsync()
+			tt.Frame()
+			if state.ActivePane().Path != emptySub || len(state.ActivePane().Visible) != 0 {
+				t.Fatalf("expected entered empty %q, got path=%q len=%d", emptySub, state.ActivePane().Path, len(state.ActivePane().Visible))
+			}
+
+			// 点击后退或上级目录返回 root，确认滚动条未归零且底部条目仍可见
+			if err := tt.Click(i18n.T(i18n.LangZH, tc.returnKey)); err != nil {
+				t.Fatalf("click %v: %v", tc.returnKey, err)
+			}
+			state.WaitAllAsync()
+			tt.Frame()
+			tt.Frame()
+
+			afterY := pv.gridScroll.Y
+			if afterY < beforeY-20 || afterY > beforeY+20 {
+				t.Fatalf("expected grid scroll Y restored near %v after returning from empty dir, got %v", beforeY, afterY)
+			}
+			if !tt.HasText("folder_119") {
+				t.Fatalf("expected folder_119 visible at bottom after returning from empty dir")
+			}
+		})
+	}
+
+	// 场景 4：网格视图滚到底部 -> 切到空目录新 Tab -> 切回原 Tab -> 滚动条保持底部不被残留 ScrollTo(0) 顶回顶部
+	t.Run("grid-view-switch-empty-tab-and-back", func(t *testing.T) {
+		emptyTabDir := filepath.Join(root, "folder_119")
+		state := core.NewAppStateWithPath(root)
+		state.SetViewMode(core.ViewGrid)
+		state.WaitAllAsync()
+		state.SetSort(fsops.SortName, true)
+
+		v := NewAppView(state, nil)
+		tt := ui.NewTester(v.View, 1120, 720)
+		tt.Frame()
+
+		pv := v.paneViewFor(state.ActivePane())
+		pv.gridScroll.Y = pv.gridScroll.MaxY
+		tt.Frame()
+		tt.Frame()
+
+		beforeY := pv.gridScroll.Y
+		if beforeY < 600 {
+			t.Fatalf("expected grid scrolled to bottom, got Y=%v", beforeY)
+		}
+
+		// 新建空目录 Tab 并渲染一帧，再切回第一个 Tab
+		state.NewTab(emptyTabDir)
+		state.WaitAllAsync()
+		tt.Frame()
+
+		state.SwitchTab(0)
+		tt.Frame()
+		tt.Frame()
+
+		afterY := pv.gridScroll.Y
+		if afterY < beforeY-20 || afterY > beforeY+20 {
+			t.Fatalf("expected tab 0 grid scroll Y restored near %v after visiting empty tab, got %v", beforeY, afterY)
+		}
+		if !tt.HasText("folder_119") {
+			t.Fatalf("expected folder_119 visible after switching back from empty tab")
+		}
+	})
 }
 
 func TestUXRefinementsBreadcrumbSortAndEject(t *testing.T) {

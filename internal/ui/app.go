@@ -52,9 +52,12 @@ type paneViewState struct {
 	lastNavVersion     uint64
 	lastVersion        uint64
 	lastViewMode       core.ViewMode
-	activePath         string                  // 当前屏幕实际渲染的目录路径
-	pendingRestorePath string                  // 等待异步加载完成后恢复滚动位置的目录路径
-	dirMemory          map[string]dirScrollPos // 有界目录滚动位置记忆表
+	activePath           string                  // 当前屏幕实际渲染的目录路径
+	pendingRestorePath   string                  // 等待异步加载完成后恢复滚动位置的目录路径
+	pendingResetScroll   bool                    // 切到无记忆目录时延迟到首次非空渲染再复位顶部，避免空目录留下未消费的 ScrollTo(0)
+	pendingGridY         float32                 // 网格视图恢复目标 Y（用于在同帧未 prune 被旧目录 MaxY 钳制时下一帧补正一次）
+	awaitingScrollLayout bool                    // 本帧刚下发滚动恢复/复位请求，等待 layout + paint 完成后再允许 recordScroll 采样
+	dirMemory            map[string]dirScrollPos // 有界目录滚动位置记忆表
 	memTick            uint64
 	// entryIndex 仅在 pane.Version 变化时重建一次，使状态栏统计选中大小保持 O(已选数) 而非每帧扫描全目录。
 	entryIndex map[string]int
@@ -169,18 +172,22 @@ func (pv *paneViewState) rebuildIndex(pane *core.PaneState) {
 	}
 }
 
-// prepareScrollForRender 在目录异步加载完成后执行一次性的位置与选中态恢复。
-// 返回 true 表示本帧刚下发滚动恢复请求，调用方应跳过本帧末的 recordScroll，待布局生效后再采样。
-func (pv *paneViewState) prepareScrollForRender(pane *core.PaneState, mode core.ViewMode) bool {
+// prepareScrollForRender 在目录异步加载完成且非空（本帧确定会构建并布局列表/网格）时，
+// 执行一次性的位置恢复、首次进目录归零或网格同帧钳制补正。
+// 任何滚动请求下发后都会置位 pv.awaitingScrollLayout，直到本帧 layout + paint 完成后才放行 recordScroll，
+// 防止 MyGo 同帧多 Pass 期间在布局生效前误采旧偏移覆盖 dirMemory。
+func (pv *paneViewState) prepareScrollForRender(c *ui.Context, pane *core.PaneState, mode core.ViewMode) {
 	if pane == nil || pane.Loading || len(pane.Visible) == 0 {
-		return false
+		return
 	}
 	if pv.pendingRestorePath != "" && pv.pendingRestorePath == pane.Path {
 		pos, ok := pv.dirMemory[pane.Path]
 		pv.pendingRestorePath = ""
+		pv.pendingResetScroll = false
+		pv.pendingGridY = 0
 		pv.activePath = pane.Path
 		if !ok {
-			return false
+			return
 		}
 
 		// 重建当前目录路径索引，O(1) 定位锚点行与之前选中的文件夹
@@ -215,19 +222,65 @@ func (pv *paneViewState) prepareScrollForRender(pane *core.PaneState, mode core.
 		if mode == core.ViewGrid {
 			if pos.gridScrollY > 0 {
 				pv.gridScroll.Y = pos.gridScrollY
+				// 若目录在点击返回的同一帧 Pass 0→1 之间迅速加载完成，旧 GridView 节点尚未 prune，
+				// MyGo 可能按上一个短目录的 contentH 暂时钳制 Y；记录目标并请求下一帧复核一次。
+				if pv.gridScroll.MaxY < pos.gridScrollY {
+					pv.pendingGridY = pos.gridScrollY
+					c.Invalidate()
+				}
 			} else if anchorIdx > 0 {
 				pv.grid.ScrollTo(anchorIdx, ui.Start)
 			}
 		} else if anchorIdx > 0 {
 			pv.table.ScrollTo(anchorIdx, ui.Start)
 		}
-		return true
+		pv.awaitingScrollLayout = true
+		return
+	}
+
+	if pv.pendingResetScroll {
+		// 延迟到非空渲染帧才按当前视图模式精准下发 ScrollTo(0)：
+		// 既不会在空目录/加载态残留未消费的 req，也不会在列表模式下向未渲染的 GridState 写入悬空请求。
+		pv.pendingResetScroll = false
+		pv.pendingGridY = 0
+		pv.activePath = pane.Path
+		if mode == core.ViewGrid {
+			pv.grid.ScrollTo(0, ui.Start)
+			pv.gridScroll.Y = 0
+		} else {
+			pv.table.ScrollTo(0, ui.Start)
+		}
+		pv.awaitingScrollLayout = true
+		return
+	}
+
+	// 若本帧已由切 Tab（syncSlotsForTab）下发网格恢复目标且旧槽位 MaxY 小于目标，主动请求下一帧复核一次。
+	if pv.awaitingScrollLayout && pv.pendingGridY > 0 && mode == core.ViewGrid && pv.gridScroll.MaxY < pv.pendingGridY {
+		c.Invalidate()
+		return
+	}
+
+	// 网格恢复后的单次复核（布局完成后执行）：若上一帧因旧节点未 prune 被短目录 MaxY 钳制，
+	// 此时 GridView 已按新目录高度更新了 MaxY，补写一次精确偏移即可无缝归位且不再干涉后续滚动。
+	if !pv.awaitingScrollLayout && pv.pendingGridY > 0 {
+		targetY := pv.pendingGridY
+		pv.pendingGridY = 0
+		if mode == core.ViewGrid && pv.gridScroll.MaxY > 0 {
+			if targetY > pv.gridScroll.MaxY {
+				targetY = pv.gridScroll.MaxY
+			}
+			diff := pv.gridScroll.Y - targetY
+			if diff < -1 || diff > 1 {
+				pv.gridScroll.Y = targetY
+				pv.awaitingScrollLayout = true
+				return
+			}
+		}
 	}
 
 	if pv.activePath != pane.Path {
 		pv.activePath = pane.Path
 	}
-	return false
 }
 
 // recordScroll 在每帧渲染完稳定目录后记录当前滚动位置（O(1)、零切片分配），供后续返回时恢复。
@@ -235,7 +288,7 @@ func (pv *paneViewState) recordScroll(pane *core.PaneState, mode core.ViewMode) 
 	if pane == nil || pane.Loading || len(pane.Visible) == 0 {
 		return
 	}
-	if pv.activePath != pane.Path || pv.pendingRestorePath != "" {
+	if pv.activePath != pane.Path || pv.pendingRestorePath != "" || pv.pendingResetScroll || pv.awaitingScrollLayout {
 		return
 	}
 	if pv.dirMemory == nil {
@@ -608,6 +661,8 @@ func (v *AppView) syncPendingSelections(tb *core.Tab) {
 			spv.markSelectionDirty()
 			p.SelectSyncPaths = nil
 			spv.pendingRestorePath = ""
+			spv.pendingResetScroll = false
+			spv.pendingGridY = 0
 			if p.SelectedRow >= 0 && p.SelectedRow < len(p.Visible) {
 				if v.state.ViewMode == core.ViewGrid {
 					spv.grid.ScrollIntoView(p.SelectedRow)
@@ -695,14 +750,15 @@ func (v *AppView) paneViewForSlot(pane *core.PaneState, slotIdx int) *paneViewSt
 		}
 		pv.activePath = ""
 		pv.hasSavedTabScroll = false
+		pv.pendingGridY = 0
+		pv.awaitingScrollLayout = false
 
 		if _, remembered := pv.dirMemory[pane.Path]; remembered {
 			pv.pendingRestorePath = pane.Path
+			pv.pendingResetScroll = false
 		} else {
 			pv.pendingRestorePath = ""
-			pv.table.ScrollTo(0, ui.Start)
-			pv.grid.ScrollTo(0, ui.Start)
-			pv.gridScroll.Y = 0
+			pv.pendingResetScroll = true
 		}
 	} else if pv.lastVersion != pane.Version {
 		// 目录原地刷新/静默同步或过滤变更后：重建路径索引并剔除已被外部删除的残留选中项，保留仍存在的条目高亮
@@ -757,13 +813,17 @@ func (v *AppView) syncSlotsForTab(tb *core.Tab) {
 		if prevID != 0 && prevID != nextID {
 			hadPrev[i] = true
 			if oldPV := v.paneViews[prevID]; oldPV != nil {
-				first, _ := v.slots[i].table.Visible()
-				if first < 0 {
-					first = 0
+				// 仅当旧面板已在该槽位稳定渲染过时，才保存其槽位滚动位置；
+				// 若旧面板一直停留在空目录/加载态，避免把上一个面板残留在槽位中的偏移误记给它。
+				if !oldPV.pendingResetScroll && oldPV.pendingRestorePath == "" && !oldPV.awaitingScrollLayout {
+					first, _ := v.slots[i].table.Visible()
+					if first < 0 {
+						first = 0
+					}
+					oldPV.savedTableFirst = first
+					oldPV.savedGridScrollY = v.slots[i].gridScroll.Y
+					oldPV.hasSavedTabScroll = true
 				}
-				oldPV.savedTableFirst = first
-				oldPV.savedGridScrollY = v.slots[i].gridScroll.Y
-				oldPV.hasSavedTabScroll = true
 				oldPV.marquee.reset()
 			}
 		}
@@ -786,16 +846,28 @@ func (v *AppView) syncSlotsForTab(tb *core.Tab) {
 			v.focusWorkspace = true
 		}
 		if pv != nil && pv.hasSavedTabScroll {
-			v.slots[i].table.ScrollTo(pv.savedTableFirst, ui.Start)
-			v.slots[i].gridScroll.Y = pv.savedGridScrollY
-		} else {
-			if first, _ := v.slots[i].table.Visible(); first > 0 {
-				v.slots[i].table.ScrollTo(0, ui.Start)
+			pv.pendingResetScroll = false
+			if !p.Loading && len(p.Visible) > 0 {
+				if v.state.ViewMode == core.ViewGrid {
+					if pv.savedGridScrollY > 0 {
+						v.slots[i].gridScroll.Y = pv.savedGridScrollY
+						pv.pendingGridY = pv.savedGridScrollY
+					} else {
+						v.slots[i].grid.ScrollTo(0, ui.Start)
+						v.slots[i].gridScroll.Y = 0
+						pv.pendingGridY = 0
+					}
+				} else {
+					v.slots[i].table.ScrollTo(pv.savedTableFirst, ui.Start)
+					pv.pendingGridY = 0
+				}
+				pv.awaitingScrollLayout = true
 			}
-			if v.slots[i].gridScroll.Y != 0 {
-				v.slots[i].grid.ScrollTo(0, ui.Start)
-				v.slots[i].gridScroll.Y = 0
-			}
+		} else if pv != nil && pv.pendingRestorePath == "" {
+			// 新 Tab 或从未稳定渲染过的面板延迟到非空渲染时再复位顶部，
+			// 防止空目录/加载中 Tab 向常驻槽位写入未消费的 grid.ScrollTo(0) 影响其他 Tab 恢复。
+			pv.pendingResetScroll = true
+			pv.pendingGridY = 0
 		}
 	}
 }

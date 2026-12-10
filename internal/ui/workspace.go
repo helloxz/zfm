@@ -145,12 +145,13 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 				return
 			}
 
-			// 若目标目录存在历史滚动记忆，在其异步加载完成后一次性恢复滚动位置与选中态
-			restored := pv.prepareScrollForRender(pane, v.state.ViewMode)
+			// 若目标目录存在历史滚动记忆或待归零标记，在其加载完成且非空时一次性下发滚动请求
+			pv.prepareScrollForRender(c, pane, v.state.ViewMode)
 
 			// 切换列表 / 网格视图时，自动将当前选中条目滚入新视图可视区域并交还键盘焦点
 			if pv.lastViewMode != v.state.ViewMode {
 				pv.lastViewMode = v.state.ViewMode
+				pv.pendingGridY = 0
 				pv.marquee.reset()
 				pv.dragHoverFolderPath = ""
 				if isActive {
@@ -214,8 +215,14 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 				}
 			}
 
-			// 持续记录当前稳定目录的视口滚动位置，恢复当帧跳过采样以避免旧布局覆盖刚恢复的位置
-			if !restored {
+			// 本帧刚下发滚动恢复/复位请求时，挂接一次性绘制完成回调以在 layout + paint 之后解除采样抑制，
+			// 避免 MyGo 同帧多 Pass 在布局生效前提前调用 recordScroll 覆盖 dirMemory。
+			if pv.awaitingScrollLayout {
+				contentBox.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+					pv.awaitingScrollLayout = false
+				})
+			} else {
+				// 持续记录当前稳定目录的视口滚动位置
 				pv.recordScroll(pane, v.state.ViewMode)
 			}
 		})
