@@ -983,7 +983,7 @@ var enTable = [keyCount]string{
 	PropFolders:                 "Folders",
 	SettingsSystem:              "System",
 	SettingsTakeOverFinder:      "Replace Finder Opening",
-	SettingsTakeOverFinderDesc:  "Make “Open Folder” and “Reveal in Finder” from other apps open ZFM",
+	SettingsTakeOverFinderDesc:  "Other apps' “Open Folder” and “Reveal in Finder” open ZFM",
 	TakeOverConfirmDesc:         "This changes the system default for folders (LaunchServices and the global NSFileViewer), and takes effect after the other apps restart. You can restore Finder here at any time.",
 	TakeOverEnable:              "Enable",
 	ToastTakeOverEnabled:        "Finder opening taken over",

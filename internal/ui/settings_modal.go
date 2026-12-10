@@ -165,6 +165,49 @@ func (v *AppView) renderLangOption(c *ui.Context, pal *theme.Palette, target i18
 	}
 }
 
+// renderSettingsToggleRow 渲染设置卡片里的「图标 + 标题 / 说明 + 开关」内容行。
+// 开关只和标题同行并垂直居中（标题行至少 24 高，与 24 图标中心同轴）；
+// 说明独占整行宽度，不再被右侧开关挤窄而出现孤字换行。
+// 返回开关本帧是否被点击。
+func (v *AppView) renderSettingsToggleRow(c *ui.Context, pal *theme.Palette, key string, icon icons.Name, title, desc string, on bool) bool {
+	clicked := false
+	ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
+		ui.Box(c).
+			Width(24).
+			Height(24).
+			Radius(6).
+			Background(pal.AccentSoft).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Shrink(0).
+			Children(func() {
+				ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(pal.Accent)
+			})
+
+		ui.Column(c).Grow(1).Gap(6).AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c).
+				MinHeight(24).
+				Gap(8).
+				AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).
+				Children(func() {
+					ui.Text(c, title).
+						FontSize(12).
+						FontWeight(500).
+						TextColor(pal.TextPrimary)
+					if v.renderSettingsSwitch(c, pal, key, title, on) {
+						clicked = true
+					}
+				})
+
+			ui.Text(c, desc).
+				FontSize(11).
+				TextColor(pal.TextMuted)
+		})
+	})
+	return clicked
+}
+
 // renderFinderTakeOverSection 渲染「系统集成 → 接管访达打开」开关。
 // 仅在 macOS 运行于 .app 包内时出现（LaunchServices 才能登记本应用为文件夹处理器）。
 func (v *AppView) renderFinderTakeOverSection(c *ui.Context, pal *theme.Palette, lang i18n.Lang) {
@@ -181,33 +224,12 @@ func (v *AppView) renderFinderTakeOverSection(c *ui.Context, pal *theme.Palette,
 			Background(pal.SurfaceBg).
 			Border(1, pal.Border).
 			Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).
-						Width(24).
-						Height(24).
-						Radius(6).
-						Background(pal.AccentSoft).
-						AlignItems(ui.Center).
-						Justify(ui.Center).
-						Shrink(0).
-						Children(func() {
-							ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(14).TextColor(pal.Accent)
-						})
-
-					ui.Column(c).Grow(1).Gap(2).AlignItems(ui.Stretch).Children(func() {
-						ui.Text(c, i18n.T(lang, i18n.SettingsTakeOverFinder)).
-							FontSize(12).
-							FontWeight(500).
-							TextColor(pal.TextPrimary)
-						ui.Text(c, i18n.T(lang, i18n.SettingsTakeOverFinderDesc)).
-							FontSize(11).
-							TextColor(pal.TextMuted)
-					})
-
-					if v.renderSettingsSwitch(c, pal, "finder-takeover-switch", i18n.T(lang, i18n.SettingsTakeOverFinder), v.state.FinderTakeOver) {
-						v.toggleFinderTakeOver()
-					}
-				})
+				if v.renderSettingsToggleRow(c, pal, "finder-takeover-switch", icons.ExternalLink,
+					i18n.T(lang, i18n.SettingsTakeOverFinder),
+					i18n.T(lang, i18n.SettingsTakeOverFinderDesc),
+					v.state.FinderTakeOver) {
+					v.toggleFinderTakeOver()
+				}
 
 				// 开启会改写系统默认打开方式，首次接管前就地二次确认
 				if v.takeOverConfirm {
@@ -263,33 +285,12 @@ func (v *AppView) renderAnonymousStatsSection(c *ui.Context, pal *theme.Palette,
 			Background(pal.SurfaceBg).
 			Border(1, pal.Border).
 			Children(func() {
-				ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-					ui.Box(c).
-						Width(24).
-						Height(24).
-						Radius(6).
-						Background(pal.AccentSoft).
-						AlignItems(ui.Center).
-						Justify(ui.Center).
-						Shrink(0).
-						Children(func() {
-							ui.Icon(c, icons.Get(icons.InfoCircle)).FontSize(14).TextColor(pal.Accent)
-						})
-
-					ui.Column(c).Grow(1).Gap(2).AlignItems(ui.Stretch).Children(func() {
-						ui.Text(c, i18n.T(lang, i18n.SettingsAnonymousStats)).
-							FontSize(12).
-							FontWeight(500).
-							TextColor(pal.TextPrimary)
-						ui.Text(c, i18n.T(lang, i18n.SettingsAnonymousStatsDesc)).
-							FontSize(11).
-							TextColor(pal.TextMuted)
-					})
-
-					if v.renderSettingsSwitch(c, pal, "anonymous-stats-switch", i18n.T(lang, i18n.SettingsAnonymousStats), v.state.AnonymousStats) {
-						v.state.SetAnonymousStats(!v.state.AnonymousStats)
-					}
-				})
+				if v.renderSettingsToggleRow(c, pal, "anonymous-stats-switch", icons.InfoCircle,
+					i18n.T(lang, i18n.SettingsAnonymousStats),
+					i18n.T(lang, i18n.SettingsAnonymousStatsDesc),
+					v.state.AnonymousStats) {
+					v.state.SetAnonymousStats(!v.state.AnonymousStats)
+				}
 			})
 	})
 }
