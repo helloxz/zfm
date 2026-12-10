@@ -122,6 +122,10 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 							if m.Item(i18n.T(lang, i18n.Settings)).Chosen() {
 								v.state.ToggleSettings()
 							}
+							// 操作日志：打开日志弹窗并直接定位到「操作」筛选。
+							if m.Item(i18n.T(lang, i18n.LogsActionTitle)).Chosen() {
+								v.openLogs(logsFilterOps)
+							}
 							// 开发版/未配置 updates 的构建没有更新回调，直接不展示避免出现点了没反应的菜单项
 							if v.OnCheckUpdates != nil {
 								if m.Item(i18n.T(lang, i18n.CheckForUpdates)).Chosen() {

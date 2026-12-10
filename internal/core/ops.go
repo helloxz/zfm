@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"zfm/internal/applog"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/platform"
@@ -84,6 +85,11 @@ func (s *AppState) DrainToasts() []ToastNotice {
 }
 
 func (s *AppState) pushToast(title, desc string, isErr bool) {
+	// 所有用户可见的错误统一在此落一条本地日志：一处覆盖编辑器保存、图片解码、
+	// 打开失败、收藏失效等全部散落调用点，不必在每个业务分支重复埋点。
+	if isErr {
+		applog.Error(title, desc)
+	}
 	s.asyncMu.Lock()
 	s.toasts = append(s.toasts, ToastNotice{Title: title, Desc: desc, IsError: isErr})
 	wake := s.onWake
@@ -91,6 +97,50 @@ func (s *AppState) pushToast(title, desc string, isErr bool) {
 	if wake != nil {
 		wake()
 	}
+}
+
+// Notify 供界面层展示一条轻量结果提示（如「日志已复制」），不写入错误日志。
+func (s *AppState) Notify(title, desc string) {
+	s.pushToast(title, desc, false)
+}
+
+// ClearLogs 在后台删除本地日志文件并清空内存缓冲。
+// 放到协程里执行：渲染帧内不做磁盘 I/O；清空后 applog 版本号自增，界面下一帧自动刷新。
+func (s *AppState) ClearLogs() {
+	lang := s.Lang
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		if err := applog.Clear(); err != nil {
+			s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+			return
+		}
+		s.pushToast(i18n.T(lang, i18n.LogsCleared), "", false)
+	}()
+}
+
+// sampleLogNames 取少量代表条目的展示名（最多 2 个）：日志是概要而非完整审计，
+// 批量操作只留前几个名字，其余通过总数体现；超长名字由 applog 统一截断。
+func sampleLogNames(paths []string) []string {
+	const max = 2
+	n := len(paths)
+	if n > max {
+		n = max
+	}
+	if n == 0 {
+		return nil
+	}
+	names := make([]string, n)
+	for i := 0; i < n; i++ {
+		names[i] = filepath.Base(paths[i])
+	}
+	return names
+}
+
+// logOpSummary 记录一次文件操作概要。调用点均为后台 goroutine 的收尾分支，
+// 因此不会进入渲染帧；落盘由 applog 的独立协程完成，不阻塞操作本身。
+func logOpSummary(kind string, total, done int, src, dest string, paths []string, err error) {
+	applog.Op(kind, total, done, src, dest, sampleLogNames(paths), err)
 }
 
 func (s *AppState) enqueueOpResult(res opResult) {
@@ -424,6 +474,7 @@ func (s *AppState) startTransferAsync(destPaneID uint64, destDir string, sources
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
+		defer applog.Recover("transfer-detect")
 		if conflicts := fsops.DetectNameConflicts(sources, destDir); len(conflicts) > 0 {
 			s.enqueueOpResult(opResult{
 				conflict: &TransferConflictState{
@@ -452,6 +503,7 @@ func (s *AppState) executeTransferAsync(destPaneID uint64, destDir string, sourc
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
+		defer applog.Recover("transfer")
 		s.runTransferWork(destPaneID, destDir, sources, move, clearClip, isTransfer, policy, lang)
 	}()
 }
@@ -466,6 +518,19 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 				dirs = append(dirs, d)
 			}
 		}
+	}
+
+	// 日志动作名：移动 / 跨栏与拖放复制 / 应用内粘贴，三者语义不同，便于用户回看时区分。
+	logKind := applog.KindCopy
+	switch {
+	case move:
+		logKind = applog.KindMove
+	case !isTransfer:
+		logKind = applog.KindPaste
+	}
+	srcDir := ""
+	if len(sources) > 0 {
+		srcDir = filepath.Dir(sources[0])
 	}
 
 	taskID, ctx, finishTask := s.beginTransferTask(sources, destDir, move)
@@ -483,6 +548,7 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
+			logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, err)
 			s.enqueueOpResult(opResult{
 				paneID:      destPaneID,
 				refreshDirs: dirs,
@@ -491,6 +557,7 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 			})
 			return
 		}
+		logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, err)
 		s.enqueueOpResult(opResult{
 			paneID:      destPaneID,
 			refreshDirs: dirs,
@@ -501,6 +568,7 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 	}
 
 	if len(created) == 0 {
+		logOpSummary(logKind, len(sources), 0, srcDir, destDir, sources, nil)
 		s.enqueueOpResult(opResult{
 			toast: &ToastNotice{Title: i18n.T(lang, i18n.ToastSkipped), Desc: formatCountDesc(lang, sources)},
 		})
@@ -517,6 +585,7 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 		titleKey = i18n.ToastPasted
 	}
 
+	logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, nil)
 	s.enqueueOpResult(opResult{
 		paneID:      destPaneID,
 		refreshDirs: dirs,
@@ -545,12 +614,20 @@ func (s *AppState) TrashPaths(paths []string) {
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
+		defer applog.Recover("trash")
 		var firstErr error
+		done := 0
 		for _, target := range targets {
-			if err := platform.MoveToTrash(target); err != nil && firstErr == nil {
-				firstErr = err
+			if err := platform.MoveToTrash(target); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
 			}
+			done++
 		}
+		// 只记录一条概要：永久不可逆操作之外，移入回收站也保留可回看的历史。
+		logOpSummary(applog.KindTrash, len(targets), done, dir, "", targets, firstErr)
 		if firstErr != nil {
 			s.enqueueOpResult(opResult{
 				paneID:      paneID,
@@ -664,6 +741,7 @@ func (s *AppState) ConfirmPermanentDelete() {
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
+		defer applog.Recover("delete")
 		defer s.releaseWatchDir(dir)
 
 		var lastEmit time.Time
@@ -686,6 +764,9 @@ func (s *AppState) ConfirmPermanentDelete() {
 		}
 
 		res := fsops.DeletePermanentWithProgress(context.Background(), targets, onProgress)
+
+		// 永久删除不可恢复，日志除了数量还保留前几个条目名，便于用户事后核对。
+		logOpSummary(applog.KindDelete, len(targets), res.Deleted, dir, "", names, res.FirstErr)
 
 		out := opResult{
 			paneID:         paneID,

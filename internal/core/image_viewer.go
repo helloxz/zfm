@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"zfm/internal/applog"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/platform"
@@ -290,7 +291,9 @@ func (s *AppState) TrashCurrentImageViewerImage() {
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
+		defer applog.Recover("viewer-trash")
 		if err := platform.MoveToTrash(path); err != nil {
+			logOpSummary(applog.KindTrash, 1, 0, dir, "", []string{path}, err)
 			s.enqueueOpResult(opResult{
 				refreshDirs: []string{dir},
 				viewerTrash: &imageViewerTrashResult{path: path},
@@ -298,6 +301,7 @@ func (s *AppState) TrashCurrentImageViewerImage() {
 			})
 			return
 		}
+		logOpSummary(applog.KindTrash, 1, 1, dir, "", []string{path}, nil)
 		s.enqueueOpResult(opResult{
 			refreshDirs: []string{dir},
 			viewerTrash: &imageViewerTrashResult{path: path, removed: true},

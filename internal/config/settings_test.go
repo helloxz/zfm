@@ -221,8 +221,8 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.SettingsPath != filepath.Join(wantCfg, "settings.json") {
 			t.Fatalf("unexpected SettingsPath=%q", p.SettingsPath)
 		}
-		if p.CacheDir == "" || p.DataDir == "" {
-			t.Fatalf("expected non-empty DataDir and CacheDir, got %+v", p)
+		if p.CacheDir == "" || p.DataDir == "" || p.LogDir == "" {
+			t.Fatalf("expected non-empty DataDir, CacheDir and LogDir, got %+v", p)
 		}
 	})
 
@@ -247,6 +247,7 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.ConfigDir != filepath.Join(wantRoot, "config") ||
 			p.DataDir != filepath.Join(wantRoot, "data") ||
 			p.CacheDir != filepath.Join(wantRoot, "cache") ||
+			p.LogDir != filepath.Join(wantRoot, "data", "logs") ||
 			p.SettingsPath != filepath.Join(wantRoot, "config", "settings.json") {
 			t.Fatalf("unexpected dev paths: %+v (want under %q)", p, wantRoot)
 		}
@@ -265,6 +266,7 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.ConfigDir != filepath.Join(custom, "config") ||
 			p.DataDir != filepath.Join(custom, "data") ||
 			p.CacheDir != filepath.Join(custom, "cache") ||
+			p.LogDir != filepath.Join(custom, "data", "logs") ||
 			p.SettingsPath != filepath.Join(custom, "config", "settings.json") {
 			t.Fatalf("unexpected override paths: %+v", p)
 		}

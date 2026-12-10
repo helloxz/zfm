@@ -109,3 +109,22 @@ func TestRootVolumeLabel(t *testing.T) {
 		t.Fatalf("en RootVolume = %q, want Root", got)
 	}
 }
+
+// TestLogsKeysTranslated 校验本地日志相关的全部文案在中英文下都已填写，
+// 避免新增键只补了一半、界面出现空白按钮。
+func TestLogsKeysTranslated(t *testing.T) {
+	keys := []Key{
+		Logs, LogsActionTitle, LogsOpenDir, LogsClear, LogsClearConfirm,
+		LogsFilterAll, LogsFilterOps, LogsFilterErrors, LogsEmpty, LogsCleared,
+		LogsOpCopy, LogsOpMove, LogsOpPaste, LogsOpTrash, LogsOpDelete,
+		LogsOpError, LogsOpSystem, LogsOpPanic, LogsStatusOK, LogsStatusPartial,
+		LogsStatusFailed, LogsStatusSkipped, LogsStatusWarn, LogsStatusCanceled,
+	}
+	for _, lang := range []Lang{LangZH, LangEN} {
+		for _, k := range keys {
+			if got := T(lang, k); got == "" {
+				t.Fatalf("missing translation lang=%d key=%d", lang, k)
+			}
+		}
+	}
+}

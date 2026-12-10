@@ -438,6 +438,8 @@ type AppState struct {
 	Lang         i18n.Lang
 	SettingsOpen bool
 	AboutOpen    bool
+	// LogsOpen 是本地日志弹窗的开关（纯界面态，不落盘）。
+	LogsOpen bool
 
 	// 系统「打开文件夹 / 在访达中显示」接管状态（内存态，始终以系统实际状态为准，不落盘）
 	FinderTakeOver          bool
@@ -1483,12 +1485,35 @@ func (s *AppState) ToggleSettings() {
 	s.SettingsOpen = !s.SettingsOpen
 	if s.SettingsOpen {
 		s.AboutOpen = false
+		s.LogsOpen = false
 	}
+}
+
+// OpenLogs 打开本地日志弹窗（菜单入口），并关闭其他应用级模态。
+func (s *AppState) OpenLogs() {
+	s.SettingsOpen = false
+	s.AboutOpen = false
+	s.LogsOpen = true
+}
+
+// ToggleLogs 打开/关闭本地日志弹窗；与设置、关于互斥，保证同一时间只显示一个应用级模态。
+func (s *AppState) ToggleLogs() {
+	s.LogsOpen = !s.LogsOpen
+	if s.LogsOpen {
+		s.SettingsOpen = false
+		s.AboutOpen = false
+	}
+}
+
+// CloseLogs 关闭日志弹窗。
+func (s *AppState) CloseLogs() {
+	s.LogsOpen = false
 }
 
 // OpenAbout 打开关于弹窗，并关闭设置弹窗，保证同一时间只显示一个应用级模态。
 func (s *AppState) OpenAbout() {
 	s.SettingsOpen = false
+	s.LogsOpen = false
 	s.AboutOpen = true
 }
 

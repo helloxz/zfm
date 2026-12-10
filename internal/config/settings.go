@@ -20,6 +20,7 @@ type Paths struct {
 	ConfigDir     string // 轻量配置目录（settings.json、bookmarks.json、快捷键等）
 	DataDir       string // 持久业务数据目录（搜索索引、历史库等）
 	CacheDir      string // 可随时清空重建的缓存目录（缩略图、图标磁盘缓存等）
+	LogDir        string // 本地日志目录（错误与复制/移动/删除操作概要，仅供用户自查）
 	SettingsPath  string // 主设置文件完整路径
 	BookmarksPath string // 个人收藏独立存储文件（有序列表 + 颜色 + 别名）
 	IsDev         bool   // 当前是否处于开发隔离模式
@@ -114,10 +115,37 @@ func ResolvePaths() (Paths, error) {
 		ConfigDir:     configDir,
 		DataDir:       dataDir,
 		CacheDir:      cacheDir,
+		LogDir:        resolveProdLogDir(dataDir),
 		SettingsPath:  filepath.Join(configDir, "settings.json"),
 		BookmarksPath: filepath.Join(configDir, "bookmarks.json"),
 		IsDev:         false,
 	}, nil
+}
+
+// resolveProdLogDir 返回正式版的本地日志目录：
+// macOS 遵循系统惯例放到 ~/Library/Logs/zfm，Windows 放到 %LocalAppData%\zfm\logs，
+// Linux 遵循 XDG 规范（$XDG_STATE_HOME/zfm/logs，缺省 ~/.local/state/zfm/logs）。
+// 解析失败时退回数据目录下的 logs，保证日志功能不会因为路径不可得而整体失效。
+func resolveProdLogDir(dataDir string) string {
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "darwin":
+		if home != "" {
+			return filepath.Join(home, "Library", "Logs", "zfm")
+		}
+	case "windows":
+		if base, err := os.UserCacheDir(); err == nil && base != "" {
+			return filepath.Join(base, "zfm", "logs")
+		}
+	default:
+		if state := strings.TrimSpace(os.Getenv("XDG_STATE_HOME")); state != "" {
+			return filepath.Join(state, "zfm", "logs")
+		}
+		if home != "" {
+			return filepath.Join(home, ".local", "state", "zfm", "logs")
+		}
+	}
+	return filepath.Join(dataDir, "logs")
 }
 
 // DefaultPath 返回当前运行模式下主设置文件（settings.json）的完整路径。
@@ -131,10 +159,12 @@ func DefaultPath() (string, error) {
 
 func buildScopedPaths(root string, isDev bool) Paths {
 	cfgDir := filepath.Join(root, "config")
+	dataDir := filepath.Join(root, "data")
 	return Paths{
 		ConfigDir:     cfgDir,
-		DataDir:       filepath.Join(root, "data"),
+		DataDir:       dataDir,
 		CacheDir:      filepath.Join(root, "cache"),
+		LogDir:        filepath.Join(dataDir, "logs"),
 		SettingsPath:  filepath.Join(cfgDir, "settings.json"),
 		BookmarksPath: filepath.Join(cfgDir, "bookmarks.json"),
 		IsDev:         isDev,

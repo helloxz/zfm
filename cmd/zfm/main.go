@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 
+	"zfm/internal/applog"
 	"zfm/internal/config"
 	"zfm/internal/core"
 	"zfm/internal/i18n"
@@ -26,6 +27,25 @@ import (
 
 func main() {
 	paths, pathsErr := config.ResolvePaths()
+	// 本地日志：只记录 warning / error 与复制、移动、删除的操作概要，仅存本机，
+	// 可在左下角「更多」菜单的「操作日志」查看。
+	// 初始化失败（目录不可写）时自动退化为纯内存日志，不影响任何功能。
+	if pathsErr == nil {
+		closeLog, logErr := applog.Init(applog.Options{Dir: paths.LogDir})
+		defer closeLog()
+		if logErr != nil {
+			log.Printf("zfm: log file unavailable, memory only: %v", logErr)
+		}
+	}
+	// 主线程 panic：先写入日志并 flush，再按原语义继续崩溃（系统仍会生成崩溃报告）。
+	defer func() {
+		if r := recover(); r != nil {
+			applog.Panic("main", r)
+			log.Printf("zfm: panic: %v", r)
+			panic(r)
+		}
+	}()
+
 	settingsPath := ""
 	if pathsErr == nil {
 		settingsPath = paths.SettingsPath
@@ -43,7 +63,7 @@ func main() {
 	if pathsErr == nil {
 		bookmarks, err := config.LoadBookmarks(paths.BookmarksPath)
 		if err != nil {
-			log.Printf("zfm: bookmarks unreadable, quarantined: %v", err)
+			applog.Error("bookmarks.json unreadable (quarantined)", err.Error())
 			_ = config.QuarantineBookmarks(paths.BookmarksPath)
 		}
 		state.SetBookmarks(bookmarks)
@@ -166,7 +186,7 @@ func main() {
 				bookmarksHasPending = false
 				bookmarksSaveMu.Unlock()
 				if err := config.SaveBookmarks(bookmarksPath, next); err != nil {
-					log.Printf("zfm: save bookmarks: %v", err)
+					applog.Error("save bookmarks.json", err.Error())
 				}
 			}
 		}()
@@ -239,7 +259,7 @@ func main() {
 		state.SetOnWake(win.Invalidate)
 		// 启动当前可见面板的单层目录监听（仅盯当前激活标签页的 1~2 个可见目录，零轮询、无 CGO）
 		if err := state.StartDirWatch(); err != nil {
-			log.Printf("zfm: directory watch unavailable (fallback to focus refresh): %v", err)
+			applog.Warn("directory watch unavailable, fallback to focus refresh: " + err.Error())
 		}
 		// 宿主图标与已安装应用处理器就绪后异步刷新一次，以获取完整列表并预热菜单应用图标
 		state.RefreshOpenInTargetsAsync()
@@ -270,6 +290,8 @@ func main() {
 
 	defer state.Close()
 	if err := mygo.App.Run(); err != nil {
+		applog.Error("app run failed", err.Error())
+		applog.Sync()
 		log.Fatal(err)
 	}
 }

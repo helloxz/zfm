@@ -405,6 +405,8 @@ type AppView struct {
 	visibleDeletesBuf     []core.DeleteTask
 	// takeOverConfirm 记录「接管访达打开」的首次确认是否展开（UI 瞬态，不落盘）。
 	takeOverConfirm bool
+	// logs 是本地日志弹窗的界面态（快照、筛选与展开行）。
+	logs logsViewState
 	// 侧边栏收藏的行内重命名瞬态（不落盘，关闭即释放）。
 	bookmarkRenameID     string
 	bookmarkRenameText   string
@@ -633,9 +635,10 @@ func (v *AppView) View(c *ui.Context) {
 			v.renderAudioBar(c, pal)
 		})
 
-	// 模态弹窗覆盖层：设置/关于弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器
+	// 模态弹窗覆盖层：设置/关于/日志弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器
 	v.renderSettingsModal(c, pal)
 	v.renderAboutModal(c, pal)
+	v.renderLogsModal(c, pal)
 	v.renderPropertiesModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
 	v.renderRunConfirmModal(c, pal)
@@ -966,7 +969,11 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if c.Shortcut(ui.Cmd, ui.KeyComma) {
 		v.state.ToggleSettings()
 	}
-	if v.state.SettingsOpen || v.state.AboutOpen || v.state.DeleteConfirmOpen || v.state.TransferConflict.Open {
+	// 查看本地日志（错误与文件操作概要）。
+	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
+		v.state.ToggleLogs()
+	}
+	if v.state.SettingsOpen || v.state.AboutOpen || v.state.LogsOpen || v.state.DeleteConfirmOpen || v.state.TransferConflict.Open {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyT) {

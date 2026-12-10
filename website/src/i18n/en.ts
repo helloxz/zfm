@@ -248,7 +248,7 @@ export const en: Copy = {
       'ZFM privacy policy: files are processed locally, anonymous usage stats are opt-out, and this website only uses its own analytics.',
     title: 'Privacy Policy',
     updatedLabel: 'Last updated',
-    updatedDate: '2026-12-08',
+    updatedDate: '2026-12-10',
     intro:
       'ZFM is a local-first desktop file manager. This policy covers two things: how the app handles data, and how this website handles visits.',
     summaryTitle: 'In short',
@@ -266,6 +266,8 @@ export const en: Copy = {
 <p>Theme, language, view mode, sort order, the hidden-file toggle, split state and privacy settings are stored in a local config file so they can be restored on the next launch. You can find and delete them in the system's app data directory.</p>
 <h3>Cache</h3>
 <p>Thumbnails and some previews are cached locally to speed up repeat browsing. You can delete the cache at any time; it rebuilds automatically.</p>
+<h3>Local logs</h3>
+<p>ZFM records errors and a summary of the copy, move and delete actions you perform (paths, counts and error text) on your own machine, to help troubleshoot problems. Logs stay local, never include file contents and are never uploaded; you can view and clear them from the Action Log item in the More menu at the bottom-left.</p>
 <h3>Clipboard and file operations</h3>
 <p>ZFM reads or writes the clipboard and the affected files only when you copy, cut, paste or drag them yourself.</p>`,
       },

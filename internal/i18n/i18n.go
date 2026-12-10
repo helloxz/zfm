@@ -362,6 +362,31 @@ const (
 	// 大目录快捷跳转：右侧悬浮的「回到顶部 / 回到底部」按钮提示。
 	ScrollToTop
 	ScrollToBottom
+	// 本地日志：设置入口、日志弹窗的筛选/操作类型与状态文案。
+	Logs
+	LogsActionTitle
+	LogsOpenDir
+	LogsClear
+	LogsClearConfirm
+	LogsFilterAll
+	LogsFilterOps
+	LogsFilterErrors
+	LogsEmpty
+	LogsCleared
+	LogsOpCopy
+	LogsOpMove
+	LogsOpPaste
+	LogsOpTrash
+	LogsOpDelete
+	LogsOpError
+	LogsOpSystem
+	LogsOpPanic
+	LogsStatusOK
+	LogsStatusPartial
+	LogsStatusFailed
+	LogsStatusSkipped
+	LogsStatusWarn
+	LogsStatusCanceled
 	keyCount
 )
 
@@ -701,6 +726,30 @@ var zhTable = [keyCount]string{
 	ToastRunFailed:              "运行失败",
 	ScrollToTop:                 "回到顶部",
 	ScrollToBottom:              "回到底部",
+	Logs:                        "日志",
+	LogsActionTitle:             "操作日志",
+	LogsOpenDir:                 "打开日志目录",
+	LogsClear:                   "清除日志",
+	LogsClearConfirm:            "再次点击清除",
+	LogsFilterAll:               "全部",
+	LogsFilterOps:               "操作",
+	LogsFilterErrors:            "错误",
+	LogsEmpty:                   "暂无日志记录",
+	LogsCleared:                 "已清除日志",
+	LogsOpCopy:                  "复制",
+	LogsOpMove:                  "移动",
+	LogsOpPaste:                 "粘贴",
+	LogsOpTrash:                 "移入废纸篓",
+	LogsOpDelete:                "永久删除",
+	LogsOpError:                 "错误",
+	LogsOpSystem:                "系统",
+	LogsOpPanic:                 "崩溃",
+	LogsStatusOK:                "完成",
+	LogsStatusPartial:           "部分完成",
+	LogsStatusFailed:            "失败",
+	LogsStatusSkipped:           "已跳过",
+	LogsStatusWarn:              "警告",
+	LogsStatusCanceled:          "已取消",
 }
 
 var enTable = [keyCount]string{
@@ -1039,6 +1088,30 @@ var enTable = [keyCount]string{
 	ToastRunFailed:              "Failed to Run",
 	ScrollToTop:                 "Scroll to Top",
 	ScrollToBottom:              "Scroll to Bottom",
+	Logs:                        "Logs",
+	LogsActionTitle:             "Action Log",
+	LogsOpenDir:                 "Open Log Folder",
+	LogsClear:                   "Clear Logs",
+	LogsClearConfirm:            "Click again to clear",
+	LogsFilterAll:               "All",
+	LogsFilterOps:               "Actions",
+	LogsFilterErrors:            "Errors",
+	LogsEmpty:                   "No log entries yet",
+	LogsCleared:                 "Logs cleared",
+	LogsOpCopy:                  "Copy",
+	LogsOpMove:                  "Move",
+	LogsOpPaste:                 "Paste",
+	LogsOpTrash:                 "Move to Trash",
+	LogsOpDelete:                "Permanently Delete",
+	LogsOpError:                 "Error",
+	LogsOpSystem:                "System",
+	LogsOpPanic:                 "Crash",
+	LogsStatusOK:                "Done",
+	LogsStatusPartial:           "Partly done",
+	LogsStatusFailed:            "Failed",
+	LogsStatusSkipped:           "Skipped",
+	LogsStatusWarn:              "Warning",
+	LogsStatusCanceled:          "Canceled",
 }
 
 func init() {
