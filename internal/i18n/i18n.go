@@ -359,6 +359,9 @@ const (
 	ConfirmRunDesc
 	ConfirmRunOK
 	ToastRunFailed
+	// 大目录快捷跳转：右侧悬浮的「回到顶部 / 回到底部」按钮提示。
+	ScrollToTop
+	ScrollToBottom
 	keyCount
 )
 
@@ -696,6 +699,8 @@ var zhTable = [keyCount]string{
 	ConfirmRunDesc:              "“%s” 没有可执行权限，运行时将先为其添加执行权限。",
 	ConfirmRunOK:                "设为可执行并运行",
 	ToastRunFailed:              "运行失败",
+	ScrollToTop:                 "回到顶部",
+	ScrollToBottom:              "回到底部",
 }
 
 var enTable = [keyCount]string{
@@ -1032,6 +1037,8 @@ var enTable = [keyCount]string{
 	ConfirmRunDesc:              "“%s” is not executable. It will be made executable before running.",
 	ConfirmRunOK:                "Make Executable and Run",
 	ToastRunFailed:              "Failed to Run",
+	ScrollToTop:                 "Scroll to Top",
+	ScrollToBottom:              "Scroll to Bottom",
 }
 
 func init() {

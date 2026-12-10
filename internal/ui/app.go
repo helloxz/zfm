@@ -72,6 +72,10 @@ type paneViewState struct {
 	listHasRowBounds  bool
 	// marquee 维护空白区左键拖拽框选的状态机（网格与列表共用）。
 	marquee marqueeState
+	// jumpTopShown / jumpBottomShown 是右侧悬浮「回顶 / 到底」按钮的上一帧显隐状态，
+	// 仅用于阈值滞回，避免滚动停在临界位置时控件反复淡入淡出。
+	jumpTopShown    bool
+	jumpBottomShown bool
 	// 路径补全下拉的滚动状态：滚动期间暂停悬停底色，避免内容从静止指针下经过时背景条逐帧跳变
 	// （MyGo 的 ComboboxBase 把鼠标悬停与键盘高亮合成同一索引，滚动会让它随内容反复换行）。
 	suggestScroll   ui.ScrollState

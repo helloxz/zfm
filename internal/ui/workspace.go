@@ -154,6 +154,8 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 				pv.pendingGridY = 0
 				pv.marquee.reset()
 				pv.dragHoverFolderPath = ""
+				// 视图切换后重新判定悬浮跳转控件的阈值，避免沿用上一视图的滞回状态。
+				pv.jumpTopShown, pv.jumpBottomShown = false, false
 				if isActive {
 					v.focusWorkspace = true
 				}
@@ -190,6 +192,10 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 					paintMarqueeOverlay(p, pal, pv)
 				})
 			}
+
+			// 大目录快捷跳转：右侧中段的悬浮「回顶 / 到底」覆盖层。
+			// 必须放在列表 / 网格之后构建，保证 Absolute 覆盖层命中优先于底层行与空白区。
+			v.renderScrollJump(c, pal, pane, pv, slotIdx)
 
 			// 空格快速预览：快捷键绑定在文件工作区容器上，而不是窗口级快捷键。
 			// 这样焦点在工具栏按钮、侧边栏等控件时空格仍归它们处理（MyGo 的按键路由语义），
