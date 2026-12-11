@@ -408,11 +408,13 @@ type AppState struct {
 	nextPaneID  uint64
 
 	// 侧边栏导航项与选中状态
-	QuickAccess        []SidebarEntry
-	Bookmarks          []Bookmark
-	BookmarksCollapsed bool
-	Locations          []SidebarEntry
-	SidebarSelected    string
+	QuickAccess          []SidebarEntry
+	Bookmarks            []Bookmark
+	QuickAccessCollapsed bool
+	BookmarksCollapsed   bool
+	LocationsCollapsed   bool
+	Locations            []SidebarEntry
+	SidebarSelected      string
 
 	// 本机可用的外部打开目标与已安装应用缓存（异步探测并更新，渲染帧零 I/O 直接消费）
 	OpenInTargets   []platform.OpenInTarget
@@ -1421,6 +1423,25 @@ func (s *AppState) SetSidebarWidth(w float32) {
 		return
 	}
 	s.SidebarWidth = w
+	s.notifyPrefsChange()
+}
+
+// SetQuickAccessCollapsed 记忆「快速访问」分组的折叠状态，并触发全局偏好异步落盘。
+// 快速访问由系统探测生成、用户不可增删，折叠只影响展示，不改动条目本身。
+func (s *AppState) SetQuickAccessCollapsed(collapsed bool) {
+	if s.QuickAccessCollapsed == collapsed {
+		return
+	}
+	s.QuickAccessCollapsed = collapsed
+	s.notifyPrefsChange()
+}
+
+// SetLocationsCollapsed 记忆「位置与设备」分组的折叠状态，并触发全局偏好异步落盘。
+func (s *AppState) SetLocationsCollapsed(collapsed bool) {
+	if s.LocationsCollapsed == collapsed {
+		return
+	}
+	s.LocationsCollapsed = collapsed
 	s.notifyPrefsChange()
 }
 

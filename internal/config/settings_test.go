@@ -29,8 +29,10 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 		SortBy:         "size",
 		SortAsc:        true,
 		EditorWordWrap: true,
-		// 收藏分组的折叠状态属于纯界面偏好，与主题、语言一起走 settings.json
-		BookmarksCollapsed: true,
+		// 收藏 / 快速访问 / 位置与设备的折叠状态属于纯界面偏好，与主题、语言一起走 settings.json
+		BookmarksCollapsed:   true,
+		QuickAccessCollapsed: true,
+		LocationsCollapsed:   true,
 		// 侧边栏宽度同样持久化，加载后应原样恢复
 		SidebarWidth: 288,
 		// 音频迷你播放器音量同样跨会话记忆
@@ -60,6 +62,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if !st.BookmarksCollapsed {
 		t.Fatal("Apply should restore the favorites collapsed preference")
+	}
+	if !st.QuickAccessCollapsed || !st.LocationsCollapsed {
+		t.Fatal("Apply should restore the quick access / locations collapsed preference")
 	}
 	if st.SidebarWidth != 288 {
 		t.Fatalf("Apply should restore the sidebar width, got %v", st.SidebarWidth)

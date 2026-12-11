@@ -41,6 +41,10 @@ type Settings struct {
 	AnonymousStats bool `json:"anonymous_stats"`
 	// BookmarksCollapsed 记忆侧边栏「个人收藏」分组的折叠状态（默认展开）。
 	BookmarksCollapsed bool `json:"bookmarks_collapsed"`
+	// QuickAccessCollapsed 记忆侧边栏「快速访问」分组的折叠状态（默认展开）。
+	QuickAccessCollapsed bool `json:"quick_access_collapsed"`
+	// LocationsCollapsed 记忆侧边栏「位置与设备」分组的折叠状态（默认展开）。
+	LocationsCollapsed bool `json:"locations_collapsed"`
 	// SidebarWidth 是左侧边栏的用户拖拽宽度（DIP），越界值加载时统一钳制。
 	SidebarWidth float32 `json:"sidebar_width"`
 	// AudioVolume 是音频迷你播放器记住的音量（0~1）；缺省字段回退内置默认值。
@@ -314,6 +318,8 @@ func Apply(s *core.AppState, p Settings) {
 	s.EditorWordWrap = p.EditorWordWrap
 	s.AnonymousStats = p.AnonymousStats
 	s.BookmarksCollapsed = p.BookmarksCollapsed
+	s.QuickAccessCollapsed = p.QuickAccessCollapsed
+	s.LocationsCollapsed = p.LocationsCollapsed
 	s.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
 	s.SetAudioVolume(p.AudioVolume)
 
@@ -362,6 +368,8 @@ func Snapshot(s *core.AppState) Settings {
 	p.EditorWordWrap = s.EditorWordWrap
 	p.AnonymousStats = s.AnonymousStats
 	p.BookmarksCollapsed = s.BookmarksCollapsed
+	p.QuickAccessCollapsed = s.QuickAccessCollapsed
+	p.LocationsCollapsed = s.LocationsCollapsed
 	p.SidebarWidth = core.ClampSidebarWidth(s.SidebarWidth)
 	p.AudioVolume = s.AudioVolumePreference()
 	p.SortBy = s.SortBy.String()

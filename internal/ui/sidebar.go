@@ -57,9 +57,13 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 			scrollEl := ui.Scroll(c).Grow(1).MinHeight(0).TrackScroll(&v.sidebarScroll)
 			scrollEl.Children(func() {
 				ui.Column(c).Padding(6, 10, 10, 10).Gap(14).Children(func() {
-					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.QuickAccess), v.state.QuickAccess)
+					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.QuickAccess), "quick-access-header",
+						v.state.QuickAccessCollapsed, v.state.QuickAccess,
+						func() { v.state.SetQuickAccessCollapsed(!v.state.QuickAccessCollapsed) })
 					v.renderBookmarksSection(c, pal)
-					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.Locations), v.state.Locations)
+					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.Locations), "locations-header",
+						v.state.LocationsCollapsed, v.state.Locations,
+						func() { v.state.SetLocationsCollapsed(!v.state.LocationsCollapsed) })
 				})
 			})
 			v.autoscrollDuringBookmarkDrag(c, scrollEl)
@@ -165,16 +169,57 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 		})
 }
 
-func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title string, entries []core.SidebarEntry) {
+// renderSidebarGroupHeader 绘制可折叠分组的标题行：标题 + 右侧标记槽内的折叠箭头，
+// 点击整行切换折叠状态。快速访问 / 个人收藏 / 位置与设备共用同一套视觉与点击面积，
+// 箭头与收藏颜色圆点共用 sidebarMarkerSlot，保证右侧标记列严格对齐。
+func renderSidebarGroupHeader(c *ui.Context, pal *theme.Palette, title, key string, collapsed bool) bool {
+	header := ui.ButtonBase(c.Key(key)).
+		Padding(2, 10, 4, 10).
+		Radius(6).
+		Gap(6).
+		AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).
+		Label(title)
+	if header.Pressed() {
+		header.Background(pal.SurfaceActive)
+	} else if header.Hovered() {
+		header.Background(pal.SurfaceHover)
+	}
+	chevron := icons.ChevronDown
+	if collapsed {
+		chevron = icons.ChevronRight
+	}
+	header.Children(func() {
+		ui.Text(c, title).
+			FontSize(11).
+			Bold().
+			TextColor(pal.TextMuted).
+			SingleLine().
+			Grow(1)
+		ui.Row(c).
+			Width(sidebarMarkerSlot).
+			Height(sidebarMarkerSlot).
+			Shrink(0).
+			AlignItems(ui.Center).
+			Justify(ui.Center).
+			Children(func() {
+				ui.Icon(c, icons.Get(chevron)).FontSize(11).TextColor(pal.TextMuted)
+			})
+	})
+	return header.Clicked()
+}
+
+// renderSidebarSection 渲染系统生成的导航分组（快速访问 / 位置与设备）。
+// 标题行是折叠开关，折叠后只保留标题，条目不参与渲染（也不占用滚动高度）。
+func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title, headerKey string, collapsed bool, entries []core.SidebarEntry, onToggle func()) {
 	lang := v.state.Lang
 	ui.Column(c).Gap(sidebarRowGap).Children(func() {
-		ui.Row(c).Padding(2, 10, 4, 10).Children(func() {
-			ui.Text(c, title).
-				FontSize(11).
-				Bold().
-				TextColor(pal.TextMuted).
-				SingleLine()
-		})
+		if renderSidebarGroupHeader(c, pal, title, headerKey, collapsed) && onToggle != nil {
+			onToggle()
+		}
+		if collapsed {
+			return
+		}
 
 		for _, entry := range entries {
 			entry := entry
@@ -420,41 +465,7 @@ func (v *AppView) renderBookmarksSection(c *ui.Context, pal *theme.Palette) {
 	collapsed := v.state.BookmarksCollapsed
 
 	ui.Column(c).Gap(sidebarRowGap).Children(func() {
-		header := ui.ButtonBase(c.Key("bookmarks-header")).
-			Padding(2, 10, 4, 10).
-			Radius(6).
-			Gap(6).
-			AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).
-			Label(i18n.T(lang, i18n.Favorites))
-		if header.Pressed() {
-			header.Background(pal.SurfaceActive)
-		} else if header.Hovered() {
-			header.Background(pal.SurfaceHover)
-		}
-		chevron := icons.ChevronDown
-		if collapsed {
-			chevron = icons.ChevronRight
-		}
-		header.Children(func() {
-			ui.Text(c, i18n.T(lang, i18n.Favorites)).
-				FontSize(11).
-				Bold().
-				TextColor(pal.TextMuted).
-				SingleLine().
-				Grow(1)
-			// 折叠箭头与收藏圆点共用同一 12px 标记槽并居中，避免右对齐导致两者中心线相差 2px。
-			ui.Row(c).
-				Width(sidebarMarkerSlot).
-				Height(sidebarMarkerSlot).
-				Shrink(0).
-				AlignItems(ui.Center).
-				Justify(ui.Center).
-				Children(func() {
-					ui.Icon(c, icons.Get(chevron)).FontSize(11).TextColor(pal.TextMuted)
-				})
-		})
-		if header.Clicked() {
+		if renderSidebarGroupHeader(c, pal, i18n.T(lang, i18n.Favorites), "bookmarks-header", collapsed) {
 			v.state.SetBookmarksCollapsed(!collapsed)
 		}
 
