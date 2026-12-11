@@ -348,10 +348,10 @@ func TestMarkdownPreviewToggleEscAndRelease(t *testing.T) {
 		t.Fatalf("click preview button: %v", err)
 	}
 	tt.Frame()
-	if !v.editorView.md.open {
+	if !v.editorView.preview.open || !v.editorView.preview.markdown {
 		t.Fatal("expected markdown preview open")
 	}
-	if v.editorView.md.text == "" || v.editorView.md.opts == nil || v.editorView.md.images == nil {
+	if v.editorView.preview.text == "" || v.editorView.preview.opts == nil || v.editorView.preview.images == nil {
 		t.Fatal("expected preview snapshot and image loader to be initialized")
 	}
 	for _, want := range []string{"预览标题", "正文", "code", "列表项", "引用", "列 A", "fmt.Println(\"hi\")"} {
@@ -362,7 +362,7 @@ func TestMarkdownPreviewToggleEscAndRelease(t *testing.T) {
 	saveSnapshot(t, tt, "editor_markdown_preview.png")
 
 	// 本地图片由后台 goroutine 解码，完成后应重绘为图像而不是 alt 文本。
-	v.editorView.md.images.WaitIdle()
+	v.editorView.preview.images.WaitIdle()
 	tt.Frame()
 
 	// Esc 只退出预览，不关闭弹窗，并释放预览资源。
@@ -371,8 +371,8 @@ func TestMarkdownPreviewToggleEscAndRelease(t *testing.T) {
 	if !state.Editor.Open {
 		t.Fatal("Escape in preview must not close the editor modal")
 	}
-	md := &v.editorView.md
-	if md.open || md.opts != nil || md.images != nil || md.text != "" || md.tooLarge {
+	md := &v.editorView.preview
+	if md.open || md.opts != nil || md.images != nil || md.text != "" {
 		t.Fatalf("preview resources not released: %+v", md)
 	}
 	if v.editorView.buf == nil {
@@ -397,7 +397,7 @@ func TestMarkdownPreviewToggleEscAndRelease(t *testing.T) {
 	}
 }
 
-func TestMarkdownPreviewTooLargeAndNonMarkdown(t *testing.T) {
+func TestTextPreviewToggleAndLargeMarkdownFallback(t *testing.T) {
 	root := t.TempDir()
 	var big strings.Builder
 	big.WriteString("# 大文件\n\n")
@@ -423,10 +423,32 @@ func TestMarkdownPreviewTooLargeAndNonMarkdown(t *testing.T) {
 
 	previewLabel := i18n.T(state.Lang, i18n.EditorPreview)
 
-	// 非 Markdown 文件不显示预览入口。
+	// 1. 非 Markdown 文件同样提供预览入口，进入只读文本预览。
 	openEditorOn(t, tt, state, "demo.go")
-	if err := tt.Click(previewLabel); err == nil {
-		t.Fatal("preview button must not exist for non-Markdown files")
+	if err := tt.Click(previewLabel); err != nil {
+		t.Fatalf("preview button must exist for non-Markdown text files: %v", err)
+	}
+	tt.Frame()
+	p := &v.editorView.preview
+	if !p.open || p.markdown {
+		t.Fatalf("expected read-only text preview, got open=%v markdown=%v", p.open, p.markdown)
+	}
+	if !v.editorView.state.ReadOnly {
+		t.Fatal("editor state must be read-only while previewing")
+	}
+	if v.editorView.state.LineNumbers != editor.LineNumbersOff || v.editorView.state.CursorShape != editor.CursorNone {
+		t.Fatal("text preview should hide line numbers and caret")
+	}
+	saveSnapshot(t, tt, "editor_text_preview.png")
+
+	// Esc 只退出预览，回到可编辑状态且不关闭弹窗。
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !state.Editor.Open || p.open {
+		t.Fatal("Escape should leave text preview and keep the editor open")
+	}
+	if v.editorView.state.ReadOnly {
+		t.Fatal("editor state should be editable again after leaving preview")
 	}
 	tt.Key(ui.Cmd, ui.KeyW)
 	tt.Frame()
@@ -434,27 +456,25 @@ func TestMarkdownPreviewTooLargeAndNonMarkdown(t *testing.T) {
 		t.Fatal("expected demo.go editor closed")
 	}
 
-	// 超限文档直接提示，不解析、不加载图片。
+	// 2. 超过 Markdown 排版上限时回退为只读纯文本预览，不解析排版、不加载图片。
 	openEditorOn(t, tt, state, "big.md")
 	if err := tt.Click(previewLabel); err != nil {
 		t.Fatalf("click preview on large markdown: %v", err)
 	}
 	tt.Frame()
-	md := &v.editorView.md
-	if !md.open || !md.tooLarge {
-		t.Fatalf("expected tooLarge preview, got open=%v tooLarge=%v", md.open, md.tooLarge)
+	if !p.open || p.markdown {
+		t.Fatalf("expected text fallback preview, got open=%v markdown=%v", p.open, p.markdown)
 	}
-	if md.text != "" || md.opts != nil || md.images != nil {
-		t.Fatal("too-large preview must not keep text or image resources")
+	if p.text != "" || p.opts != nil || p.images != nil {
+		t.Fatal("text fallback preview must not keep markdown text or image resources")
 	}
-	saveSnapshot(t, tt, "editor_markdown_preview_too_large.png")
-	if !tt.HasText(i18n.T(state.Lang, i18n.EditorPreviewTooLarge)) {
-		t.Fatalf("missing too-large notice in %v", tt.Texts())
+	if v.editorView.state.ReadOnly != true {
+		t.Fatal("fallback preview must be read-only")
 	}
 
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if !state.Editor.Open || md.open {
+	if !state.Editor.Open || p.open {
 		t.Fatal("Escape should leave preview and keep the editor open")
 	}
 }
@@ -496,7 +516,7 @@ func TestMarkdownPreviewNetworkImageDiskCache(t *testing.T) {
 		t.Fatalf("click preview: %v", err)
 	}
 	tt.Frame()
-	v.editorView.md.images.WaitIdle()
+	v.editorView.preview.images.WaitIdle()
 	tt.Frame()
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("network requests = %d, want 1", got)
@@ -524,7 +544,7 @@ func TestMarkdownPreviewNetworkImageDiskCache(t *testing.T) {
 		t.Fatalf("reopen preview: %v", err)
 	}
 	tt.Frame()
-	v.editorView.md.images.WaitIdle()
+	v.editorView.preview.images.WaitIdle()
 	tt.Frame()
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("cached preview made %d requests, want 1", got)

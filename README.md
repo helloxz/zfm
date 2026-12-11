@@ -80,8 +80,10 @@ macOS 使用 `⌘`，Windows / Linux 使用 `Ctrl`。
 
 | 操作 | 快捷键 |
 | --- | --- |
+| 预览 / 退出预览 | 顶栏眼睛图标 |
+| 关闭预览中的弹窗 | `Space` |
 | 保存 | `⌘ S`（macOS）/ `Ctrl S` |
-| 关闭 | `Esc` 或 `⌘ W`（macOS）/ `Ctrl W` |
+| 关闭 | `Esc` 或 `⌘ W`（macOS）/ `Ctrl W`（预览态先按 `Esc` 退出预览） |
 
 ## 联系作者
 

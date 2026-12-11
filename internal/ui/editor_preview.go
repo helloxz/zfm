@@ -11,16 +11,15 @@ import (
 
 	"zfm/assets/icons"
 	"zfm/internal/core"
-	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
 
 const (
-	// mdPreviewDocMaxBytes / mdPreviewDocMaxLines 是打开 Markdown 预览的文件规模上限。
+	// mdPreviewDocMaxBytes / mdPreviewDocMaxLines 是 Markdown 排版预览的文件规模上限。
 	// mygo v0.11.1 的 markdown.View 是 immediate-mode：每帧重建整篇文档的 block，
 	// 且图片会在首次构建时全部加载。基准测试（BenchmarkMarkdownPreviewFrame）显示
-	// 1000 行约 7ms/帧，2000 行约 19ms/帧，因此超过 1000 行直接提示不支持，
-	// 避免滚动明显掉帧。
+	// 1000 行约 7ms/帧，2000 行约 19ms/帧，因此超过 1000 行不再做排版渲染，
+	// 回退为只读纯文本预览，避免滚动明显掉帧。
 	mdPreviewDocMaxBytes = 1 << 20
 	mdPreviewDocMaxLines = 1000
 
@@ -32,12 +31,14 @@ const (
 	mdPreviewContentPaddingY = 18
 )
 
-// markdownPreviewState 是文本编辑器弹窗内的 Markdown 预览瞬态。
+// editorPreviewState 是文本编辑器弹窗内的只读预览瞬态。
+// markdown 为 true 时使用 mygo 原生 Markdown 渲染（text/opts/images 有效）；
+// 为 false 时直接复用编辑器的 Buffer 做只读文本预览（不额外复制文本快照）。
 // 关闭预览时 reset 会丢弃 Options（其中缓存着已解码位图）与文本快照，
 // 让位图引用消失，GPU 纹理随后由渲染器的弱引用清扫回收。
-type markdownPreviewState struct {
+type editorPreviewState struct {
 	open     bool
-	tooLarge bool
+	markdown bool
 	text     string
 	opts     *markdown.Options
 	images   *mdImageLoader
@@ -46,44 +47,41 @@ type markdownPreviewState struct {
 }
 
 // reset 退出预览并释放会话资源：取消在途下载、丢弃位图缓存与文本快照。
-func (p *markdownPreviewState) reset() {
+func (p *editorPreviewState) reset() {
 	if p.images != nil {
 		p.images.Close()
 		p.images = nil
 	}
 	p.open = false
-	p.tooLarge = false
+	p.markdown = false
 	p.text = ""
 	p.opts = nil
 	p.scroll = ui.ScrollState{}
 	p.focus = false
 }
 
-// enter 基于当前缓冲区快照进入预览。快照包含未保存的修改，与磁盘内容无关。
+// enter 基于当前缓冲区进入预览。Markdown 快照包含未保存的修改，与磁盘内容无关；
+// 超过排版渲染上限的 Markdown 回退为只读纯文本预览，保证空格预览始终不可编辑。
 // cacheDir 为空时网络图片照常加载但不落盘（无头测试与未注入缓存的场景）。
-func (p *markdownPreviewState) enter(sess *core.EditorSession, buf *editor.Buffer, cacheDir string) {
+func (p *editorPreviewState) enter(sess *core.EditorSession, ed *editorViewState, cacheDir string) {
 	p.reset()
-	if sess == nil || buf == nil {
+	if sess == nil || ed == nil || ed.buf == nil {
 		return
 	}
-	// 先按行数粗筛，避免为超大文件复制整段字符串。
-	tooLarge := buf.LineCount() > mdPreviewDocMaxLines
-	text := ""
-	if !tooLarge {
-		text = buf.String()
-		if len(text) > mdPreviewDocMaxBytes {
-			tooLarge = true
-			text = ""
-		}
-	}
 	p.open = true
-	p.tooLarge = tooLarge
-	p.text = text
 	p.focus = true
-	if tooLarge {
+
+	// 非 Markdown，或 Markdown 文档超过排版上限：只读文本预览。
+	if !isMarkdownEditor(sess, ed) || ed.buf.LineCount() > mdPreviewDocMaxLines {
+		return
+	}
+	text := ed.buf.String()
+	if len(text) > mdPreviewDocMaxBytes {
 		return
 	}
 
+	p.markdown = true
+	p.text = text
 	dir := filepath.Dir(sess.Path)
 	// 网络图片缓存独立成子目录，便于整体清理，不污染缓存根目录。
 	cacheRoot := ""
@@ -130,38 +128,14 @@ func isMarkdownPath(path, name string) bool {
 
 // renderMarkdownPreview 渲染只读预览区（滚动容器 + mygo 原生 Markdown 视图）。
 func (v *AppView) renderMarkdownPreview(c *ui.Context, pal *theme.Palette, ed *editorViewState, panelWidth float32) {
-	lang := v.state.Lang
-	if ed.md.tooLarge {
-		ui.Column(c).
-			Grow(1).
-			MinHeight(0).
-			FillWidth().
-			Center().
-			Gap(8).
-			Padding(24).
-			Background(pal.CanvasBg).
-			Children(func() {
-				ui.Icon(c, icons.Get(icons.FileMarkdown)).FontSize(28).TextColor(pal.TextMuted)
-				ui.Text(c, i18n.T(lang, i18n.EditorPreviewTooLarge)).
-					FontSize(13).
-					TextColor(pal.TextSecondary)
-				ui.Text(c, i18n.T(lang, i18n.EditorPreviewTooLargeDesc)).
-					FontSize(11.5).
-					TextColor(pal.TextMuted).
-					MaxWidth(420).
-					TextAlign(ui.Center)
-			})
-		return
-	}
-
 	scroll := ui.Scroll(c.Key("text-editor-preview-scroll")).
 		Grow(1).
 		MinHeight(0).
 		FillWidth().
 		Background(pal.CanvasBg).
-		TrackScroll(&ed.md.scroll)
-	if ed.md.focus {
-		ed.md.focus = false
+		TrackScroll(&ed.preview.scroll)
+	if ed.preview.focus {
+		ed.preview.focus = false
 		scroll.Focus()
 	}
 	// 宽窗口下把内容收进 860 DIP 的居中栏：两侧留白按面板宽度对称放大，
@@ -178,9 +152,23 @@ func (v *AppView) renderMarkdownPreview(c *ui.Context, pal *theme.Palette, ed *e
 			Padding(mdPreviewContentPaddingY, gutter).
 			AlignItems(ui.Stretch).
 			Children(func() {
-				markdown.View(c, ed.md.text, ed.md.opts)
+				markdown.View(c, ed.preview.text, ed.preview.opts)
 			})
 	})
+}
+
+// renderTextPreview 渲染只读文本预览：直接复用编辑器控件与缓冲区，
+// 由 editor.State 的 ReadOnly 与隐藏光标/行号实现不可编辑的阅读视图，
+// 语法高亮、选中复制、滚动虚拟化均继承自 mygo 编辑器。
+func (v *AppView) renderTextPreview(c *ui.Context, ed *editorViewState) {
+	ev := editor.View(c.Key("text-editor-view"), ed.state).
+		Grow(1).
+		MinHeight(0).
+		FillWidth()
+	if ed.preview.focus {
+		ed.preview.focus = false
+		ev.Focus()
+	}
 }
 
 // editorPreviewButton 渲染顶栏预览开关：与查找/保存同样的 28×28 图标按钮，

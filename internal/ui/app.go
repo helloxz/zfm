@@ -38,27 +38,27 @@ type gridCardHit struct {
 type paneViewState struct {
 	// table / grid / gridScroll 指向 AppView 的常驻槽位控件句柄：
 	// 切换或新建 Tab 时复用同一底层虚拟化视图与已测量宽高，彻底避免首帧重建导致的列数与滚动条跳闪。
-	table              *ui.ListState
-	grid               *ui.GridState
-	gridScroll         *ui.ScrollState
-	savedTableFirst    int
-	savedGridScrollY   float32
-	hasSavedTabScroll  bool
-	selection          ui.Selection[string]
-	sort               ui.SortOrder
-	pathHandle         ui.Handle
-	searchHandle       ui.Handle
-	renameHandle       ui.Handle
-	lastNavVersion     uint64
-	lastVersion        uint64
-	lastViewMode       core.ViewMode
+	table                *ui.ListState
+	grid                 *ui.GridState
+	gridScroll           *ui.ScrollState
+	savedTableFirst      int
+	savedGridScrollY     float32
+	hasSavedTabScroll    bool
+	selection            ui.Selection[string]
+	sort                 ui.SortOrder
+	pathHandle           ui.Handle
+	searchHandle         ui.Handle
+	renameHandle         ui.Handle
+	lastNavVersion       uint64
+	lastVersion          uint64
+	lastViewMode         core.ViewMode
 	activePath           string                  // 当前屏幕实际渲染的目录路径
 	pendingRestorePath   string                  // 等待异步加载完成后恢复滚动位置的目录路径
 	pendingResetScroll   bool                    // 切到无记忆目录时延迟到首次非空渲染再复位顶部，避免空目录留下未消费的 ScrollTo(0)
 	pendingGridY         float32                 // 网格视图恢复目标 Y（用于在同帧未 prune 被旧目录 MaxY 钳制时下一帧补正一次）
 	awaitingScrollLayout bool                    // 本帧刚下发滚动恢复/复位请求，等待 layout + paint 完成后再允许 recordScroll 采样
 	dirMemory            map[string]dirScrollPos // 有界目录滚动位置记忆表
-	memTick            uint64
+	memTick              uint64
 	// entryIndex 仅在 pane.Version 变化时重建一次，使状态栏统计选中大小保持 O(已选数) 而非每帧扫描全目录。
 	entryIndex map[string]int
 	// gridRect / gridCardHits 复用切片缓存当前视口可见网格卡片的窗口坐标，用于右键预选中与空白区框选判定。
@@ -370,18 +370,18 @@ type AppView struct {
 	lastMenuAppsVer         uint64
 	slots                   [2]paneSlot
 	sidebarCollapsed        bool
-	sidebarWidth            float32            // 侧边栏实际渲染宽度（ui.Split 拖动时直接写入）
-	sidebarWidthLastFrame   float32            // 上一帧宽度，用于判断拖动是否已停下
-	sidebarWidthDirty       bool               // 宽度变化后等待一次落盘提交
-	focusWorkspace          bool               // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
-	activeDropHint          dropHint           // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
-	activeNativeDrag        *fileDragPayload     // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
-	nativeDragEnded         bool                 // 标记系统拖拽 Done 已触发（Done 早于消费 DropData 的渲染帧执行）
-	nativeDragEndedOp       transfer.Operation   // Done 回调报告的最终原生操作结果
-	nativeDragDroppedInApp  bool                 // 标记当前原生拖拽是否已在本应用内落盘，用于区分外部移动刷新
-	lastNativeDropSuggested transfer.Operation   // 最近一帧原生拖拽悬停的修饰键建议（Option/Ctrl 复制、Cmd/Shift 移动）
+	sidebarWidth            float32               // 侧边栏实际渲染宽度（ui.Split 拖动时直接写入）
+	sidebarWidthLastFrame   float32               // 上一帧宽度，用于判断拖动是否已停下
+	sidebarWidthDirty       bool                  // 宽度变化后等待一次落盘提交
+	focusWorkspace          bool                  // 切 Tab、切分栏或切换视图后一次性将键盘焦点归还给当前激活文件视图
+	activeDropHint          dropHint              // 当帧鼠标拖过有效目标时的动作提示（由底部状态栏展示，零布局抖动）
+	activeNativeDrag        *fileDragPayload      // 本窗口发起的当前原生系统拖拽元数据，延迟到结束后的下一帧末尾清空
+	nativeDragEnded         bool                  // 标记系统拖拽 Done 已触发（Done 早于消费 DropData 的渲染帧执行）
+	nativeDragEndedOp       transfer.Operation    // Done 回调报告的最终原生操作结果
+	nativeDragDroppedInApp  bool                  // 标记当前原生拖拽是否已在本应用内落盘，用于区分外部移动刷新
+	lastNativeDropSuggested transfer.Operation    // 最近一帧原生拖拽悬停的修饰键建议（Option/Ctrl 复制、Cmd/Shift 移动）
 	onNativeDragDone        func(transfer.Result) // 复用的原生拖拽结束回调，避免每个可见单元格每帧分配闭包
-	disableNativeDrag       bool                 // 仅用于无头测试器模拟窗口内 Press/Move/Release 拖拽，生产环境始终为 false
+	disableNativeDrag       bool                  // 仅用于无头测试器模拟窗口内 Press/Move/Release 拖拽，生产环境始终为 false
 	tabScroll               ui.ScrollState
 	lastActiveTabID         int
 	pendingTabMenu          tabMenuAction // 标签右键菜单的延迟操作，避免在 Tab 遍历渲染期间原地缩容
@@ -391,9 +391,10 @@ type AppView struct {
 	editorView              editorViewState
 	imageViewerView         imageViewerViewState
 	audioBar                audioBarViewState
-	// pendingMDPreview 记录通过空格快速预览打开、等待内容加载完成后自动进入
-	// Markdown 预览的路径（UI 瞬态，不落盘）；路径不匹配或弹窗关闭时立即清除。
-	pendingMDPreview string
+	// pendingPreview 记录通过空格快速预览打开、等待内容加载完成后自动进入
+	// 预览态的路径（UI 瞬态，不落盘）；路径不匹配或弹窗关闭时立即清除。
+	// Markdown 走排版预览，其余文本走只读文本预览。
+	pendingPreview string
 	// pendingSpacePreview 记录本帧空格触发的快速预览，延迟到下一帧开头执行：
 	// 若在渲染中直接打开弹窗，本帧仍会注册工作区空格快捷键，下一帧按键会被
 	// 路由回文件区而不是弹窗，导致图片查看器无法用空格关闭。
@@ -915,7 +916,8 @@ func (v *AppView) hasModalOpen() bool {
 
 // previewSelected 处理文件工作区的空格快速预览：
 // 仅当恰好选中一个文件时生效——内置图片查看器支持的格式打开查看器，
-// 文本类文件打开内置编辑器（Markdown 在内容加载完成后自动进入预览），
+// 文本类文件打开内置编辑器并在内容加载完成后自动进入预览态
+// （Markdown 走排版预览，其余文本走只读文本预览），
 // 目录、多选与其余类型一律无动作。虚拟回收站条目的路径不可靠，直接跳过。
 func (v *AppView) previewSelected(pane *core.PaneState, pv *paneViewState) {
 	if pane == nil || pv == nil || v.hasModalOpen() || pane.IsVirtualTrash() {
@@ -950,10 +952,10 @@ func (v *AppView) previewSelected(pane *core.PaneState, pv *paneViewState) {
 	}
 	// 文本：打开内置编辑器；系统废纸篓内沿用只读语义，避免误改已删除文件
 	v.state.OpenTextEditor(target, pane.IsTrash())
-	// Markdown 记录待自动预览路径，由编辑器在内容加载完成那一帧消费；
+	// 所有可编辑文本都记录待自动预览路径，由编辑器在内容加载完成那一帧消费；
 	// 超过编辑器体积上限的文件不会真正打开，不记录待预览状态。
-	if target.Size <= fsops.MaxEditableFileSize && isMarkdownPath(target.Path, target.Name) {
-		v.pendingMDPreview = target.Path
+	if target.Size <= fsops.MaxEditableFileSize {
+		v.pendingPreview = target.Path
 	}
 }
 

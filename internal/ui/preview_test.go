@@ -26,6 +26,7 @@ func setupPreviewDir(t *testing.T) (dir string, state *core.AppState, v *AppView
 	}
 	write("notes.txt", "hello world\n")
 	write("guide.md", "# Guide\n\n- item\n")
+	write("main.go", "package main\n\nfunc main() {}\n")
 	write("archive.zip", "PK\x03\x04")
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
@@ -86,8 +87,9 @@ func TestSpacePreviewImageOpensAndClosesViewer(t *testing.T) {
 	}
 }
 
-// TestSpacePreviewTextOpensEditableEditor 验证文本文件打开可编辑编辑器，且空格不会关闭编辑器。
-func TestSpacePreviewTextOpensEditableEditor(t *testing.T) {
+// TestSpacePreviewTextOpensReadOnlyPreviewAndSpaceCloses 验证文本文件按空格打开只读预览，
+// 预览态下再按空格关闭弹窗，且弹窗释放编辑器缓冲区。
+func TestSpacePreviewTextOpensReadOnlyPreviewAndSpaceCloses(t *testing.T) {
 	_, state, v, tt := setupPreviewDir(t)
 
 	clickRow(t, tt, "notes.txt")
@@ -100,22 +102,82 @@ func TestSpacePreviewTextOpensEditableEditor(t *testing.T) {
 		t.Fatal("expected text editor opened by Space")
 	}
 	if state.Editor.ReadOnly {
-		t.Fatal("expected editable editor for a regular text file")
+		t.Fatal("a regular text file session should stay editable; preview is read-only in the UI")
 	}
-	if v.editorView.buf == nil {
-		t.Fatal("expected editor buffer built after load")
+	if !v.editorView.preview.open || v.editorView.preview.markdown {
+		t.Fatal("expected read-only text preview for a plain text file")
+	}
+	if v.editorView.buf == nil || v.editorView.state == nil || !v.editorView.state.ReadOnly {
+		t.Fatal("expected a loaded buffer rendered read-only while previewing")
 	}
 
-	// 空格在可编辑正文里是输入字符，不得关闭编辑器
+	// 预览态下空格关闭弹窗（与访达快速预览一致）
 	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if state.Editor.Open {
+		t.Fatal("expected Space to close the editor modal while previewing")
+	}
+	if v.editorView.buf != nil || v.editorView.state != nil || v.editorView.preview.open {
+		t.Fatal("expected editor buffer and preview state released after closing")
+	}
+}
+
+// TestCtrlEOpensTextEditorForEditing 验证 Ctrl/Cmd+E 不受预览改动影响：
+// 直接进入可编辑状态，空格作为正文输入而不会关闭弹窗。
+func TestCtrlEOpensTextEditorForEditing(t *testing.T) {
+	_, state, v, tt := setupPreviewDir(t)
+
+	clickRow(t, tt, "notes.txt")
+	tt.Key(ui.Cmd, ui.KeyE)
+	tt.Frame()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !state.Editor.Open {
+		t.Fatal("expected editor opened by Cmd/Ctrl+E")
+	}
+	if v.editorView.preview.open {
+		t.Fatal("Cmd/Ctrl+E must open the editor directly for editing, without preview")
+	}
+	if v.editorView.state == nil || v.editorView.state.ReadOnly {
+		t.Fatal("expected editable editor state")
+	}
+
+	before := v.editorView.buf.Len()
+	tt.TypeKey(0, ui.KeySpace, " ")
 	tt.Frame()
 	if !state.Editor.Open {
 		t.Fatal("Space must not close an editable text editor")
 	}
+	if got := v.editorView.buf.Len(); got != before+1 {
+		t.Fatalf("expected Space typed into the buffer, len=%d want %d", got, before+1)
+	}
 }
 
-// TestSpacePreviewMarkdownEntersPreview 验证 Markdown 打开后自动进入预览，空格不会关闭，Esc 可关闭。
-func TestSpacePreviewMarkdownEntersPreview(t *testing.T) {
+// TestSpacePreviewCodeUsesReadOnlyPreview 验证源码文件同样进入只读预览并保留语法高亮。
+func TestSpacePreviewCodeUsesReadOnlyPreview(t *testing.T) {
+	_, state, v, tt := setupPreviewDir(t)
+
+	clickRow(t, tt, "main.go")
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	state.WaitAllAsync()
+	tt.Frame()
+
+	if !state.Editor.Open || !v.editorView.preview.open || v.editorView.preview.markdown {
+		t.Fatal("expected read-only text preview for a source file")
+	}
+	if !v.editorView.state.ReadOnly {
+		t.Fatal("source preview must render read-only")
+	}
+	if l := v.editorView.buf.Language(); l == nil || l.Name != "Go" {
+		t.Fatalf("expected Go syntax highlighting in preview, got %v", l)
+	}
+}
+
+// TestSpacePreviewMarkdownEntersPreviewAndSpaceCloses 验证 Markdown 打开后自动进入排版预览，
+// 预览态下按空格关闭弹窗。
+func TestSpacePreviewMarkdownEntersPreviewAndSpaceCloses(t *testing.T) {
 	_, state, v, tt := setupPreviewDir(t)
 
 	clickRow(t, tt, "guide.md")
@@ -127,30 +189,18 @@ func TestSpacePreviewMarkdownEntersPreview(t *testing.T) {
 	if !state.Editor.Open {
 		t.Fatal("expected editor opened for markdown")
 	}
-	if !v.editorView.md.open {
+	if !v.editorView.preview.open || !v.editorView.preview.markdown {
 		t.Fatal("expected markdown preview entered automatically")
 	}
-	if v.editorView.md.tooLarge {
-		t.Fatal("small markdown should not exceed preview limits")
-	}
 
-	// 预览态下空格不关闭编辑器（避免与翻页/输入语义冲突）
+	// 预览态下空格关闭弹窗，而不是被滚动容器当作翻页
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if !state.Editor.Open || !v.editorView.md.open {
-		t.Fatal("Space must not close the markdown preview")
-	}
-
-	// Esc 先退出预览（与 VS Code 一致），再按一次才关闭编辑器
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if !state.Editor.Open || v.editorView.md.open {
-		t.Fatal("expected first Esc to leave the markdown preview")
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
 	if state.Editor.Open {
-		t.Fatal("expected second Esc to close the editor")
+		t.Fatal("expected Space to close the editor modal while previewing markdown")
+	}
+	if v.editorView.preview.open {
+		t.Fatal("expected markdown preview state released after closing")
 	}
 }
 

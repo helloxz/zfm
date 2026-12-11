@@ -31,8 +31,9 @@ type editorViewState struct {
 	focusPending    bool
 	manualLanguage  bool // 用户手动选择语法后，重解码不再覆盖所选语法
 
-	// Markdown 预览会话（见 editor_preview.go）；弹窗关闭与切换文件时必须 reset。
-	md markdownPreviewState
+	// 只读预览会话（Markdown 排版预览或普通文本预览，见 editor_preview.go）；
+	// 弹窗关闭与切换文件时必须 reset。
+	preview editorPreviewState
 
 	// 状态栏文本缓存：仅在版本号、光标偏移或语言变化时更新，避免渲染帧每帧格式化字符串。
 	cachedBufVer     uint64
@@ -47,7 +48,7 @@ type editorViewState struct {
 }
 
 func (e *editorViewState) reset() {
-	e.md.reset()
+	e.preview.reset()
 	e.state = nil
 	e.buf = nil
 	e.contentVersion = 0
@@ -122,7 +123,7 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 	sess := &v.state.Editor
 	if !sess.Open {
 		// 弹窗关闭时清除空格预览的待自动预览标记，避免下次以其它方式打开同一文件被误触发
-		v.pendingMDPreview = ""
+		v.pendingPreview = ""
 		if v.editorView.buf != nil || v.editorView.state != nil {
 			v.editorView.reset()
 		}
@@ -135,7 +136,7 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 	// 1. 消费后台文件读取或“以编码重新打开”完成后的文本内容
 	if !sess.Loading && sess.ContentVersion != 0 && sess.ContentVersion != ed.contentVersion {
 		// 缓冲区即将重建，旧预览快照与图片缓存全部失效。
-		ed.md.reset()
+		ed.preview.reset()
 		ver, text := v.state.ConsumeEditorLoadedText()
 		var prevLang *editor.Language
 		if ed.manualLanguage && ed.buf != nil {
@@ -164,21 +165,14 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 		ed.cachedCursorOff = -1
 		ed.cachedSizeDisk = -1
 
-		// 空格快速预览的 Markdown 文件：内容就绪后自动进入预览态。
-		// 超过预览上限（1 MB / 1000 行）时留在正文并提示，避免超大文档拖慢界面。
-		if v.pendingMDPreview != "" && v.pendingMDPreview == sess.Path && isMarkdownEditor(sess, ed) {
-			v.pendingMDPreview = ""
-			ed.md.enter(sess, ed.buf, v.state.CacheDir)
-			if ed.md.tooLarge {
-				ed.md.reset()
-				c.AddToast(ui.Toast{
-					Title:       i18n.T(lang, i18n.EditorPreviewTooLarge),
-					Description: i18n.T(lang, i18n.EditorPreviewTooLargeDesc),
-				})
-			} else {
-				// 预览滚动区接管键盘焦点，不再把焦点交给正文缓冲区
-				ed.focusPending = false
-			}
+		// 空格快速预览：内容就绪后自动进入预览态。
+		// Markdown 走排版预览；其余文本与超过排版上限的 Markdown 走只读文本预览，
+		// 保证空格预览始终不可编辑，按 Ctrl/Cmd+E 或右键「编辑」才直接编辑。
+		if v.pendingPreview != "" && v.pendingPreview == sess.Path {
+			v.pendingPreview = ""
+			ed.preview.enter(sess, ed, v.state.CacheDir)
+			// 预览区接管键盘焦点，不再把焦点交给正文缓冲区
+			ed.focusPending = false
 		}
 	}
 
@@ -195,8 +189,22 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 	dirty := ed.isDirty(sess)
 	if ed.state != nil {
 		ed.state.SoftWrap = ed.softWrap
-		ed.state.ReadOnly = sess.ReadOnly
+		// 预览态下正文一律不可编辑（只读文件本身也保持只读语义）。
+		ed.state.ReadOnly = sess.ReadOnly || ed.preview.open
 		ed.state.Theme = editorThemeFor(pal)
+		if ed.preview.open && !ed.preview.markdown {
+			// 普通文本预览隐藏行号、光标、当前行高亮与折叠标记，呈只读阅读态；
+			// 退出预览或切回 Markdown 预览时恢复编辑器默认外观。
+			ed.state.LineNumbers = editor.LineNumbersOff
+			ed.state.CursorShape = editor.CursorNone
+			ed.state.NoActiveLine = true
+			ed.state.NoFolding = true
+		} else {
+			ed.state.LineNumbers = editor.LineNumbersOn
+			ed.state.CursorShape = editor.CursorBar
+			ed.state.NoActiveLine = false
+			ed.state.NoFolding = false
+		}
 	}
 
 	// 动态计算弹窗宽高：占窗口约 88% 并保留安全留白
@@ -222,8 +230,8 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 			Background(ui.RGBA(0, 0, 0, 0.48)).
 			Modal()
 
-		// 弹窗级快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+W 与 Esc 请求关闭（无二次确认弹窗时生效）。
-		// Esc 会先经过编辑器及其上层菜单，只有它们没有消费时才会送达这里。
+		// 弹窗级快捷键：Cmd/Ctrl+S 保存，Cmd/Ctrl+W 与 Esc 请求关闭（无二次确认弹窗时生效）；
+		// 预览态下空格也关闭弹窗。Esc 会先经过编辑器及其上层菜单，只有它们没有消费时才会送达这里。
 		// 放在面板构建之后执行，避免关闭当帧因 Buffer 已释放而闪出加载态。
 		var panel ui.Element
 		back.Children(func() {
@@ -250,10 +258,16 @@ func (v *AppView) renderTextEditorModal(c *ui.Context, pal *theme.Palette) {
 			if back.OverlayShortcut(ui.Cmd, ui.KeyW) {
 				v.requestCloseEditor()
 			}
+			// 预览态下空格关闭弹窗（与访达快速预览一致）。这里必须用非 overlay 的
+			// Shortcut：预览区（Markdown 滚动容器或只读编辑器）获得焦点后，空格会先被
+			// 滚动容器当作翻页消费，OverlayShortcut 收不到。
+			if ed.preview.open && back.Shortcut(0, ui.KeySpace) {
+				v.requestCloseEditor()
+			}
 			if back.OverlayShortcut(0, ui.KeyEscape) {
 				// 预览优先：Esc 先退出预览，再按一次才关闭弹窗（与 VS Code 一致）。
-				if ed.md.open {
-					ed.md.reset()
+				if ed.preview.open {
+					ed.preview.reset()
 					ed.focusPending = true
 				} else {
 					v.requestCloseEditor()
@@ -351,29 +365,28 @@ func (v *AppView) renderEditorHeader(c *ui.Context, pal *theme.Palette, sess *co
 				}
 			})
 
-			// 右侧：预览（仅 Markdown）+ 查找 + 保存 + 关闭，统一为 28×28 图标按钮
+			// 右侧：预览 + 查找 + 保存 + 关闭，统一为 28×28 图标按钮。
+			// 预览对所有文本文件可用（Markdown 排版预览 / 其余只读文本预览）。
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				busy := sess.Loading || ed.state == nil
-				if isMarkdownEditor(sess, ed) {
-					label := i18n.T(lang, i18n.EditorPreview)
-					if ed.md.open {
-						label = i18n.T(lang, i18n.EditorPreviewExit)
-					}
-					if editorPreviewButton(c, pal, label, ed.md.open, busy) {
-						if ed.md.open {
-							ed.md.reset()
-							ed.focusPending = true
-						} else {
-							ed.md.enter(sess, ed.buf, v.state.CacheDir)
-						}
+				label := i18n.T(lang, i18n.EditorPreview)
+				if ed.preview.open {
+					label = i18n.T(lang, i18n.EditorPreviewExit)
+				}
+				if editorPreviewButton(c, pal, label, ed.preview.open, busy) {
+					if ed.preview.open {
+						ed.preview.reset()
+						ed.focusPending = true
+					} else {
+						ed.preview.enter(sess, ed, v.state.CacheDir)
 					}
 				}
 
 				findDisabled := busy
 				if iconButton(c.Key("editor-find-btn"), pal, icons.Search, i18n.T(lang, i18n.EditorFind), 28, findDisabled) {
 					// 预览中点击查找：先回到编辑态再打开查找栏，避免焦点落在不可编辑的预览区。
-					if ed.md.open {
-						ed.md.reset()
+					if ed.preview.open {
+						ed.preview.reset()
 						ed.focusPending = true
 					}
 					ed.state.Run(editor.Find)
@@ -449,8 +462,12 @@ func (v *AppView) renderEditorBody(c *ui.Context, pal *theme.Palette, sess *core
 		return
 	}
 
-	if ed.md.open {
-		v.renderMarkdownPreview(c, pal, ed, panelWidth)
+	if ed.preview.open {
+		if ed.preview.markdown {
+			v.renderMarkdownPreview(c, pal, ed, panelWidth)
+		} else {
+			v.renderTextPreview(c, ed)
+		}
 		return
 	}
 
@@ -493,7 +510,7 @@ func (v *AppView) renderEditorStatusBar(c *ui.Context, pal *theme.Palette, sess 
 	}
 
 	cursorText := ed.cursorStatusText(lang)
-	if ed.md.open {
+	if ed.preview.open {
 		// 预览时编辑光标没有意义，状态栏改为显示预览模式。
 		cursorText = i18n.T(lang, i18n.EditorPreview)
 	}

@@ -115,7 +115,7 @@ func TestWebsiteShots(t *testing.T) {
 	if err := editorTT.Click(i18n.T(editorState.Lang, i18n.EditorPreview)); err != nil {
 		t.Fatalf("打开 Markdown 预览失败: %v", err)
 	}
-	editorView.editorView.md.images.WaitIdle()
+	editorView.editorView.preview.images.WaitIdle()
 	editorState.WaitAllAsync()
 	editorTT.Frame()
 	writeWebsiteShot(t, editorTT, shotsDir, "editor-dark.png")

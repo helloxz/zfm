@@ -285,11 +285,9 @@ const (
 	RootLibrary
 	RootSystem
 	RootUsers
-	// Markdown 预览：编辑器顶栏的预览开关与超限提示。
+	// 文本预览：编辑器顶栏的预览开关与状态栏提示。
 	EditorPreview
 	EditorPreviewExit
-	EditorPreviewTooLarge
-	EditorPreviewTooLargeDesc
 	// 复制/移动传输进度：底部状态栏概要与轻量详情浮层。
 	TransferCopyingSingle
 	TransferMovingSingle
@@ -665,10 +663,8 @@ var zhTable = [keyCount]string{
 	RootLibrary:                 "资源库",
 	RootSystem:                  "系统",
 	RootUsers:                   "用户",
-	EditorPreview:               "预览 Markdown",
+	EditorPreview:               "预览",
 	EditorPreviewExit:           "退出预览",
-	EditorPreviewTooLarge:       "文件过大，暂不支持预览",
-	EditorPreviewTooLargeDesc:   "Markdown 预览上限为 1 MB、1000 行，避免大文件拖慢界面。",
 	TransferCopyingSingle:       "复制 %s 中",
 	TransferMovingSingle:        "移动 %s 中",
 	TransferCopyingMulti:        "复制 %d 个项目中",
@@ -1028,10 +1024,8 @@ var enTable = [keyCount]string{
 	RootLibrary:                 "Library folder",
 	RootSystem:                  "System folder",
 	RootUsers:                   "Users folder",
-	EditorPreview:               "Preview Markdown",
+	EditorPreview:               "Preview",
 	EditorPreviewExit:           "Exit preview",
-	EditorPreviewTooLarge:       "File too large to preview",
-	EditorPreviewTooLargeDesc:   "Markdown preview is limited to 1 MB and 1000 lines to keep the window responsive.",
 	TransferCopyingSingle:       "Copying %s",
 	TransferMovingSingle:        "Moving %s",
 	TransferCopyingMulti:        "Copying %d items",
