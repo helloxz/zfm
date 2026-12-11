@@ -15,22 +15,27 @@ import (
 
 const (
 	coinitApartmentThreaded = 0x2 // COINIT_APARTMENTTHREADED
+	driveUnknown            = 0   // DRIVE_UNKNOWN
+	driveNoRootDir          = 1   // DRIVE_NO_ROOT_DIR
+	driveRemovable          = 2   // DRIVE_REMOVABLE
+	driveFixed              = 3   // DRIVE_FIXED
 	driveRemote             = 4   // DRIVE_REMOTE
 	driveCDROM              = 5   // DRIVE_CDROM
 )
 
 var (
-	kernel32             = syscall.NewLazyDLL("kernel32.dll")
-	procGetLogicalDrives = kernel32.NewProc("GetLogicalDrives")
-	procGetVolumeInfoW   = kernel32.NewProc("GetVolumeInformationW")
-	procGetDriveTypeW    = kernel32.NewProc("GetDriveTypeW")
-	shell32              = syscall.NewLazyDLL("shell32.dll")
-	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
-	procSHFileOperationW = shell32.NewProc("SHFileOperationW")
-	procSHGetFileInfoW   = shell32.NewProc("SHGetFileInfoW")
-	ole32                = syscall.NewLazyDLL("ole32.dll")
-	procCoInitializeEx   = ole32.NewProc("CoInitializeEx")
-	procCoUninitialize   = ole32.NewProc("CoUninitialize")
+	kernel32                = syscall.NewLazyDLL("kernel32.dll")
+	procGetLogicalDrives    = kernel32.NewProc("GetLogicalDrives")
+	procGetVolumeInfoW      = kernel32.NewProc("GetVolumeInformationW")
+	procGetDriveTypeW       = kernel32.NewProc("GetDriveTypeW")
+	procGetDiskFreeSpaceExW = kernel32.NewProc("GetDiskFreeSpaceExW")
+	shell32                 = syscall.NewLazyDLL("shell32.dll")
+	procShellExecuteW       = shell32.NewProc("ShellExecuteW")
+	procSHFileOperationW    = shell32.NewProc("SHFileOperationW")
+	procSHGetFileInfoW      = shell32.NewProc("SHGetFileInfoW")
+	ole32                   = syscall.NewLazyDLL("ole32.dll")
+	procCoInitializeEx      = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize      = ole32.NewProc("CoUninitialize")
 )
 
 // RootDir 返回 Windows 默认系统盘根目录。
@@ -39,6 +44,7 @@ func RootDir() string {
 }
 
 // listVolumesPlatform 通过纯 Go 调用 Win32 GetLogicalDrives / GetVolumeInformationW 枚举可用盘符（无 CGO）。
+// 本地盘同时读取总容量与可用空间；网络盘、光驱、未就绪介质只给出名称，不发起容量查询。
 func listVolumesPlatform() []Volume {
 	mask, _, _ := procGetLogicalDrives.Call()
 	if mask == 0 {
@@ -52,12 +58,17 @@ func listVolumesPlatform() []Volume {
 		}
 		letter := byte('A' + i)
 		root := fmt.Sprintf(`%c:\`, letter)
-		display := volumeDisplayName(root, letter)
-		out = append(out, Volume{
+		dt := driveTypeOf(root)
+		v := Volume{
 			ID:   fmt.Sprintf("vol-%c", letter),
-			Name: display,
+			Name: volumeDisplayName(root, letter, dt),
 			Path: root,
-		})
+		}
+		if total, free, ok := volumeSpace(root, dt); ok {
+			v.TotalBytes = total
+			v.FreeBytes = free
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -65,8 +76,7 @@ func listVolumesPlatform() []Volume {
 // volumeDisplayName 生成盘符的友好展示名（与资源管理器一致，如「本地磁盘 (C:)」「数据 (D:)」）。
 // 优先走 Shell 的 SHGFI_DISPLAYNAME（自带本地化与卷标），失败时回退「卷标 (C:)」，最后回退「C:」。
 // 网络盘与光驱跳过 Shell 与卷标查询，避免断线共享或空光驱在启动枚举时长时间阻塞。
-func volumeDisplayName(root string, letter byte) string {
-	dt := driveTypeOf(root)
+func volumeDisplayName(root string, letter byte, dt uintptr) string {
 	if dt == driveRemote || dt == driveCDROM {
 		return fmt.Sprintf("%c:", letter)
 	}
@@ -77,6 +87,32 @@ func volumeDisplayName(root string, letter byte) string {
 		return fmt.Sprintf("%s (%c:)", label, letter)
 	}
 	return fmt.Sprintf("%c:", letter)
+}
+
+// volumeSpace 读取本地盘符的总容量与当前用户可用空间（GetDiskFreeSpaceExW，无 CGO）。
+// 网络盘、光驱、无根目录与未就绪介质一律返回 ok=false：断线共享或空驱动器上的
+// 容量查询可能长时间阻塞，不能让它拖住侧边栏的后台枚举。
+// 返回值与资源管理器同源：TotalBytes 是配额感知的总量，FreeBytes 是调用者可用字节。
+func volumeSpace(root string, dt uintptr) (total, free uint64, ok bool) {
+	switch dt {
+	case driveUnknown, driveNoRootDir, driveRemote, driveCDROM:
+		return 0, 0, false
+	}
+	rootPtr, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return 0, 0, false
+	}
+	var freeToCaller, totalBytes, totalFree uint64
+	r1, _, _ := procGetDiskFreeSpaceExW.Call(
+		uintptr(unsafe.Pointer(rootPtr)),
+		uintptr(unsafe.Pointer(&freeToCaller)),
+		uintptr(unsafe.Pointer(&totalBytes)),
+		uintptr(unsafe.Pointer(&totalFree)),
+	)
+	if r1 == 0 || totalBytes == 0 {
+		return 0, 0, false
+	}
+	return totalBytes, freeToCaller, true
 }
 
 // driveTypeOf 返回盘符根目录对应的 GetDriveTypeW 类型值。

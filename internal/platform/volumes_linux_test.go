@@ -23,6 +23,44 @@ func TestListVolumesPlatformHasRoot(t *testing.T) {
 	}
 }
 
+// TestVolumeSpaceRoot 校验根文件系统能读到容量，且可用不超过总量。
+func TestVolumeSpaceRoot(t *testing.T) {
+	total, free, ok := volumeSpace("/")
+	if !ok || total == 0 {
+		t.Fatalf("volumeSpace(/) = %d, %d, %v; want a positive total", total, free, ok)
+	}
+	if free > total {
+		t.Fatalf("free = %d exceeds total = %d", free, total)
+	}
+}
+
+// TestListVolumesCapacityOnlyOnLocalFS 校验只有本地文件系统类型的卷才带容量。
+func TestListVolumesCapacityOnlyOnLocalFS(t *testing.T) {
+	entries, err := readMountEntries()
+	if err != nil {
+		t.Skipf("read /proc/self/mounts: %v", err)
+	}
+	localPaths := make(map[string]bool, len(entries))
+	fsTypeOf := make(map[string]string, len(entries))
+	for _, e := range entries {
+		fsTypeOf[e.Path] = e.FSType
+		if _, ok := localLinuxFSTypes[e.FSType]; ok {
+			localPaths[e.Path] = true
+		}
+	}
+	for _, v := range listVolumesPlatform() {
+		if v.TotalBytes == 0 {
+			continue
+		}
+		if !localPaths[v.Path] {
+			t.Fatalf("volume %q (type %q) must not report capacity", v.Path, fsTypeOf[v.Path])
+		}
+		if v.FreeBytes > v.TotalBytes {
+			t.Fatalf("volume %q reports free=%d > total=%d", v.Path, v.FreeBytes, v.TotalBytes)
+		}
+	}
+}
+
 // TestEjectWithoutDevice 校验对不存在的挂载点弹出时返回错误而不是 panic。
 func TestEjectWithoutDevice(t *testing.T) {
 	if err := ejectVolumePlatform("/nonexistent-zfm-mount"); err == nil {

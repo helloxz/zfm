@@ -123,6 +123,30 @@ func TestFormatSize(t *testing.T) {
 	}
 }
 
+// TestFormatCapacity 校验卷容量的紧凑格式：小数位随量级收减，并去掉末尾多余的 0。
+func TestFormatCapacity(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	cases := []struct {
+		in   uint64
+		want string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{1536, "1.5 KB"},
+		{2 * 1024 * 1024, "2 MB"},
+		{3 * gib, "3 GB"},
+		{16 * gib, "16 GB"},
+		{128 * gib, "128 GB"},
+		{1024 * gib, "1 TB"},
+		{2 * 1024 * gib, "2 TB"},
+	}
+	for _, tc := range cases {
+		if got := FormatCapacity(tc.in); got != tc.want {
+			t.Fatalf("FormatCapacity(%d) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestClassifyFileAndBadge(t *testing.T) {
 	cases := []struct {
 		name      string

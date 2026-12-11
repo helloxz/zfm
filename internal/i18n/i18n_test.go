@@ -110,6 +110,16 @@ func TestRootVolumeLabel(t *testing.T) {
 	}
 }
 
+// TestSpaceLine 校验卷容量行的中英文格式都存在且可被格式化。
+func TestSpaceLine(t *testing.T) {
+	if got := T(LangZH, SpaceLine); got != "可用 %s / 共 %s" {
+		t.Fatalf("zh SpaceLine = %q, want 可用 %%s / 共 %%s", got)
+	}
+	if got := T(LangEN, SpaceLine); got != "%s free of %s" {
+		t.Fatalf("en SpaceLine = %q, want %%s free of %%s", got)
+	}
+}
+
 // TestLogsKeysTranslated 校验本地日志相关的全部文案在中英文下都已填写，
 // 避免新增键只补了一半、界面出现空白按钮。
 func TestLogsKeysTranslated(t *testing.T) {

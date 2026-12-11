@@ -20,6 +20,7 @@ func RootDir() string {
 
 // listVolumesPlatform 枚举 macOS 系统卷与外置/镜像卷：
 // 优先从 /Volumes 识别指向 "/" 的系统盘名称（通常为 Macintosh HD），再列出其他已挂载卷（标记为可弹出）。
+// 本地文件系统会附带总容量与可用空间；网络卷与未知类型不查询，避免 statfs 阻塞。
 func listVolumesPlatform() []Volume {
 	rootName := "Macintosh HD"
 	var extras []Volume
@@ -56,7 +57,89 @@ func listVolumesPlatform() []Volume {
 		Ejectable: false,
 	})
 	out = append(out, extras...)
+
+	// 挂载类型只用一次 getfsstat(MNT_NOWAIT) 读取内核缓存，再对本地卷逐卷 statfs 取新数字。
+	types := mountTypes()
+	for i := range out {
+		if total, free, ok := volumeSpace(out[i].Path, types[out[i].Path]); ok {
+			out[i].TotalBytes = total
+			out[i].FreeBytes = free
+		}
+	}
 	return out
+}
+
+// mntNoWait 对应 sys/mount.h 的 MNT_NOWAIT：只返回内核缓存的挂载信息，
+// 不会等待暂时无响应的文件系统（例如已断线的网络共享）。
+// Go 的 syscall 包未导出该常量，这里按 Darwin 头文件取值。
+const mntNoWait = 2
+
+// localVolumeFSTypes 是允许同步查询容量的本地文件系统白名单。
+// 网络卷（smbfs / nfs / afpfs / webdav / autofs）与未知类型一律跳过，
+// 因为失联共享上的 statfs 可能长时间阻塞。DMG 与外置盘通常是 apfs / hfs / exfat，
+// 仍会正常显示容量。
+var localVolumeFSTypes = map[string]struct{}{
+	"apfs":   {},
+	"hfs":    {},
+	"msdos":  {},
+	"exfat":  {},
+	"ntfs":   {},
+	"cd9660": {},
+	"udf":    {},
+}
+
+// mountTypes 用一次 getfsstat(MNT_NOWAIT) 取回「挂载点 → 文件系统类型」映射。
+// 这里绝不使用 MNT_WAIT：它会逐个文件系统取新数据，失联的网络卷能把启动枚举卡住。
+func mountTypes() map[string]string {
+	n, err := syscall.Getfsstat(nil, mntNoWait)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	buf := make([]syscall.Statfs_t, n)
+	n, err = syscall.Getfsstat(buf, mntNoWait)
+	if err != nil || n <= 0 {
+		return nil
+	}
+	out := make(map[string]string, n)
+	for i := 0; i < n; i++ {
+		mountPoint := darwinCString(buf[i].Mntonname[:])
+		if mountPoint == "" {
+			continue
+		}
+		out[filepath.Clean(mountPoint)] = darwinCString(buf[i].Fstypename[:])
+	}
+	return out
+}
+
+// volumeSpace 读取本地卷的总容量与可用空间（statfs，无 CGO）。
+// fsType 不在本地白名单内、查询失败或容量为 0 时返回 ok=false。
+// FreeBytes 取 Bavail，与 Finder 的「可用」同语义（不含 root 保留块）。
+func volumeSpace(path, fsType string) (total, free uint64, ok bool) {
+	if _, local := localVolumeFSTypes[fsType]; !local {
+		return 0, 0, false
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil || st.Blocks == 0 {
+		return 0, 0, false
+	}
+	bsize := uint64(st.Bsize)
+	return bsize * st.Blocks, bsize * st.Bavail, true
+}
+
+// darwinCString 把 Darwin 的定长 int8 数组按 NUL 截断转为 Go 字符串。
+func darwinCString(buf []int8) string {
+	n := 0
+	for n < len(buf) && buf[n] != 0 {
+		n++
+	}
+	if n == 0 {
+		return ""
+	}
+	out := make([]byte, n)
+	for i := 0; i < n; i++ {
+		out[i] = byte(buf[i])
+	}
+	return string(out)
 }
 
 // ejectVolumePlatform 在 macOS 上通过 diskutil 卸载并弹出磁盘卷（DMG 会同步 detach 镜像设备）。

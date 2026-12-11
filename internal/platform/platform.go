@@ -214,6 +214,11 @@ type Volume struct {
 	Name      string
 	Path      string
 	Ejectable bool // 是否支持弹出（如 macOS 挂载的 DMG 镜像、U 盘或外置磁盘）
+	// TotalBytes / FreeBytes 是卷的总容量与当前用户可用空间；0 表示未知。
+	// 只有本地文件系统会填充（网络卷、光驱、未就绪介质一律留 0），
+	// 侧边栏据此决定是否显示容量，避免对可能失联的网络盘发起阻塞查询。
+	TotalBytes uint64
+	FreeBytes  uint64
 }
 
 // HomeDir 返回当前用户主目录；获取失败时回退至系统根目录。

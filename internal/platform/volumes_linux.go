@@ -8,10 +8,35 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"syscall"
 )
+
+// localLinuxFSTypes 是允许同步查询容量的本地文件系统白名单。
+// 网络与未知类型（nfs / cifs / smb3 / 9p / sshfs / davfs 等）一律跳过：
+// statfs 在失联的网络挂载上可能长时间阻塞，宁可不显示容量也不拖住枚举。
+var localLinuxFSTypes = map[string]struct{}{
+	"ext2":     {},
+	"ext3":     {},
+	"ext4":     {},
+	"xfs":      {},
+	"btrfs":    {},
+	"f2fs":     {},
+	"vfat":     {},
+	"exfat":    {},
+	"ntfs":     {},
+	"ntfs3":    {},
+	"fuseblk":  {},
+	"iso9660":  {},
+	"udf":      {},
+	"zfs":      {},
+	"hfsplus":  {},
+	"jfs":      {},
+	"reiserfs": {},
+}
 
 // listVolumesPlatform 枚举 Linux 上的真实挂载卷：
 // 根卷恒在首位，其余按挂载点排序；卷标优先取 /dev/disk/by-label，缺失时回退挂载点目录名。
+// 本地文件系统附带总容量与可用空间；网络卷与未知类型不查询。
 // 只读取 /proc/self/mounts 与 /dev/disk/by-label，不做任何阻塞式系统调用。
 func listVolumesPlatform() []Volume {
 	entries, err := readMountEntries()
@@ -21,10 +46,12 @@ func listVolumesPlatform() []Volume {
 	}
 	vols := volumesFromMounts(entries)
 	deviceByPath := make(map[string]string, len(entries))
+	fsTypeByPath := make(map[string]string, len(entries))
 	for _, e := range entries {
 		if e.Device != "" {
 			deviceByPath[e.Path] = e.Device
 		}
+		fsTypeByPath[e.Path] = e.FSType
 	}
 	labels := diskLabelByDevice()
 	canEject := hasEjectTool()
@@ -35,8 +62,39 @@ func listVolumesPlatform() []Volume {
 		// 「弹出」只对移动介质目录展示，且系统里必须存在可用的卸载工具，
 		// 否则宁可不显示按钮，也不让用户点出一个必然失败的入口。
 		vols[i].Ejectable = canEject && deviceByPath[vols[i].Path] != "" && ejectableMountPath(vols[i].Path)
+		if _, local := localLinuxFSTypes[fsTypeByPath[vols[i].Path]]; !local {
+			continue
+		}
+		if total, free, ok := volumeSpace(vols[i].Path); ok {
+			vols[i].TotalBytes = total
+			vols[i].FreeBytes = free
+		}
 	}
 	return vols
+}
+
+// volumeSpace 读取挂载点的总容量与非 root 可用空间（statfs，无 CGO）。
+// 块数与块大小的乘积语义与 df 一致：优先用 Frsize（f_frsize），缺失时回退 Bsize；
+// 可用空间取 Bavail（与 df 的 Avail 同列），不把 root 保留块算进去。
+func volumeSpace(path string) (total, free uint64, ok bool) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, 0, false
+	}
+	var bsize uint64
+	switch {
+	case st.Frsize > 0:
+		bsize = uint64(st.Frsize)
+	case st.Bsize > 0:
+		bsize = uint64(st.Bsize)
+	default:
+		return 0, 0, false
+	}
+	total = bsize * st.Blocks
+	if total == 0 {
+		return 0, 0, false
+	}
+	return total, bsize * st.Bavail, true
 }
 
 // ejectVolumePlatform 卸载并弹出移动介质：优先 udisks2 的 udisksctl，其次 GVfs 的 gio。

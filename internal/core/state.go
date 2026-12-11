@@ -42,6 +42,10 @@ type SidebarEntry struct {
 	Icon        icons.Name
 	Group       SidebarGroup
 	Ejectable   bool // 是否支持弹出（如 macOS 挂载的 DMG / 外置盘）
+	// TotalBytes / FreeBytes 是卷的总容量与可用空间；0 表示未知（网络卷、光驱、非本地文件系统），
+	// 侧边栏据此决定是否显示容量，非卷条目（快速访问、收藏）始终保持 0。
+	TotalBytes uint64
+	FreeBytes  uint64
 }
 
 // Label 返回当前语言下的展示名称。
@@ -456,13 +460,13 @@ type AppState struct {
 	DeleteConfirmPaths []string
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
 	// 「设为可执行并运行」二次确认弹窗状态（仅 Linux 白名单类型缺少执行位时出现）
-	RunConfirmOpen bool
-	RunConfirmPath string
-	RunConfirmName string
-	TransferConflict   TransferConflictState
-	Transfers          []TransferTask // 当前正在后台进行的复制/移动任务快照（主线程只读消费，零锁）
-	Deletes            []DeleteTask   // 当前正在后台进行的永久删除任务快照（主线程只读消费，零锁）
-	nextDeleteID       uint64         // 永久删除任务自增 ID（仅主线程写入）
+	RunConfirmOpen   bool
+	RunConfirmPath   string
+	RunConfirmName   string
+	TransferConflict TransferConflictState
+	Transfers        []TransferTask // 当前正在后台进行的复制/移动任务快照（主线程只读消费，零锁）
+	Deletes          []DeleteTask   // 当前正在后台进行的永久删除任务快照（主线程只读消费，零锁）
+	nextDeleteID     uint64         // 永久删除任务自增 ID（仅主线程写入）
 
 	// 内置弹窗文本编辑器、内置图片查看器与右下角音频迷你播放器的纯业务会话状态（不持有 UI 控件）
 	Editor      EditorSession
@@ -670,6 +674,8 @@ func (s *AppState) applyVolumes(vols []platform.Volume) {
 			Icon:        icons.HardDrive,
 			Group:       GroupLocations,
 			Ejectable:   v.Ejectable,
+			TotalBytes:  v.TotalBytes,
+			FreeBytes:   v.FreeBytes,
 		})
 	}
 	s.Locations = locs

@@ -114,6 +114,23 @@ func TestSHFileInfoWLayout(t *testing.T) {
 	}
 }
 
+// TestVolumeSpaceLocalDrive 校验本地系统盘能读到容量且可用不超过总量，
+// 同时确认网络盘类型不会发起容量查询（避免断线共享阻塞枚举）。
+func TestVolumeSpaceLocalDrive(t *testing.T) {
+	total, free, ok := volumeSpace(`C:\`, driveFixed)
+	if !ok || total == 0 {
+		t.Fatalf("volumeSpace(C:\\, DRIVE_FIXED) = %d, %d, %v; want a positive total", total, free, ok)
+	}
+	if free > total {
+		t.Fatalf("free = %d exceeds total = %d", free, total)
+	}
+	for _, dt := range []uintptr{driveUnknown, driveNoRootDir, driveRemote, driveCDROM} {
+		if _, _, ok := volumeSpace(`C:\`, dt); ok {
+			t.Fatalf("drive type %d must be skipped for capacity", dt)
+		}
+	}
+}
+
 // attrFileInfo 用于在不触碰真实文件的情况下注入 Win32 文件属性。
 type attrFileInfo struct{ attrs uint32 }
 

@@ -340,6 +340,8 @@ const (
 	BookmarkRemoved
 	// 卷列表：Linux 根卷的展示名（macOS/Windows 由系统提供卷名，无需此键）。
 	RootVolume
+	// 卷容量行格式：可用容量 / 总容量，数值由 fsops 格式化后填入。
+	SpaceLine
 	// 音频迷你播放器：折叠条与展开播放列表的按钮文案与错误提示。
 	AudioPlay
 	AudioPause
@@ -404,6 +406,7 @@ var zhTable = [keyCount]string{
 	Trash:                       "废纸篓",
 	LocalDisk:                   "本地磁盘",
 	RootVolume:                  "根目录",
+	SpaceLine:                   "可用 %s / 共 %s",
 	NewTab:                      "新建标签页",
 	CloseTab:                    "关闭标签页",
 	DuplicateTab:                "复制标签页",
@@ -766,6 +769,7 @@ var enTable = [keyCount]string{
 	Trash:                       "Trash",
 	LocalDisk:                   "Local Disk",
 	RootVolume:                  "Root",
+	SpaceLine:                   "%s free of %s",
 	NewTab:                      "New Tab",
 	CloseTab:                    "Close Tab",
 	DuplicateTab:                "Duplicate Tab",

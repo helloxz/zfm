@@ -494,6 +494,67 @@ func FormatSize(b int64) string {
 	}
 }
 
+// FormatCapacity 把卷容量格式化为紧凑文本（如 "128.4 GB"、"2 TB"）。
+// 与 FormatSize 的区别：小数位随量级收减并去掉末尾 0，避免侧边栏出现 "512.00 GB" 这类噪声。
+func FormatCapacity(b uint64) string {
+	value, unit := capacityValue(b)
+	return value + " " + unit
+}
+
+// capacityValue 拆分出紧凑展示的「数值 + 单位」：按 1024 进制选单位，
+// 数值 ≥100 取整、≥10 保留一位小数、其余两位，并去掉末尾多余的 0。
+func capacityValue(b uint64) (value, unit string) {
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+		tb = 1024 * gb
+		pb = 1024 * tb
+	)
+	div := uint64(1)
+	unit = "B"
+	switch {
+	case b >= pb:
+		div, unit = pb, "PB"
+	case b >= tb:
+		div, unit = tb, "TB"
+	case b >= gb:
+		div, unit = gb, "GB"
+	case b >= mb:
+		div, unit = mb, "MB"
+	case b >= kb:
+		div, unit = kb, "KB"
+	}
+	v := float64(b) / float64(div)
+	digits := 2
+	if v >= 100 {
+		digits = 0
+	} else if v >= 10 {
+		digits = 1
+	}
+	var buf [32]byte
+	out := strconv.AppendFloat(buf[:0], v, 'f', digits, 64)
+	// 去掉小数末尾的 0 与孤立的小数点（"2.00" → "2"、"128.40" → "128.4"）。
+	dot := -1
+	for i := 0; i < len(out); i++ {
+		if out[i] == '.' {
+			dot = i
+			break
+		}
+	}
+	if dot >= 0 {
+		end := len(out)
+		for end > dot+1 && out[end-1] == '0' {
+			end--
+		}
+		if end == dot+1 {
+			end = dot
+		}
+		out = out[:end]
+	}
+	return string(out), unit
+}
+
 // classifyFile 根据小写文件名与扩展名判定语义分类，在后台扫描阶段一次性计算。
 func classifyFile(nameLower, ext string) EntryKind {
 	// 优先识别常见无后缀构建/配置文件与多段 .env.* 配置文件

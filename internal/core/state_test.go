@@ -470,6 +470,37 @@ func TestSilentCopyCutPasteAndVolumeEject(t *testing.T) {
 	}
 }
 
+// TestVolumesCarryCapacityIntoLocations 校验平台卷容量透传到侧边栏条目：
+// 本地卷带上总量与可用空间，未知容量的卷（网络卷/光驱）保持 0，由 UI 决定不显示。
+func TestVolumesCarryCapacityIntoLocations(t *testing.T) {
+	root := t.TempDir()
+	netPath := filepath.Join(root, "net")
+	if err := os.Mkdir(netPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform.SetVolumesHandler(func() []platform.Volume {
+		return []platform.Volume{
+			{ID: "vol-cap", Name: "Local Disk", Path: root, TotalBytes: 512 << 30, FreeBytes: 128 << 30},
+			{ID: "vol-net", Name: "Share", Path: netPath},
+		}
+	})
+	defer platform.SetVolumesHandler(nil)
+
+	s := NewAppStateWithPath(root)
+	s.WaitAllAsync()
+	defer s.WaitAllAsync()
+
+	if len(s.Locations) != 2 {
+		t.Fatalf("Locations = %+v, want 2 entries", s.Locations)
+	}
+	if s.Locations[0].TotalBytes != 512<<30 || s.Locations[0].FreeBytes != 128<<30 {
+		t.Fatalf("capacity not propagated: %+v", s.Locations[0])
+	}
+	if s.Locations[1].TotalBytes != 0 || s.Locations[1].FreeBytes != 0 {
+		t.Fatalf("volume without capacity must stay zero: %+v", s.Locations[1])
+	}
+}
+
 func TestSortRememberedAndInheritedByNewTabs(t *testing.T) {
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
