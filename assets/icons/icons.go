@@ -68,6 +68,7 @@ const (
 	LayoutColumns
 	Copy
 	TextRecognition
+	Terminal
 	Hamburger
 	PlayerPlay
 	PlayerPause
@@ -128,6 +129,7 @@ var fileNames = [iconCount]string{
 	LayoutColumns:   "layout-columns.svg",
 	Copy:            "copy.svg",
 	TextRecognition: "text-recognition.svg",
+	Terminal:        "terminal.svg",
 	Hamburger:       "menu-2.svg",
 	PlayerPlay:      "player-play.svg",
 	PlayerPause:     "player-pause.svg",

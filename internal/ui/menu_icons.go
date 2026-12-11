@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"zfm/assets/icons"
 	"zfm/internal/platform"
 )
 
@@ -18,6 +19,9 @@ const (
 var (
 	menuIconBuilderMu sync.RWMutex
 	menuIconBuilderFn func(png []byte) (ui.MenuIcon, error)
+
+	menuIconSVGBuilderMu sync.RWMutex
+	menuIconSVGBuilderFn func(svg *ui.SVG) (ui.MenuIcon, error)
 )
 
 // SetMenuIconBuilder 允许入口层注入宿主菜单图标构造器（mygo.NewMenuIcon），保持 internal/ui 不直接依赖顶层 mygo 包。
@@ -31,6 +35,23 @@ func getMenuIconBuilder() func(png []byte) (ui.MenuIcon, error) {
 	menuIconBuilderMu.RLock()
 	fn := menuIconBuilderFn
 	menuIconBuilderMu.RUnlock()
+	return fn
+}
+
+// SetMenuIconSVGBuilder 允许入口层注入「内嵌 SVG → 原生菜单图标」的构造器（mygo.NewMenuIconSVG），
+// 与 SetMenuIconBuilder 同样只为隔离顶层 mygo 包。
+// 系统层面拿不到正确图标时（典型场景：Windows 的终端项，wt.exe 只是 MSIX 应用执行别名，
+// Shell 只能返回和 cmd.exe 一样的通用控制台图标），菜单改用它画内置 Tabler 矢量图标。
+func SetMenuIconSVGBuilder(fn func(svg *ui.SVG) (ui.MenuIcon, error)) {
+	menuIconSVGBuilderMu.Lock()
+	menuIconSVGBuilderFn = fn
+	menuIconSVGBuilderMu.Unlock()
+}
+
+func getMenuIconSVGBuilder() func(svg *ui.SVG) (ui.MenuIcon, error) {
+	menuIconSVGBuilderMu.RLock()
+	fn := menuIconSVGBuilderFn
+	menuIconSVGBuilderMu.RUnlock()
 	return fn
 }
 
@@ -112,6 +133,19 @@ func (c *menuIconCache) Get(appPath string) ui.MenuIcon {
 	return nil
 }
 
+// Failed 报告某个应用路径的菜单图标是否已确认加载失败：
+// 与「仍在后台加载」区分开，后者返回 nil 图标只是本帧还没命中，稍后会自动出现；
+// 只有确认失败时才值得回退到内嵌矢量图标，避免每次打开菜单都先闪一个占位图标。
+func (c *menuIconCache) Failed(appPath string) bool {
+	if c == nil || appPath == "" {
+		return false
+	}
+	c.mu.Lock()
+	entry, ok := c.items[appPath]
+	c.mu.Unlock()
+	return ok && entry.failed
+}
+
 // WaitIdle 等待所有已入队的菜单图标后台加载任务完成，供无头 UI 测试精准同步。
 func (c *menuIconCache) WaitIdle() {
 	if c == nil {
@@ -173,4 +207,40 @@ func (c *menuIconCache) evictIfNeededLocked(keep string) {
 	if oldestKey != "" {
 		delete(c.items, oldestKey)
 	}
+}
+
+// builtinMenuIcons 缓存由内嵌 Tabler SVG 光栅化出的菜单图标，每个图标只构造一次：
+// 菜单每次打开只做一次 map 查表，栅格化不在菜单构建帧内发生（渲染帧零重计算红线）。
+// 失败结果同样缓存，避免每次打开菜单都重试同一次必然失败的构造。
+var (
+	builtinMenuIconMu sync.Mutex
+	builtinMenuIcons  = make(map[icons.Name]ui.MenuIcon, 4)
+)
+
+// builtinMenuIcon 返回内嵌矢量图标的原生菜单图标；未注入 SVG 构造器时返回 nil。
+func builtinMenuIcon(name icons.Name) ui.MenuIcon {
+	builder := getMenuIconSVGBuilder()
+	if builder == nil {
+		return nil
+	}
+	builtinMenuIconMu.Lock()
+	defer builtinMenuIconMu.Unlock()
+	if icon, ok := builtinMenuIcons[name]; ok {
+		return icon
+	}
+	var icon ui.MenuIcon
+	if svg := icons.Get(name); svg != nil {
+		if built, err := builder(svg); err == nil && built != nil && built.PlatformMenuIcon() != nil {
+			icon = built
+		}
+	}
+	builtinMenuIcons[name] = icon
+	return icon
+}
+
+// resetBuiltinMenuIcons 清空内嵌菜单图标缓存，供无头测试在切换 SVG 构造器后重新栅格化。
+func resetBuiltinMenuIcons() {
+	builtinMenuIconMu.Lock()
+	builtinMenuIcons = make(map[icons.Name]ui.MenuIcon, 4)
+	builtinMenuIconMu.Unlock()
 }

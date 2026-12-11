@@ -204,6 +204,11 @@ func main() {
 		zfmui.SetMenuIconBuilder(func(data []byte) (ui.MenuIcon, error) {
 			return mygo.NewMenuIcon(data, false)
 		})
+		// 系统拿不到正确图标时（如 Windows 终端为应用执行别名）回退内嵌 Tabler 矢量图标；
+		// template=true 让图标跟随菜单文字色，与系统菜单的模板图标行为一致。
+		zfmui.SetMenuIconSVGBuilder(func(svg *ui.SVG) (ui.MenuIcon, error) {
+			return mygo.NewMenuIconSVG(svg, true)
+		})
 		platform.SetClipboardTextHandler(func(text string) error {
 			mygo.Clipboard.WriteText(text)
 			return nil

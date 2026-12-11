@@ -167,11 +167,11 @@ func openInTargetIconPathPlatform(target OpenInTarget) string {
 		}
 		return `C:\Windows\explorer.exe`
 	case OpenTargetTerminal:
-		for _, bin := range []string{"wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"} {
-			if p, err := exec.LookPath(bin); err == nil {
-				return p
-			}
-		}
+		// Windows Terminal 是 MSIX 包，PATH 里的 wt.exe 只是 %LOCALAPPDATA%\Microsoft\WindowsApps
+		// 下的 0 字节应用执行别名；Shell 图标接口顺着别名解析到 console 子系统，只能得到与
+		// cmd.exe 完全相同的通用控制台图标，并不是 Terminal 的 logo。
+		// 因此这里不再提供图标路径，菜单层改用内嵌 Tabler 终端图标（见 internal/ui/context_menu.go），
+		// 顺带省掉一次必然得到错误结果的 COM 图标提取。
 		return ""
 	case OpenTargetVSCode:
 		return resolveWindowsVSCode()

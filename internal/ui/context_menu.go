@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"zfm/assets/icons"
 	"zfm/internal/core"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
@@ -270,6 +271,62 @@ func (v *AppView) buildOpenWithMenu(m *ui.Menu, entry fsops.Entry) {
 	}
 }
 
+// openInTerminalUsesBuiltinIcon 决定终端项是否改用内嵌 Tabler 图标而不取宿主应用图标。
+// Windows 的 wt.exe 是 MSIX 包的应用执行别名，Shell 只能解析出与 cmd.exe 相同的通用控制台图标
+// （详见 platform 层 openInTargetIconPathPlatform 的注释），因此这里固定走内置图标；
+// 抽成变量便于无头测试在 darwin 上覆盖该分支。
+var openInTerminalUsesBuiltinIcon = runtime.GOOS == "windows"
+
+// openInIconKind 表示「在…中打开」菜单项图标的数据来源。
+type openInIconKind uint8
+
+const (
+	openInIconNone    openInIconKind = iota // 不显示图标（例如 Linux 平台不提供图标路径）
+	openInIconBuiltin                       // 内嵌 Tabler 矢量图标
+	openInIconNative                        // 宿主应用的原生图标
+)
+
+// openInIconKindFor 判定某个外部打开目标应使用的图标来源（纯函数，便于单测覆盖平台判定）：
+// 有图标路径但后台确认提取失败时回退内嵌图标，保证菜单各项图标对齐；路径为空则维持无图标。
+func openInIconKindFor(target platform.OpenInTarget, iconPath string, loadFailed bool) openInIconKind {
+	if target == platform.OpenTargetTerminal && openInTerminalUsesBuiltinIcon {
+		return openInIconBuiltin
+	}
+	if iconPath == "" {
+		return openInIconNone
+	}
+	if loadFailed {
+		return openInIconBuiltin
+	}
+	return openInIconNative
+}
+
+// openInFallbackIcon 返回某个外部打开目标的兜底内嵌图标，语义上与目标动作保持一致。
+func openInFallbackIcon(target platform.OpenInTarget) icons.Name {
+	switch target {
+	case platform.OpenTargetFileManager:
+		return icons.Folder
+	case platform.OpenTargetTerminal:
+		return icons.Terminal
+	default:
+		// VS Code / Zed 等编辑器统一用代码文件图标表达「用编辑器打开」。
+		return icons.FileCode
+	}
+}
+
+// openInMenuIcon 返回「在…中打开」菜单项应显示的图标，工具栏弹出菜单与右键子菜单共用。
+func (v *AppView) openInMenuIcon(target platform.OpenInTarget) ui.MenuIcon {
+	iconPath := v.state.OpenInIconPaths[target]
+	switch openInIconKindFor(target, iconPath, v.menuIcons.Failed(iconPath)) {
+	case openInIconBuiltin:
+		return builtinMenuIcon(openInFallbackIcon(target))
+	case openInIconNative:
+		return v.menuIcons.Get(iconPath)
+	default:
+		return nil
+	}
+}
+
 // buildOpenInMenu 构建「在…中打开」菜单项，供工具栏弹出按钮、目录空白区右键与文件夹右键子菜单复用。
 // fullLabel=true 用于工具栏弹出菜单（展示“在访达中打开”等完整文案）；false 用于“在…中打开”子菜单（展示“访达/终端/VS Code/Zed”短文案）。
 func (v *AppView) buildOpenInMenu(m *ui.Menu, dirPath string, fullLabel bool) {
@@ -280,10 +337,8 @@ func (v *AppView) buildOpenInMenu(m *ui.Menu, dirPath string, fullLabel bool) {
 			key = i18n.OpenInFileManager
 		}
 		item := m.Item(i18n.T(lang, key))
-		if iconPath := v.state.OpenInIconPaths[platform.OpenTargetFileManager]; iconPath != "" {
-			if icon := v.menuIcons.Get(iconPath); icon != nil {
-				item.Icon(icon)
-			}
+		if icon := v.openInMenuIcon(platform.OpenTargetFileManager); icon != nil {
+			item.Icon(icon)
 		}
 		if item.Chosen() {
 			v.state.OpenTrashExternal()
@@ -308,10 +363,8 @@ func (v *AppView) buildOpenInMenu(m *ui.Menu, dirPath string, fullLabel bool) {
 			hasSystem = true
 		}
 		item := m.Item(openInTargetLabel(lang, t, fullLabel))
-		if iconPath := v.state.OpenInIconPaths[t]; iconPath != "" {
-			if icon := v.menuIcons.Get(iconPath); icon != nil {
-				item.Icon(icon)
-			}
+		if icon := v.openInMenuIcon(t); icon != nil {
+			item.Icon(icon)
 		}
 		if item.Chosen() {
 			v.state.OpenIn(t, dirPath)
