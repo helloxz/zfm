@@ -1,14 +1,12 @@
 package zfmui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"zfm/assets/icons"
 	"zfm/internal/core"
-	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
@@ -218,8 +216,6 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 		for _, entry := range entries {
 			entry := entry
 			active := v.state.SidebarSelected == entry.ID
-			// 容量只在悬停气泡里展示，行内布局与没有容量的卷完全一致（28px 单行）。
-			capacityText := volumeCapacityLine(entry, lang)
 
 			if !entry.Ejectable {
 				item := ui.ButtonBase(c.Key(entry.ID)).
@@ -230,10 +226,6 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
 					Label(entry.Label(lang))
-				if capacityText != "" {
-					item.Description(capacityText)
-					renderVolumeTip(c, pal, item, capacityText)
-				}
 
 				iconColor := pal.TextMuted
 				textColor := pal.TextSecondary
@@ -308,11 +300,6 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
 					Label(entry.Label(lang))
-				if capacityText != "" {
-					navBtn.Description(capacityText)
-					// 气泡锚在导航区而不是整行：悬停 ⏏ 时只显示弹出提示（嵌套 tip 取最内层）。
-					renderVolumeTip(c, pal, navBtn, capacityText)
-				}
 				if !active && navBtn.Pressed() {
 					row.Background(pal.SurfaceActive)
 				}
@@ -367,37 +354,6 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 			})
 		}
 	})
-}
-
-// renderVolumeTip 在卷行右侧渲染容量气泡：与收藏路径提示一致，锚定行的右边缘、
-// 鼠标可穿透。只有本地卷（容量已知）会挂载，网络卷与光驱不显示。
-func renderVolumeTip(c *ui.Context, pal *theme.Palette, anchor ui.Element, capacityText string) {
-	if capacityText == "" {
-		return
-	}
-	ui.TooltipBase(c, anchor, func(tip ui.Element) {
-		tip.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).
-			MarginStart(8).
-			Padding(6, 10).
-			Radius(6).
-			Background(pal.TextPrimary)
-		tip.Children(func() {
-			ui.Text(c, capacityText).
-				FontSize(12).
-				TextColor(pal.SidebarBg).
-				SingleLine()
-		})
-	})
-}
-
-// volumeCapacityLine 返回卷容量提示文案：中文为「可用 128.4 GB / 共 512 GB」，
-// 英文用「128.4 GB free of 512 GB」的紧凑写法；容量未知时返回空串。
-func volumeCapacityLine(entry core.SidebarEntry, lang i18n.Lang) string {
-	if entry.TotalBytes == 0 || entry.FreeBytes > entry.TotalBytes {
-		return ""
-	}
-	return fmt.Sprintf(i18n.T(lang, i18n.SpaceLine),
-		fsops.FormatCapacity(entry.FreeBytes), fsops.FormatCapacity(entry.TotalBytes))
 }
 
 // bookmarkDragPayload 是收藏项拖拽排序的窗口内负载：只携带稳定 ID 与来源下标。

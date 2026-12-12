@@ -30,10 +30,17 @@ var (
 	typeIconMu     sync.RWMutex
 	typeIconFn     func(ext string, size int) ([]byte, error)
 
-	// volumeNames 缓存「卷根路径 → 展示名」，由 Volumes() 每次枚举后整体替换。
+	// volumeInfos 缓存「卷根路径 → 展示名与容量」，由 Volumes() 每次枚举后整体替换。
 	// 采用不可变 map + atomic 指针，渲染帧查询无需加锁、无分配，也不会触发任何磁盘/系统调用。
-	volumeNames atomic.Pointer[map[string]string]
+	volumeInfos atomic.Pointer[map[string]volumeInfo]
 )
+
+// volumeInfo 是卷信息缓存的条目：展示名与容量（0 表示未知）。
+type volumeInfo struct {
+	name  string
+	total uint64
+	free  uint64
+}
 
 // ErrFileIconUnsupported 表示当前运行环境未注入宿主文件图标处理器。
 var ErrFileIconUnsupported = errors.New("file icon handler unavailable")
@@ -86,7 +93,7 @@ func SetVolumesHandler(fn func() []Volume) {
 }
 
 // Volumes 枚举系统中的磁盘卷或盘符（优先使用测试注入实现，否则调用平台原生枚举）。
-// 枚举结果会同步写入卷展示名缓存，供 VolumeNameForPath 在渲染帧内零 I/O 查询。
+// 枚举结果会同步写入卷信息缓存，供 VolumeNameForPath / VolumeCapacityAtRoot 在渲染帧内零 I/O 查询。
 func Volumes() []Volume {
 	volumesMu.RLock()
 	fn := volumesFn
@@ -97,33 +104,51 @@ func Volumes() []Volume {
 	} else {
 		vols = listVolumesPlatform()
 	}
-	rememberVolumeNames(vols)
+	rememberVolumes(vols)
 	return vols
 }
 
-// rememberVolumeNames 用最新一次枚举结果整体替换卷展示名缓存。
-// 卷名只随挂载/弹出/重命名变化，整体替换比逐条更新更简单，也避免了读到半更新状态。
-func rememberVolumeNames(vols []Volume) {
-	names := make(map[string]string, len(vols))
+// rememberVolumes 用最新一次枚举结果整体替换卷信息缓存。
+// 卷名与容量只随挂载/弹出/重命名变化，整体替换比逐条更新更简单，也避免了读到半更新状态。
+func rememberVolumes(vols []Volume) {
+	infos := make(map[string]volumeInfo, len(vols))
 	for _, v := range vols {
-		if v.Path == "" || v.Name == "" {
+		if v.Path == "" {
 			continue
 		}
-		names[volumeKey(v.Path)] = v.Name
+		infos[volumeKey(v.Path)] = volumeInfo{name: v.Name, total: v.TotalBytes, free: v.FreeBytes}
 	}
-	volumeNames.Store(&names)
+	volumeInfos.Store(&infos)
 }
 
 // VolumeNameForPath 返回根路径所属卷的展示名（如 macOS 的 "Macintosh HD"、
-// Windows 的 "本地磁盘 (C:)"）；非卷根路径或缓存未就绪时返回 false。
+// Windows 的 "本地磁盘 (C:)"）；非卷根路径、卷名为空或缓存未就绪时返回 false。
 // 仅做内存查表，可直接在渲染帧调用。
 func VolumeNameForPath(path string) (string, bool) {
-	names := volumeNames.Load()
-	if names == nil {
+	infos := volumeInfos.Load()
+	if infos == nil {
 		return "", false
 	}
-	name, ok := (*names)[volumeKey(path)]
-	return name, ok
+	info, ok := (*infos)[volumeKey(path)]
+	if !ok || info.name == "" {
+		return "", false
+	}
+	return info.name, true
+}
+
+// VolumeCapacityAtRoot 返回卷根目录的可用空间与总容量；只有 path 正好是某个卷根、
+// 且容量已知（本地卷）时才返回 true。子目录、网络卷、光驱与缓存未就绪一律返回 false，
+// 避免用户误以为容量属于当前目录。仅做内存查表，可直接在渲染帧调用。
+func VolumeCapacityAtRoot(path string) (free, total uint64, ok bool) {
+	infos := volumeInfos.Load()
+	if infos == nil || path == "" {
+		return 0, 0, false
+	}
+	info, ok := (*infos)[volumeKey(path)]
+	if !ok || info.total == 0 {
+		return 0, 0, false
+	}
+	return info.free, info.total, true
 }
 
 // volumeKey 归一化卷根路径作为缓存键：

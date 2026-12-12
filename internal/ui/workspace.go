@@ -516,6 +516,15 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 		}
 	}
 
+	// 当前目录正好是卷根时才显示该卷容量：进入子目录后不显示，
+	// 避免用户误以为「可用 / 共」属于当前文件夹。与选中项互斥展示，
+	// 避免底栏同时塞入两段长文本；网络卷、回收站与容量未知时整段省略。
+	var capacityFree, capacityTotal uint64
+	capacityKnown := false
+	if pane != nil && selectedCount == 0 {
+		capacityFree, capacityTotal, capacityKnown = platform.VolumeCapacityAtRoot(pane.Path)
+	}
+
 	ui.Row(c).
 		Height(statusHeight).
 		Padding(0, 14).
@@ -527,7 +536,7 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 		BorderColor(pal.Border).
 		Shrink(0).
 		Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
 				// 拖拽悬停在有效投放目标上时，临时在底栏清晰提示当前是「移动」还是「复制」以及修饰键切换提示（零布局抖动）
 				if v.activeDropHint.Active {
 					actionKey := i18n.DragActionMove
@@ -598,6 +607,17 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 						FontSize(12).
 						TextColor(pal.TextSecondary).
 						SingleLine()
+				}
+
+				if capacityKnown {
+					ui.Text(c, "·").FontSize(12).TextColor(pal.TextMuted).SingleLine()
+					ui.Text(c, fmt.Sprintf(i18n.T(lang, i18n.SpaceLine),
+						fsops.FormatCapacity(capacityFree), fsops.FormatCapacity(capacityTotal))).
+						FontSize(12).
+						TextColor(pal.TextMuted).
+						SingleLine().
+						Grow(1).
+						MinWidth(0)
 				}
 
 				if selectedCount > 0 {

@@ -31,6 +31,48 @@ func TestVolumeNameForPathFromInjectedVolumes(t *testing.T) {
 	}
 }
 
+// TestVolumeCapacityAtRoot 校验容量只对卷根生效：子目录、兄弟前缀与未知容量都不显示。
+func TestVolumeCapacityAtRoot(t *testing.T) {
+	root := RootDir()
+	usb := filepath.Join(root, "Volumes", "USBStick")
+	share := filepath.Join(root, "Volumes", "Share")
+	SetVolumesHandler(func() []Volume {
+		return []Volume{
+			{ID: "vol-root", Name: "TestDisk", Path: root, TotalBytes: 512 << 30, FreeBytes: 128 << 30},
+			{ID: "vol-usb", Name: "USBStick", Path: usb, TotalBytes: 32 << 30, FreeBytes: 30 << 30},
+			{ID: "vol-net", Name: "Share", Path: share},
+		}
+	})
+	defer SetVolumesHandler(nil)
+
+	Volumes()
+
+	if free, total, ok := VolumeCapacityAtRoot(root); !ok || free != 128<<30 || total != 512<<30 {
+		t.Fatalf("root capacity = (%d, %d), ok=%v; want (128GB, 512GB)/true", free, total, ok)
+	}
+	if free, total, ok := VolumeCapacityAtRoot(usb); !ok || free != 30<<30 || total != 32<<30 {
+		t.Fatalf("usb capacity = (%d, %d), ok=%v; want (30GB, 32GB)/true", free, total, ok)
+	}
+	// 带尾分隔符的卷根仍应命中。
+	if free, total, ok := VolumeCapacityAtRoot(usb + string(filepath.Separator)); !ok || free != 30<<30 || total != 32<<30 {
+		t.Fatalf("usb trailing separator capacity = (%d, %d), ok=%v; want the USB volume's", free, total, ok)
+	}
+	// 子目录不是卷根：不显示容量，避免被误认为目录的容量。
+	if _, _, ok := VolumeCapacityAtRoot(filepath.Join(root, "Users")); ok {
+		t.Fatal("nested directory must not report volume capacity")
+	}
+	if _, _, ok := VolumeCapacityAtRoot(filepath.Join(usb, "photos")); ok {
+		t.Fatal("directory inside a volume must not report volume capacity")
+	}
+	if _, _, ok := VolumeCapacityAtRoot(usb + "2"); ok {
+		t.Fatal("sibling prefix must not report volume capacity")
+	}
+	// 网络卷容量未知，即使路径正好是卷根也不显示。
+	if _, _, ok := VolumeCapacityAtRoot(share); ok {
+		t.Fatal("network volume without capacity must report unknown")
+	}
+}
+
 // TestVolumeNameCacheReplacesStaleEntries 验证重新枚举会整体替换缓存，
 // 已弹出的卷不再残留旧名称。
 func TestVolumeNameCacheReplacesStaleEntries(t *testing.T) {
