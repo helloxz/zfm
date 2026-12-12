@@ -21,13 +21,7 @@ const (
 	sidebarMinContentWidth float32 = 480
 	// 侧边栏导航行采用 28px 行高 + 4px 间距：单行节奏仍是 32px，侧边栏总高度不变，
 	// 但 hover/选中背景上下各多留 1px 呼吸，20 条收藏时不会显得挤在一起。
-	sidebarRowHeight float32 = 28
-	// sidebarVolumeRowHeight 是带容量信息的卷行高度：名称 +「可用 / 共」+ 2px 使用率细条。
-	// 只有本地卷会变高，容量未知的网络卷仍保持 28px 单行节奏。
-	sidebarVolumeRowHeight float32 = 48
-	// sidebarIconSlot 是侧边栏导航行的固定图标槽宽度：卷行图标 18px、其余行 16px，
-	// 槽位统一后各分组的文字起点严格对齐，行高变化不会让文字左右跳动。
-	sidebarIconSlot   float32 = 18
+	sidebarRowHeight  float32 = 28
 	sidebarRowGap     float32 = 4
 	sidebarMarkerSlot float32 = 12 // 分组箭头与收藏颜色圆点共用的右侧标记槽，保证两者中心线对齐
 	// 左侧底栏（废纸篓 + 设置）与右侧状态栏共用统一高度，确保底部操作项与状态栏文字保持同一水平基线。
@@ -224,30 +218,29 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 		for _, entry := range entries {
 			entry := entry
 			active := v.state.SidebarSelected == entry.ID
-			capacityKnown := hasVolumeCapacity(entry)
-			rowHeight := sidebarRowHeight
-			if capacityKnown {
-				rowHeight = sidebarVolumeRowHeight
-			}
+			// 容量只在悬停气泡里展示，行内布局与没有容量的卷完全一致（28px 单行）。
+			capacityText := volumeCapacityLine(entry, lang)
 
 			if !entry.Ejectable {
 				item := ui.ButtonBase(c.Key(entry.ID)).
-					Height(rowHeight).
+					Height(sidebarRowHeight).
 					Padding(0, 10).
 					Gap(8).
 					Radius(7).
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
 					Label(entry.Label(lang))
+				if capacityText != "" {
+					item.Description(capacityText)
+					renderVolumeTip(c, pal, item, capacityText)
+				}
 
 				iconColor := pal.TextMuted
 				textColor := pal.TextSecondary
-				capacityColor := pal.TextMuted
 				if active {
 					item.Background(pal.AccentSoft)
 					iconColor = pal.Accent
 					textColor = pal.TextPrimary
-					capacityColor = pal.TextSecondary
 				} else if item.Pressed() {
 					item.Background(pal.SurfaceActive)
 				} else if item.Hovered() {
@@ -256,8 +249,16 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 				}
 
 				item.Children(func() {
-					renderSidebarIcon(c, entry.Icon, sidebarIconSize(entry), iconColor)
-					renderVolumeLabel(c, pal, entry, lang, textColor, capacityColor, active)
+					ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
+					t := ui.Text(c, entry.Label(lang)).
+						FontSize(13).
+						TextColor(textColor).
+						SingleLine().
+						Grow(1).
+						MinWidth(0)
+					if active {
+						t.FontWeight(500)
+					}
 				})
 
 				if item.Clicked() {
@@ -275,7 +276,7 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 
 			// 可弹出卷（如 macOS DMG 镜像/外置磁盘）：导航区与右侧常显 ⏏ 弹出按钮并列拆分，避免点击弹出时误触发进入该卷。
 			row := ui.Row(c.Key(entry.ID)).
-				Height(rowHeight).
+				Height(sidebarRowHeight).
 				Padding(0, 4, 0, 0).
 				Gap(2).
 				Radius(7).
@@ -288,12 +289,10 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 
 			iconColor := pal.TextMuted
 			textColor := pal.TextSecondary
-			capacityColor := pal.TextMuted
 			if active {
 				row.Background(pal.AccentSoft)
 				iconColor = pal.Accent
 				textColor = pal.TextPrimary
-				capacityColor = pal.TextSecondary
 			} else if row.Hovered() {
 				row.Background(pal.SurfaceHover)
 				textColor = pal.TextPrimary
@@ -303,18 +302,31 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 				navBtn := ui.ButtonBase(c.Key(entry.ID+"-nav")).
 					Grow(1).
 					MinWidth(0).
-					Height(rowHeight).
+					Height(sidebarRowHeight).
 					Padding(0, 4, 0, 10).
 					Gap(8).
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
 					Label(entry.Label(lang))
+				if capacityText != "" {
+					navBtn.Description(capacityText)
+					// 气泡锚在导航区而不是整行：悬停 ⏏ 时只显示弹出提示（嵌套 tip 取最内层）。
+					renderVolumeTip(c, pal, navBtn, capacityText)
+				}
 				if !active && navBtn.Pressed() {
 					row.Background(pal.SurfaceActive)
 				}
 				navBtn.Children(func() {
-					renderSidebarIcon(c, entry.Icon, sidebarIconSize(entry), iconColor)
-					renderVolumeLabel(c, pal, entry, lang, textColor, capacityColor, active)
+					ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
+					t := ui.Text(c, entry.Label(lang)).
+						FontSize(13).
+						TextColor(textColor).
+						SingleLine().
+						Grow(1).
+						MinWidth(0)
+					if active {
+						t.FontWeight(500)
+					}
 				})
 				if navBtn.Clicked() {
 					if navBtn.ClickModifiers()&ui.Cmd != 0 {
@@ -357,86 +369,35 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 	})
 }
 
-// renderVolumeLabel 绘制卷行的名称；容量已知时追加一行「可用 / 共」与 2px 使用率细条，
-// 容量未知（网络卷、光驱、非本地文件系统）时退回原来的单行布局。
-func renderVolumeLabel(c *ui.Context, pal *theme.Palette, entry core.SidebarEntry, lang i18n.Lang, nameColor, capacityColor ui.Color, active bool) {
-	if !hasVolumeCapacity(entry) {
-		t := ui.Text(c, entry.Label(lang)).
-			FontSize(13).
-			TextColor(nameColor).
-			SingleLine().
-			Grow(1).
-			MinWidth(0)
-		if active {
-			t.FontWeight(500)
-		}
+// renderVolumeTip 在卷行右侧渲染容量气泡：与收藏路径提示一致，锚定行的右边缘、
+// 鼠标可穿透。只有本地卷（容量已知）会挂载，网络卷与光驱不显示。
+func renderVolumeTip(c *ui.Context, pal *theme.Palette, anchor ui.Element, capacityText string) {
+	if capacityText == "" {
 		return
 	}
-	ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-		t := ui.Text(c, entry.Label(lang)).
-			FontSize(13).
-			TextColor(nameColor).
-			SingleLine()
-		if active {
-			t.FontWeight(500)
-		}
-		ui.Text(c, volumeCapacityLine(entry, lang)).
-			FontSize(11).
-			TextColor(capacityColor).
-			SingleLine()
-		ui.Row(c).Height(2).FillWidth().Background(pal.BorderStrong).Shrink(0).Children(func() {
-			ui.Box(c).WidthPercent(volumeUsedPercent(entry)).Height(2).Background(pal.Accent)
+	ui.TooltipBase(c, anchor, func(tip ui.Element) {
+		tip.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).
+			MarginStart(8).
+			Padding(6, 10).
+			Radius(6).
+			Background(pal.TextPrimary)
+		tip.Children(func() {
+			ui.Text(c, capacityText).
+				FontSize(12).
+				TextColor(pal.SidebarBg).
+				SingleLine()
 		})
 	})
 }
 
-// renderSidebarIcon 在固定宽度图标槽内居中绘制导航图标：
-// 槽位让卷行 18px 的磁盘图标与其余行 16px 的图标共用同一条文字起始线。
-func renderSidebarIcon(c *ui.Context, name icons.Name, size float32, color ui.Color) {
-	ui.Row(c).
-		Width(sidebarIconSlot).
-		Height(sidebarIconSlot).
-		Shrink(0).
-		AlignItems(ui.Center).
-		Justify(ui.Center).
-		Children(func() {
-			ui.Icon(c, icons.Get(name)).FontSize(size).TextColor(color)
-		})
-}
-
-// sidebarIconSize 返回导航图标尺寸：卷行跟随两行内容放大到 18px，其余分组保持 16px。
-func sidebarIconSize(entry core.SidebarEntry) float32 {
-	if entry.Group == core.GroupLocations {
-		return 18
-	}
-	return 16
-}
-
-// hasVolumeCapacity 判断卷是否带容量信息；未知容量的卷保持 28px 单行布局。
-func hasVolumeCapacity(entry core.SidebarEntry) bool {
-	return entry.TotalBytes > 0 && entry.FreeBytes <= entry.TotalBytes
-}
-
-// volumeCapacityLine 组合容量行文案：中文为「可用 128.4 GB / 共 512 GB」，
-// 英文用「128.4 GB free of 512 GB」的紧凑写法，避免弹出按钮占用宽度后在最小侧栏宽度下被省略。
+// volumeCapacityLine 返回卷容量提示文案：中文为「可用 128.4 GB / 共 512 GB」，
+// 英文用「128.4 GB free of 512 GB」的紧凑写法；容量未知时返回空串。
 func volumeCapacityLine(entry core.SidebarEntry, lang i18n.Lang) string {
+	if entry.TotalBytes == 0 || entry.FreeBytes > entry.TotalBytes {
+		return ""
+	}
 	return fmt.Sprintf(i18n.T(lang, i18n.SpaceLine),
 		fsops.FormatCapacity(entry.FreeBytes), fsops.FormatCapacity(entry.TotalBytes))
-}
-
-// volumeUsedPercent 返回已用容量的百分比（0~100），用于容量行下方的使用率细条。
-func volumeUsedPercent(entry core.SidebarEntry) float32 {
-	if entry.TotalBytes == 0 || entry.FreeBytes >= entry.TotalBytes {
-		return 0
-	}
-	pct := float32(float64(entry.TotalBytes-entry.FreeBytes) / float64(entry.TotalBytes) * 100)
-	if pct < 0 {
-		return 0
-	}
-	if pct > 100 {
-		return 100
-	}
-	return pct
 }
 
 // bookmarkDragPayload 是收藏项拖拽排序的窗口内负载：只携带稳定 ID 与来源下标。
@@ -585,7 +546,7 @@ func renderBookmarkFolderIcon(c *ui.Context, pal *theme.Palette, active bool) {
 	if active {
 		color = pal.Accent
 	}
-	renderSidebarIcon(c, icons.Folder, 16, color)
+	ui.Icon(c, icons.Get(icons.Folder)).FontSize(14).TextColor(color).Shrink(0)
 }
 
 // renderBookmarkDot 渲染名称右侧固定位置的 7px 颜色圆点：
