@@ -87,8 +87,12 @@ func (s *AppState) applySystemFileViewer(res systemFileViewerResult) {
 	s.FinderTakeOverSupported = res.supported
 
 	if res.err != nil {
-		if !res.silent && !errors.Is(res.err, platform.ErrSystemFileViewerUnsupported) {
-			s.pushToast(i18n.T(s.Lang, i18n.ToastOpFailed), res.err.Error(), true)
+		if !res.silent && !errors.Is(res.err, platform.ErrSystemFileViewerUnsupported) && !errors.Is(res.err, platform.ErrSystemFileViewerCancelled) {
+			desc := res.err.Error()
+			if errors.Is(res.err, platform.ErrSystemFileViewerNotInstalled) {
+				desc = i18n.T(s.Lang, i18n.ToastTakeOverNotInstalledDesc)
+			}
+			s.pushToast(i18n.T(s.Lang, i18n.ToastOpFailed), desc, true)
 		}
 		return
 	}

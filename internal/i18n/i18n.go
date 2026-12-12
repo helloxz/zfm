@@ -250,6 +250,7 @@ const (
 	ToastTakeOverEnabledDesc
 	ToastTakeOverRestored
 	ToastTakeOverRestoredDesc
+	ToastTakeOverNotInstalledDesc
 	ToastOpenFailed
 	SplitView
 	CloseSplit
@@ -627,9 +628,10 @@ var zhTable = [keyCount]string{
 	TakeOverEnable:              "确认接管",
 	ToastTakeOverEnabled:        "已接管访达打开",
 	ToastTakeOverEnabledDesc:    "重启其他应用后，「打开文件夹」「在访达中显示」将打开 ZFM",
-	ToastTakeOverRestored:       "已还原为访达",
-	ToastTakeOverRestoredDesc:   "文件夹默认打开方式已恢复为访达",
-	ToastOpenFailed:             "无法打开该位置",
+	ToastTakeOverRestored:         "已还原为访达",
+	ToastTakeOverRestoredDesc:     "文件夹默认打开方式已恢复为访达",
+	ToastTakeOverNotInstalledDesc: "请先将 ZFM 移入「应用程序」文件夹后再开启接管",
+	ToastOpenFailed:               "无法打开该位置",
 	SplitView:                   "左右分栏",
 	CloseSplit:                  "关闭分栏",
 	ClosePane:                   "关闭此栏",
@@ -988,9 +990,10 @@ var enTable = [keyCount]string{
 	TakeOverEnable:              "Enable",
 	ToastTakeOverEnabled:        "Finder opening taken over",
 	ToastTakeOverEnabledDesc:    "After other apps restart, “Open Folder” and “Reveal in Finder” open ZFM",
-	ToastTakeOverRestored:       "Restored to Finder",
-	ToastTakeOverRestoredDesc:   "Folders open in Finder again",
-	ToastOpenFailed:             "Cannot open that location",
+	ToastTakeOverRestored:         "Restored to Finder",
+	ToastTakeOverRestoredDesc:     "Folders open in Finder again",
+	ToastTakeOverNotInstalledDesc: "Move ZFM to the Applications folder before enabling takeover",
+	ToastOpenFailed:               "Cannot open that location",
 	SplitView:                   "Split View",
 	CloseSplit:                  "Close Split",
 	ClosePane:                   "Close Pane",

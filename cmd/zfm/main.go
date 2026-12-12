@@ -92,7 +92,26 @@ func main() {
 		appReady    bool
 		appliedLang i18n.Lang
 		appMenu     *mygo.Menu
+		mainWin     *mygo.Window
 	)
+
+	// bringMainWindowToFront 确保外部「打开文件夹 / 在访达中显示」触发时，
+	// 无论 ZFM 当前处于后台、Cmd+H 隐藏还是最小化到程序坞，都能立即恢复并置前聚焦。
+	bringMainWindowToFront := func() {
+		if mygo.App.IsHidden() {
+			mygo.App.Show()
+		}
+		if mainWin != nil {
+			if mainWin.IsMinimized() {
+				mainWin.Restore()
+			}
+			mainWin.Focus()
+		}
+		mygo.App.Focus()
+		if mainWin != nil {
+			mainWin.Invalidate()
+		}
+	}
 
 	// 系统与其他应用的「打开文件夹 / 在访达中显示」会以文件或目录路径送达本应用。
 	// 必须在 Run 之前注册：冷启动时首个打开请求会随进程启动一并送达。
@@ -104,7 +123,7 @@ func main() {
 		}
 		// 仅入队：同一帧内的多条请求（多选 Reveal）会合并为最少的标签页
 		state.EnqueueExternalOpen(path)
-		mygo.App.Focus()
+		bringMainWindowToFront()
 	})
 
 	syncNativeLocaleAndMenu := func() {
@@ -244,6 +263,7 @@ func main() {
 			BackgroundColor:      "light-dark(#ffffff, #1e1e22)",
 			Content:              ui.View(appView.View),
 		})
+		mainWin = win
 		// 注入「打开方式 → 其他…」原生应用选择对话框（macOS 默认定位至 /Applications）
 		platform.SetPickOpenWithAppHandler(func(title string) (string, error) {
 			opts := mygo.OpenDialogOptions{
@@ -269,10 +289,11 @@ func main() {
 		// 宿主图标与已安装应用处理器就绪后异步刷新一次，以获取完整列表并预热菜单应用图标
 		state.RefreshOpenInTargetsAsync()
 		state.RefreshInstalledAppsAsync()
-		// 冷启动携带的打开请求：复用初始标签页，避免多出一个停留在首页的空白标签
+		// 冷启动携带的打开请求：复用初始标签页，避免多出一个停留在首页的空白标签，并确保窗口置前
 		if len(bootOpens) > 0 {
 			state.OpenExternalPathsAtLaunch(bootOpens)
 			bootOpens = nil
+			bringMainWindowToFront()
 		}
 		// 以系统实际状态回读「接管访达打开」开关（用户可能在访达「显示简介」里改了回去）
 		state.RefreshSystemFileViewerAsync()

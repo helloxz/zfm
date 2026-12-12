@@ -12,28 +12,44 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
 )
 
 // macOS 接管访达打开的两个系统开关：
-//  1. LaunchServices 把「public.folder」的默认处理器指向本应用 —— 覆盖 `open <dir>`、
-//     双击文件夹、解压后打开等「打开文件夹」路径，改写后立即生效（等价于访达「显示简介 → 全部更改」）；
+//  1. 默认文件夹处理器（public.folder）：优先通过 macOS 12+ 的
+//     NSWorkspace.setDefaultApplicationAtURL:toOpenContentType:completionHandler: 写入
+//     （失败时回退到旧 LaunchServices C API LSSetDefaultRoleHandlerForContentType）——
+//     覆盖 `open <dir>`、双击文件夹、解压后打开等「打开文件夹」路径；
 //  2. 全局偏好 NSFileViewer —— 覆盖多数应用「在访达中显示 / Reveal in Finder」所走的
-//     NSWorkspace 文件查看器 API，需重启相关应用后生效。
+//     NSWorkspace 文件查看器 API（需配合 Info.plist 的 AllFiles 通配声明才能接收非目录文件），
+//     需重启相关应用后生效。
 //
-// 两者缺一不可：只设 LaunchServices 时 Reveal 仍进访达，只设 NSFileViewer 时打开文件夹仍进访达。
+// 两者缺一不可：只设默认文件夹处理器时 Reveal 仍进访达，只设 NSFileViewer 时打开文件夹仍进访达。
 const (
 	folderContentType = "public.folder"
 	finderBundleID    = "com.apple.finder"
+	finderAppPath     = "/System/Library/CoreServices/Finder.app"
 	nsFileViewerKey   = "NSFileViewer"
 
 	// CoreFoundation 的 CFStringEncoding 与 LaunchServices 的角色掩码常量。
 	cfStringEncodingUTF8 = 0x08000100
 	lsRolesAll           = 0xFFFFFFFF
 
+	// macOS NSUserCancelledError（NSCocoaErrorDomain code 3072）与只读挂载标记 MNT_RDONLY。
+	nsCocoaErrorDomain   = "NSCocoaErrorDomain"
+	nsUserCancelledError = 3072
+	mntReadOnly          = 0x00000001
+
+	// NSWorkspace 异步设置默认应用等待超时（需留足用户点击系统授权弹窗的时间）。
+	workspaceSetDefaultTimeout = 2 * time.Minute
+
 	coreFoundationPath = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
 	launchServicesPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices"
+	appKitPath         = "/System/Library/Frameworks/AppKit.framework/AppKit"
+	utTypePath         = "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers"
 	lsRegisterPath     = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister"
 	defaultsBinPath    = "/usr/bin/defaults"
 )
@@ -68,7 +84,7 @@ var launchServicesOnce = sync.OnceValues(func() (*launchServicesAPI, error) {
 	return &api, nil
 })
 
-// cfString 创建 UTF-8 的 CFStringRef，调用方负责通过 releaseRef 释放。
+// cfString 创建 UTF-8 的 CFStringRef（与 NSString toll-free bridged），调用方负责通过 releaseRef 释放。
 func (api *launchServicesAPI) cfString(s string) (uintptr, error) {
 	cStr, err := syscall.BytePtrFromString(s)
 	if err != nil {
@@ -81,7 +97,22 @@ func (api *launchServicesAPI) cfString(s string) (uintptr, error) {
 	return ref, nil
 }
 
-// setDefaultHandler 将 contentType 的默认处理器切换为 bundleID（OSStatus 为 0 表示成功）。
+// goString 读取 CFStringRef / NSString（toll-free bridged）为 UTF-8 字符串，无需 unsafe 指针操作。
+func (api *launchServicesAPI) goString(ref uintptr) string {
+	if ref == 0 {
+		return ""
+	}
+	buf := make([]byte, 1024)
+	if api.getCString(ref, &buf[0], int64(len(buf)), cfStringEncodingUTF8) == 0 {
+		return ""
+	}
+	if i := bytes.IndexByte(buf, 0); i >= 0 {
+		buf = buf[:i]
+	}
+	return string(buf)
+}
+
+// setDefaultHandler 通过旧 LaunchServices C 接口切换 contentType 的默认处理器（OSStatus 为 0 表示成功）。
 func (api *launchServicesAPI) setDefaultHandler(contentType, bundleID string) error {
 	uti, err := api.cfString(contentType)
 	if err != nil {
@@ -99,7 +130,7 @@ func (api *launchServicesAPI) setDefaultHandler(contentType, bundleID string) er
 	return nil
 }
 
-// defaultHandler 读取 contentType 当前的默认处理器 bundle ID。
+// defaultHandler 通过旧 LaunchServices C 接口读取 contentType 当前的默认处理器 bundle ID。
 func (api *launchServicesAPI) defaultHandler(contentType string) (string, error) {
 	uti, err := api.cfString(contentType)
 	if err != nil {
@@ -111,14 +142,164 @@ func (api *launchServicesAPI) defaultHandler(contentType string) (string, error)
 		return "", nil
 	}
 	defer api.releaseRef(ref)
-	buf := make([]byte, 512)
-	if api.getCString(ref, &buf[0], int64(len(buf)), cfStringEncodingUTF8) == 0 {
+	return api.goString(ref), nil
+}
+
+// workspaceTakeOverAPI 封装 macOS 12+ 的 NSWorkspace + UniformTypeIdentifiers 默认应用读写接口。
+// 相比已废弃的 LSSetDefaultRoleHandlerForContentType，新接口直接按 .app 包 URL 绑定，
+// 在较新 macOS（含 macOS 26）上兼容性更好，并能在系统需要时走原生授权流程。
+type workspaceTakeOverAPI struct {
+	clsPool      objc.Class
+	clsWorkspace objc.Class
+	clsURL       objc.Class
+	clsBundle    objc.Class
+	clsUTType    objc.Class
+
+	selNew                  objc.SEL
+	selDrain                objc.SEL
+	selSharedWorkspace      objc.SEL
+	selRespondsToSelector   objc.SEL
+	selFileURLWithPath      objc.SEL
+	selTypeWithIdentifier   objc.SEL
+	selSetDefaultApp        objc.SEL
+	selURLForAppToOpen      objc.SEL
+	selBundleWithURL        objc.SEL
+	selBundleIdentifier     objc.SEL
+	selDomain               objc.SEL
+	selCode                 objc.SEL
+	selLocalizedDescription objc.SEL
+}
+
+var workspaceTakeOverOnce = sync.OnceValues(func() (*workspaceTakeOverAPI, error) {
+	if _, err := purego.Dlopen(appKitPath, purego.RTLD_LAZY); err != nil {
+		return nil, fmt.Errorf("load AppKit: %w", err)
+	}
+	if _, err := purego.Dlopen(utTypePath, purego.RTLD_LAZY); err != nil {
+		return nil, fmt.Errorf("load UniformTypeIdentifiers: %w", err)
+	}
+	api := &workspaceTakeOverAPI{
+		clsPool:                 objc.GetClass("NSAutoreleasePool"),
+		clsWorkspace:            objc.GetClass("NSWorkspace"),
+		clsURL:                  objc.GetClass("NSURL"),
+		clsBundle:               objc.GetClass("NSBundle"),
+		clsUTType:               objc.GetClass("UTType"),
+		selNew:                  objc.RegisterName("new"),
+		selDrain:                objc.RegisterName("drain"),
+		selSharedWorkspace:      objc.RegisterName("sharedWorkspace"),
+		selRespondsToSelector:   objc.RegisterName("respondsToSelector:"),
+		selFileURLWithPath:      objc.RegisterName("fileURLWithPath:"),
+		selTypeWithIdentifier:   objc.RegisterName("typeWithIdentifier:"),
+		selSetDefaultApp:        objc.RegisterName("setDefaultApplicationAtURL:toOpenContentType:completionHandler:"),
+		selURLForAppToOpen:      objc.RegisterName("URLForApplicationToOpenContentType:"),
+		selBundleWithURL:        objc.RegisterName("bundleWithURL:"),
+		selBundleIdentifier:     objc.RegisterName("bundleIdentifier"),
+		selDomain:               objc.RegisterName("domain"),
+		selCode:                 objc.RegisterName("code"),
+		selLocalizedDescription: objc.RegisterName("localizedDescription"),
+	}
+	if api.clsPool == 0 || api.clsWorkspace == 0 || api.clsURL == 0 || api.clsBundle == 0 || api.clsUTType == 0 {
+		return nil, errors.New("NSWorkspace / UTType classes unavailable")
+	}
+	return api, nil
+})
+
+func (w *workspaceTakeOverAPI) decodeNSError(ls *launchServicesAPI, nsErr objc.ID) error {
+	if nsErr == 0 {
+		return nil
+	}
+	domain := ls.goString(uintptr(nsErr.Send(w.selDomain)))
+	code := int64(int(nsErr.Send(w.selCode)))
+	if domain == nsCocoaErrorDomain && code == nsUserCancelledError {
+		return ErrSystemFileViewerCancelled
+	}
+	desc := ls.goString(uintptr(nsErr.Send(w.selLocalizedDescription)))
+	if desc != "" {
+		return fmt.Errorf("NSWorkspace setDefaultApplication(%s): %s (%s %d)", folderContentType, desc, domain, code)
+	}
+	return fmt.Errorf("NSWorkspace setDefaultApplication(%s): %s %d", folderContentType, domain, code)
+}
+
+// setDefaultHandler 通过 NSWorkspace.setDefaultApplicationAtURL:toOpenContentType:completionHandler:
+// 切换 contentType 的默认应用，等待系统回调结束（含可能的系统授权确认）。
+func (w *workspaceTakeOverAPI) setDefaultHandler(ls *launchServicesAPI, contentType, appPath string) error {
+	pool := objc.ID(w.clsPool).Send(w.selNew)
+	defer pool.Send(w.selDrain)
+
+	ws := objc.ID(w.clsWorkspace).Send(w.selSharedWorkspace)
+	if ws == 0 || uint8(ws.Send(w.selRespondsToSelector, w.selSetDefaultApp)) == 0 {
+		return errors.New("NSWorkspace setDefaultApplicationAtURL:toOpenContentType:completionHandler: unavailable")
+	}
+
+	pathCF, err := ls.cfString(appPath)
+	if err != nil {
+		return err
+	}
+	defer ls.releaseRef(pathCF)
+
+	utiCF, err := ls.cfString(contentType)
+	if err != nil {
+		return err
+	}
+	defer ls.releaseRef(utiCF)
+
+	appURL := objc.ID(w.clsURL).Send(w.selFileURLWithPath, objc.ID(pathCF))
+	utType := objc.ID(w.clsUTType).Send(w.selTypeWithIdentifier, objc.ID(utiCF))
+	if appURL == 0 || utType == 0 {
+		return fmt.Errorf("NSWorkspace invalid URL or UTType for %s", contentType)
+	}
+
+	done := make(chan error, 1)
+	var once sync.Once
+	blk := objc.NewBlock(func(_ objc.Block, nsErr objc.ID) {
+		var cbErr error
+		if nsErr != 0 {
+			// 回调可能运行在 GCD 后台队列，为 NSError 属性访问建立独立 autorelease pool。
+			cbPool := objc.ID(w.clsPool).Send(w.selNew)
+			cbErr = w.decodeNSError(ls, nsErr)
+			cbPool.Send(w.selDrain)
+		}
+		once.Do(func() { done <- cbErr })
+	})
+	defer blk.Release()
+
+	ws.Send(w.selSetDefaultApp, appURL, utType, blk)
+
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(workspaceSetDefaultTimeout):
+		return fmt.Errorf("NSWorkspace setDefaultApplication(%s) timed out", contentType)
+	}
+}
+
+// defaultHandler 通过 NSWorkspace.URLForApplicationToOpenContentType: 读取当前默认应用的 bundle ID。
+func (w *workspaceTakeOverAPI) defaultHandler(ls *launchServicesAPI, contentType string) (string, error) {
+	pool := objc.ID(w.clsPool).Send(w.selNew)
+	defer pool.Send(w.selDrain)
+
+	ws := objc.ID(w.clsWorkspace).Send(w.selSharedWorkspace)
+	if ws == 0 || uint8(ws.Send(w.selRespondsToSelector, w.selURLForAppToOpen)) == 0 {
 		return "", nil
 	}
-	if i := bytes.IndexByte(buf, 0); i >= 0 {
-		buf = buf[:i]
+	utiCF, err := ls.cfString(contentType)
+	if err != nil {
+		return "", err
 	}
-	return string(buf), nil
+	defer ls.releaseRef(utiCF)
+
+	utType := objc.ID(w.clsUTType).Send(w.selTypeWithIdentifier, objc.ID(utiCF))
+	if utType == 0 {
+		return "", nil
+	}
+	appURL := ws.Send(w.selURLForAppToOpen, utType)
+	if appURL == 0 {
+		return "", nil
+	}
+	bundle := objc.ID(w.clsBundle).Send(w.selBundleWithURL, appURL)
+	if bundle == 0 {
+		return "", nil
+	}
+	return ls.goString(uintptr(bundle.Send(w.selBundleIdentifier))), nil
 }
 
 // runningAppBundlePath 返回当前进程所属的 .app 包路径；非包内运行时返回空字符串。
@@ -127,6 +308,10 @@ func runningAppBundlePath() string {
 	if err != nil || exe == "" {
 		return ""
 	}
+	return appBundlePathFromExecutable(exe)
+}
+
+func appBundlePathFromExecutable(exe string) string {
 	dir := filepath.Dir(exe)
 	for depth := 0; depth < 8; depth++ {
 		if strings.HasSuffix(dir, ".app") {
@@ -139,6 +324,24 @@ func runningAppBundlePath() string {
 		dir = parent
 	}
 	return ""
+}
+
+// isTranslocatedBundlePath 判断应用是否运行在 macOS Gatekeeper 的 App Translocation 临时只读目录中。
+func isTranslocatedBundlePath(appPath string) bool {
+	return strings.Contains(appPath, "/AppTranslocation/")
+}
+
+// isReadOnlyMountedBundle 判断应用是否直接从只读挂载卷（例如尚未拷贝的 .dmg 镜像）启动；
+// 外接可写磁盘（/Volumes/SSD/...）不会被误判。
+func isReadOnlyMountedBundle(appPath string) bool {
+	if !strings.HasPrefix(appPath, "/Volumes/") {
+		return false
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(appPath, &st); err != nil {
+		return false
+	}
+	return st.Flags&mntReadOnly != 0
 }
 
 // plistString 从 XML 格式的 Info.plist 中提取顶层字符串值。
@@ -176,14 +379,13 @@ var runningBundleIdentifier = sync.OnceValues(func() (string, error) {
 	return id, nil
 })
 
-// refreshLaunchServicesRegistration 主动让 LaunchServices 重新登记本应用包。
-// 首次安装或包更新后，系统可能尚未完成登记，此时设置默认处理器会返回错误。
-func refreshLaunchServicesRegistration() {
-	app := runningAppBundlePath()
-	if app == "" {
+// refreshLaunchServicesRegistration 主动让 LaunchServices 重新登记当前 .app 包。
+// 应用升级更新 Info.plist（如新增 AllFiles 声明）或首次安装后，强制刷新可避免命中旧缓存。
+func refreshLaunchServicesRegistration(appPath string) {
+	if appPath == "" {
 		return
 	}
-	_ = exec.Command(lsRegisterPath, "-f", app).Run()
+	_ = exec.Command(lsRegisterPath, "-f", appPath).Run()
 }
 
 // setGlobalFileViewer 写入/清除全局 NSFileViewer 偏好（多数应用 Reveal in Finder 的入口）。
@@ -205,6 +407,37 @@ func clearGlobalFileViewer() {
 	_ = exec.Command(defaultsBinPath, "delete", "-g", nsFileViewerKey).Run()
 }
 
+// setDefaultFolderHandler 切换 public.folder 的默认处理器：
+// 优先使用 macOS 12+ 的 NSWorkspace 现代 API；非用户取消失败时回退到旧 LaunchServices C API。
+func setDefaultFolderHandler(ls *launchServicesAPI, targetAppPath, targetBundleID string) error {
+	var wsErr error
+	if ws, err := workspaceTakeOverOnce(); err == nil {
+		wsErr = ws.setDefaultHandler(ls, folderContentType, targetAppPath)
+		if wsErr == nil || errors.Is(wsErr, ErrSystemFileViewerCancelled) {
+			return wsErr
+		}
+	} else {
+		wsErr = err
+	}
+	if lsErr := ls.setDefaultHandler(folderContentType, targetBundleID); lsErr != nil {
+		if wsErr != nil {
+			return fmt.Errorf("%v; fallback: %w", wsErr, lsErr)
+		}
+		return lsErr
+	}
+	return nil
+}
+
+// currentDefaultFolderHandler 读取当前系统对 public.folder 的默认处理器 bundle ID。
+func currentDefaultFolderHandler(ls *launchServicesAPI) (string, error) {
+	if ws, err := workspaceTakeOverOnce(); err == nil {
+		if id, err := ws.defaultHandler(ls, folderContentType); err == nil && id != "" {
+			return id, nil
+		}
+	}
+	return ls.defaultHandler(folderContentType)
+}
+
 func systemFileViewerSupportedPlatform() bool {
 	_, err := runningBundleIdentifier()
 	return err == nil
@@ -215,30 +448,32 @@ func setSystemFileViewerTakenOverPlatform(enable bool) error {
 	if err != nil {
 		return ErrSystemFileViewerUnsupported
 	}
-	api, err := launchServicesOnce()
+	app := runningAppBundlePath()
+	if enable && (isTranslocatedBundlePath(app) || isReadOnlyMountedBundle(app)) {
+		return ErrSystemFileViewerNotInstalled
+	}
+	ls, err := launchServicesOnce()
 	if err != nil {
 		return err
 	}
 
-	target := finderBundleID
+	targetApp := finderAppPath
+	targetBundle := finderBundleID
 	if enable {
-		target = id
+		targetApp = app
+		targetBundle = id
+		// 开启前主动刷新本包在 LaunchServices 中的声明，避免升级后残留旧 Info.plist 缓存。
+		refreshLaunchServicesRegistration(app)
 	}
-	if err := api.setDefaultHandler(folderContentType, target); err != nil {
-		if !enable {
-			return err
-		}
-		// 首次接管：确保系统已登记本应用后重试一次
-		refreshLaunchServicesRegistration()
-		if retryErr := api.setDefaultHandler(folderContentType, target); retryErr != nil {
-			return retryErr
-		}
+
+	if err := setDefaultFolderHandler(ls, targetApp, targetBundle); err != nil {
+		return err
 	}
 
 	if enable {
 		if err := setGlobalFileViewer(id); err != nil {
-			// 全局偏好写入失败时回滚 LaunchServices 绑定，避免两个通道状态不一致
-			_ = api.setDefaultHandler(folderContentType, finderBundleID)
+			// 全局偏好写入失败时回滚文件夹默认处理器，避免两个通道状态不一致。
+			_ = setDefaultFolderHandler(ls, finderAppPath, finderBundleID)
 			return err
 		}
 		return nil
@@ -252,17 +487,17 @@ func isSystemFileViewerTakenOverPlatform() (bool, error) {
 	if err != nil {
 		return false, ErrSystemFileViewerUnsupported
 	}
-	api, err := launchServicesOnce()
+	ls, err := launchServicesOnce()
 	if err != nil {
 		return false, err
 	}
-	current, err := api.defaultHandler(folderContentType)
+	current, err := currentDefaultFolderHandler(ls)
 	if err != nil {
 		return false, err
 	}
 	if !strings.EqualFold(current, id) {
 		return false, nil
 	}
-	// 两个通道都要指向本应用才算完整接管：用户可能随后又被其他文件管理器改写全局 NSFileViewer
+	// 两个通道都要指向本应用才算完整接管：用户可能随后又被其他文件管理器改写全局 NSFileViewer。
 	return strings.EqualFold(globalFileViewer(), id), nil
 }

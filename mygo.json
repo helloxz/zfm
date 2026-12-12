@@ -18,9 +18,16 @@
       "CFBundleDocumentTypes": [
         {
           "CFBundleTypeName": "Folder",
-          "CFBundleTypeRole": "Viewer",
-          "LSHandlerRank": "Default",
+          "CFBundleTypeOSTypes": ["fold"],
+          "CFBundleTypeRole": "Editor",
+          "LSHandlerRank": "Alternate",
           "LSItemContentTypes": ["public.folder"]
+        },
+        {
+          "CFBundleTypeName": "AllFiles",
+          "CFBundleTypeExtensions": ["*"],
+          "CFBundleTypeRole": "Viewer",
+          "LSHandlerRank": "Alternate"
         }
       ]
     }

@@ -9,6 +9,13 @@ import (
 // 未运行在 .app 包内（如 go run）、非 macOS，或系统缺少 LaunchServices。
 var ErrSystemFileViewerUnsupported = errors.New("system file viewer takeover unsupported")
 
+// ErrSystemFileViewerNotInstalled 表示应用当前运行在临时只读路径（如 macOS Gatekeeper 的
+// App Translocation 隔离目录或挂载的 DMG 磁盘镜像内），无法可靠注册为系统默认文件查看器。
+var ErrSystemFileViewerNotInstalled = errors.New("app must be moved to Applications before taking over Finder")
+
+// ErrSystemFileViewerCancelled 表示用户在系统弹出的默认应用授权确认框中取消了本次更改。
+var ErrSystemFileViewerCancelled = errors.New("system file viewer change cancelled by user")
+
 // 系统文件查看器（macOS 上即访达）接管能力的平台注入点：
 // 默认走 build tag 隔离的原生实现，单测可注入假实现，避免改写真实系统设置。
 var (

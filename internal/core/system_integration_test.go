@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"zfm/internal/i18n"
 	"zfm/internal/platform"
 )
 
@@ -85,5 +86,54 @@ func TestSystemFileViewerTakeOverFailureKeepsState(t *testing.T) {
 	toasts := s.DrainToasts()
 	if len(toasts) != 1 || !toasts[0].IsError {
 		t.Fatalf("expected one error toast, got %+v", toasts)
+	}
+}
+
+// TestSystemFileViewerNotInstalledShowsLocalizedHint 覆盖 DMG / App Translocation 临时路径运行时的中文引导提示。
+func TestSystemFileViewerNotInstalledShowsLocalizedHint(t *testing.T) {
+	platform.SetSystemFileViewerHandlers(
+		func() bool { return true },
+		func(bool) error { return platform.ErrSystemFileViewerNotInstalled },
+		func() (bool, error) { return false, nil },
+	)
+	defer platform.SetSystemFileViewerHandlers(nil, nil, nil)
+
+	s := NewAppStateWithPath(t.TempDir())
+	s.WaitAllAsync()
+	s.RefreshSystemFileViewerAsync()
+	s.WaitAllAsync()
+
+	s.SetSystemFileViewerTakeOver(true)
+	s.WaitAllAsync()
+
+	toasts := s.DrainToasts()
+	wantDesc := i18n.T(s.Lang, i18n.ToastTakeOverNotInstalledDesc)
+	if len(toasts) != 1 || !toasts[0].IsError || toasts[0].Desc != wantDesc {
+		t.Fatalf("expected localized not-installed toast %q, got %+v", wantDesc, toasts)
+	}
+}
+
+// TestSystemFileViewerCancelledStaysSilent 覆盖用户取消系统授权弹窗：保持原状态且不弹报错提示。
+func TestSystemFileViewerCancelledStaysSilent(t *testing.T) {
+	platform.SetSystemFileViewerHandlers(
+		func() bool { return true },
+		func(bool) error { return platform.ErrSystemFileViewerCancelled },
+		func() (bool, error) { return false, nil },
+	)
+	defer platform.SetSystemFileViewerHandlers(nil, nil, nil)
+
+	s := NewAppStateWithPath(t.TempDir())
+	s.WaitAllAsync()
+	s.RefreshSystemFileViewerAsync()
+	s.WaitAllAsync()
+
+	s.SetSystemFileViewerTakeOver(true)
+	s.WaitAllAsync()
+
+	if s.FinderTakeOver {
+		t.Fatal("expected takeover to remain off after cancel")
+	}
+	if toasts := s.DrainToasts(); len(toasts) != 0 {
+		t.Fatalf("expected no error toast on user cancel, got %+v", toasts)
 	}
 }
