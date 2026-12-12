@@ -23,6 +23,7 @@ type Paths struct {
 	LogDir        string // 本地日志目录（错误与复制/移动/删除操作概要，仅供用户自查）
 	SettingsPath  string // 主设置文件完整路径
 	BookmarksPath string // 个人收藏独立存储文件（有序列表 + 颜色 + 别名）
+	SessionPath   string // 上次关闭前的标签页会话快照（按开关启停，放 DataDir）
 	IsDev         bool   // 当前是否处于开发隔离模式
 }
 
@@ -49,6 +50,8 @@ type Settings struct {
 	SidebarWidth float32 `json:"sidebar_width"`
 	// AudioVolume 是音频迷你播放器记住的音量（0~1）；缺省字段回退内置默认值。
 	AudioVolume float64 `json:"audio_volume"`
+	// RestoreTabs 控制启动时是否自动恢复上次关闭前的标签页与分栏布局（默认关闭）。
+	RestoreTabs bool `json:"restore_tabs"`
 }
 
 // DefaultSettings 返回默认设置。
@@ -122,6 +125,7 @@ func ResolvePaths() (Paths, error) {
 		LogDir:        resolveProdLogDir(dataDir),
 		SettingsPath:  filepath.Join(configDir, "settings.json"),
 		BookmarksPath: filepath.Join(configDir, "bookmarks.json"),
+		SessionPath:   filepath.Join(dataDir, "session.json"),
 		IsDev:         false,
 	}, nil
 }
@@ -171,6 +175,7 @@ func buildScopedPaths(root string, isDev bool) Paths {
 		LogDir:        filepath.Join(dataDir, "logs"),
 		SettingsPath:  filepath.Join(cfgDir, "settings.json"),
 		BookmarksPath: filepath.Join(cfgDir, "bookmarks.json"),
+		SessionPath:   filepath.Join(dataDir, "session.json"),
 		IsDev:         isDev,
 	}
 }
@@ -322,6 +327,7 @@ func Apply(s *core.AppState, p Settings) {
 	s.LocationsCollapsed = p.LocationsCollapsed
 	s.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
 	s.SetAudioVolume(p.AudioVolume)
+	s.RestoreTabs = p.RestoreTabs
 
 	// 排序作为「最近使用的排序」全局偏好：同步到所有已打开面板；
 	// 首屏目录此时可能仍在后台扫描，扫描结果应用阶段会检测条件不一致并按最新排序重建。
@@ -372,6 +378,7 @@ func Snapshot(s *core.AppState) Settings {
 	p.LocationsCollapsed = s.LocationsCollapsed
 	p.SidebarWidth = core.ClampSidebarWidth(s.SidebarWidth)
 	p.AudioVolume = s.AudioVolumePreference()
+	p.RestoreTabs = s.RestoreTabs
 	p.SortBy = s.SortBy.String()
 	p.SortAsc = s.SortAsc
 	return p

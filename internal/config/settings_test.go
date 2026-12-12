@@ -37,6 +37,8 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 		SidebarWidth: 288,
 		// 音频迷你播放器音量同样跨会话记忆
 		AudioVolume: 0.65,
+		// 启动恢复上次标签页开关同样持久化
+		RestoreTabs: true,
 	}
 	if err := SaveTo(path, want); err != nil {
 		t.Fatalf("SaveTo failed: %v", err)
@@ -71,6 +73,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 	if v := st.AudioVolumePreference(); v != 0.65 {
 		t.Fatalf("Apply should restore the audio volume, got %v", v)
+	}
+	if !st.RestoreTabs {
+		t.Fatal("Apply should restore the restore_tabs preference")
 	}
 	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
 		t.Fatalf("Apply sort not propagated to pane: %+v", pane)
@@ -117,6 +122,10 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	// 老配置缺少 audio_volume 时回退默认音量，而不是静音。
 	if got.AudioVolume != core.DefaultAudioVolume {
 		t.Fatalf("missing audio_volume should default to %v, got %v", core.DefaultAudioVolume, got.AudioVolume)
+	}
+	// 老配置缺少 restore_tabs 时保持默认关闭。
+	if got.RestoreTabs {
+		t.Fatal("missing restore_tabs should default to false")
 	}
 
 	// 未知排序标识回退名称排序，不 panic
@@ -226,8 +235,8 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 		if p.SettingsPath != filepath.Join(wantCfg, "settings.json") {
 			t.Fatalf("unexpected SettingsPath=%q", p.SettingsPath)
 		}
-		if p.CacheDir == "" || p.DataDir == "" || p.LogDir == "" {
-			t.Fatalf("expected non-empty DataDir, CacheDir and LogDir, got %+v", p)
+		if p.CacheDir == "" || p.DataDir == "" || p.LogDir == "" || p.SessionPath == "" {
+			t.Fatalf("expected non-empty DataDir, CacheDir, LogDir and SessionPath, got %+v", p)
 		}
 	})
 
@@ -253,7 +262,8 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 			p.DataDir != filepath.Join(wantRoot, "data") ||
 			p.CacheDir != filepath.Join(wantRoot, "cache") ||
 			p.LogDir != filepath.Join(wantRoot, "data", "logs") ||
-			p.SettingsPath != filepath.Join(wantRoot, "config", "settings.json") {
+			p.SettingsPath != filepath.Join(wantRoot, "config", "settings.json") ||
+			p.SessionPath != filepath.Join(wantRoot, "data", "session.json") {
 			t.Fatalf("unexpected dev paths: %+v (want under %q)", p, wantRoot)
 		}
 	})
@@ -272,7 +282,8 @@ func TestResolvePathsDevProdAndOverride(t *testing.T) {
 			p.DataDir != filepath.Join(custom, "data") ||
 			p.CacheDir != filepath.Join(custom, "cache") ||
 			p.LogDir != filepath.Join(custom, "data", "logs") ||
-			p.SettingsPath != filepath.Join(custom, "config", "settings.json") {
+			p.SettingsPath != filepath.Join(custom, "config", "settings.json") ||
+			p.SessionPath != filepath.Join(custom, "data", "session.json") {
 			t.Fatalf("unexpected override paths: %+v", p)
 		}
 	})

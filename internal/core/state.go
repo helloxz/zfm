@@ -182,10 +182,12 @@ type PaneState struct {
 	// 当前主选中行索引（-1 表示未选中）；多选集合由 UI 层 ui.Selection[string] 维护并按需统计
 	SelectedRow int
 
-	loadSeq        uint64
-	cancelLoad     context.CancelFunc
-	lastLoadedAt   time.Time          // 最近一次目录快照成功加载完成的时间，供切回冷却节流使用
-	silentLoading  bool               // 是否有后台静默校验在途
+	loadSeq           uint64
+	cancelLoad        context.CancelFunc
+	lastLoadedAt      time.Time          // 最近一次目录快照成功加载完成的时间，供切回冷却节流使用
+	deferredLoad      bool               // true 表示从上次会话恢复的后台面板，等待首次切入激活标签时再加载
+	fallbackOnMissing bool               // true 表示本次加载若目录不存在则自动回退到最近父目录或主目录（仅会话恢复首加载使用）
+	silentLoading     bool               // 是否有后台静默校验在途
 	silentRescan   bool               // 静默校验在途期间收到新变更事件时置位，完成后自动合并补刷一次
 	refreshToast   bool               // 下一次加载由手动刷新触发时置位，结果落地后清空并弹 Toast
 	cancelSilent   context.CancelFunc // 取消在途静默校验（切目录/关闭面板/手动刷新时调用）
@@ -440,6 +442,10 @@ type AppState struct {
 	// 匿名使用统计开关（默认开启，持久化到 settings.json；入口层据此实时启停上报器）
 	AnonymousStats bool
 
+	// 启动时恢复上次关闭前的标签页与分栏布局（默认关闭，持久化到 settings.json）
+	RestoreTabs     bool
+	sessionRestored bool // 本次启动是否实际恢复了上次会话（用于冷启动外部打开路径时避免覆盖已恢复标签）
+
 	ThemeMode    theme.Mode
 	Lang         i18n.Lang
 	SettingsOpen bool
@@ -505,7 +511,9 @@ type AppState struct {
 	onPrefsChange        func()
 	// onBookmarksChange 在收藏增删改排序后触发，由入口层异步写入独立的 bookmarks.json。
 	onBookmarksChange func()
-	loadGroup         sync.WaitGroup
+	// onSessionChange 在标签页/分栏增删切或目录导航后触发，由入口层按开关状态防抖落盘到 session.json。
+	onSessionChange func()
+	loadGroup       sync.WaitGroup
 
 	// 可见面板单层目录监听与动态节流状态（独立细粒度锁，不阻塞主渲染帧）
 	watchMu       sync.Mutex
@@ -772,6 +780,7 @@ func (s *AppState) ToggleSplit() bool {
 	s.syncSidebarHighlight()
 	s.syncWatchedDirs()
 	s.triggerLoad(right)
+	s.notifySessionChange()
 	return true
 }
 
@@ -790,6 +799,7 @@ func (s *AppState) ClosePane(idx int) bool {
 	tb.ActivePane = 0
 	s.syncSidebarHighlight()
 	s.syncWatchedDirs()
+	s.notifySessionChange()
 	return true
 }
 
@@ -810,6 +820,7 @@ func (s *AppState) SetActivePane(idx int) bool {
 	}
 	tb.ActivePane = idx
 	s.syncSidebarHighlight()
+	s.notifySessionChange()
 	return true
 }
 
@@ -849,6 +860,7 @@ func (s *AppState) OpenInOtherPane(targetPath string) {
 		s.syncSidebarHighlight()
 		s.syncWatchedDirs()
 		s.triggerLoad(right)
+		s.notifySessionChange()
 		return
 	}
 	otherIdx := 1 - tb.ActivePane
@@ -880,6 +892,7 @@ func (s *AppState) NewTab(path string) *Tab {
 	s.syncSidebarHighlight()
 	s.syncWatchedDirs()
 	s.triggerLoad(p)
+	s.notifySessionChange()
 	return tb
 }
 
@@ -932,10 +945,11 @@ func (s *AppState) DuplicateTab(id int) *Tab {
 	for _, p := range panes {
 		s.triggerLoad(p)
 	}
+	s.notifySessionChange()
 	return tb
 }
 
-// SwitchTab 切换到指定 ID 的标签页，同步目录监听并触发带冷却的静默校验。
+// SwitchTab 切换到指定 ID 的标签页，同步目录监听并按需加载或触发带冷却的静默校验。
 func (s *AppState) SwitchTab(id int) {
 	if s.ActiveTabID == id {
 		return
@@ -945,7 +959,8 @@ func (s *AppState) SwitchTab(id int) {
 			s.ActiveTabID = id
 			s.syncSidebarHighlight()
 			s.syncWatchedDirs()
-			s.RefreshVisibleSilent()
+			s.ensureActiveTabLoaded()
+			s.notifySessionChange()
 			return
 		}
 	}
@@ -979,8 +994,9 @@ func (s *AppState) CloseTab(id int) bool {
 		s.syncSidebarHighlight()
 		if activeClosed {
 			s.syncWatchedDirs()
-			s.RefreshVisibleSilent()
+			s.ensureActiveTabLoaded()
 		}
+		s.notifySessionChange()
 		return true
 	}
 	return false
@@ -1046,8 +1062,9 @@ func (s *AppState) closeTabsOnSide(anchorID int, left bool) int {
 	s.syncSidebarHighlight()
 	if activeClosed {
 		s.syncWatchedDirs()
-		s.RefreshVisibleSilent()
+		s.ensureActiveTabLoaded()
 	}
+	s.notifySessionChange()
 	return to - from
 }
 
@@ -1115,7 +1132,8 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 		return
 	}
 
-	if clean != p.Path {
+	pathChanged := clean != p.Path
+	if pathChanged {
 		if p.HistoryIdx+1 < len(p.History) {
 			p.History = p.History[:p.HistoryIdx+1]
 		}
@@ -1126,6 +1144,8 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 		}
 		p.HistoryIdx = len(p.History) - 1
 		p.Path = clean
+		p.deferredLoad = false
+		p.fallbackOnMissing = false
 		p.SearchQuery = ""
 		p.Entries = nil
 		p.Visible = nil
@@ -1137,6 +1157,9 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 	s.syncSidebarHighlight()
 	s.syncWatchedDirs()
 	s.triggerLoad(p)
+	if pathChanged {
+		s.notifySessionChange()
+	}
 }
 
 // BackCurrent 当前激活面板后退并加载历史目录。
@@ -1147,6 +1170,8 @@ func (s *AppState) BackCurrent() bool {
 	}
 	p.HistoryIdx--
 	p.Path = p.History[p.HistoryIdx]
+	p.deferredLoad = false
+	p.fallbackOnMissing = false
 	p.SearchQuery = ""
 	p.Entries = nil
 	p.Visible = nil
@@ -1163,6 +1188,7 @@ func (s *AppState) BackCurrent() bool {
 	s.syncSidebarHighlight()
 	s.syncWatchedDirs()
 	s.triggerLoad(p)
+	s.notifySessionChange()
 	return true
 }
 
@@ -1174,6 +1200,8 @@ func (s *AppState) ForwardCurrent() bool {
 	}
 	p.HistoryIdx++
 	p.Path = p.History[p.HistoryIdx]
+	p.deferredLoad = false
+	p.fallbackOnMissing = false
 	p.SearchQuery = ""
 	p.Entries = nil
 	p.Visible = nil
@@ -1190,6 +1218,7 @@ func (s *AppState) ForwardCurrent() bool {
 	s.syncSidebarHighlight()
 	s.syncWatchedDirs()
 	s.triggerLoad(p)
+	s.notifySessionChange()
 	return true
 }
 
@@ -1571,10 +1600,15 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	// 手动刷新的一次性提示标记：仅随本次加载提交，被后续导航覆盖时自然丢弃。
 	notifyRefresh := p.refreshToast
 	p.refreshToast = false
+	// 会话恢复首加载的一次性失效目录回退标记：消费后立即复位，避免影响后续普通导航的错误提示语义。
+	p.deferredLoad = false
+	fallbackOnMissing := p.fallbackOnMissing
+	p.fallbackOnMissing = false
 
 	paneID := p.ID
 	seq := p.loadSeq
 	targetPath := p.Path
+	homeDir := s.HomeDir
 	showHidden := s.ShowHidden
 	foldersFirst := s.FoldersFirst
 	query := p.SearchQuery
@@ -1593,11 +1627,18 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		var subdirs []fsops.Subdir
 		var unfiltered int
 		var volKey string
+		var fallbackDir string
 		if err == nil {
 			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
 			// 顺手提取并排序直属子目录：路径栏补全随后只需内存前缀过滤
 			subdirs = fsops.CollectSubdirs(entries)
 			volKey = platform.VolumeKey(targetPath)
+		} else if fallbackOnMissing && errors.Is(err, os.ErrNotExist) && !platform.IsVirtualTrash(targetPath) {
+			// 后台探测最近存在的父目录，若磁盘卷整体卸载导致祖先均不可达则回退主目录，零阻塞主线程。
+			fallbackDir = nearestExistingAncestor(targetPath)
+			if fallbackDir == "" && homeDir != "" {
+				fallbackDir = platform.CleanPath(homeDir)
+			}
 		}
 
 		s.asyncMu.Lock()
@@ -1615,6 +1656,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 			subdirs:       subdirs,
 			unfiltered:    unfiltered,
 			volKey:        volKey,
+			fallbackDir:   fallbackDir,
 			notifyRefresh: notifyRefresh,
 			err:           err,
 		})
@@ -1711,6 +1753,26 @@ func (s *AppState) DrainAsync() bool {
 		p.Loading = false
 		p.LoadingSince = time.Time{}
 		if res.err != nil {
+			// 会话恢复时若原目录已被删除或外置卷已卸载，静默回退到后台探测好的最近父目录/主目录，
+			// 并清理死路径历史，避免用户启动后面对报错空页。
+			if res.fallbackDir != "" && res.fallbackDir != p.Path {
+				p.Path = res.fallbackDir
+				p.History = []string{res.fallbackDir}
+				p.HistoryIdx = 0
+				p.Entries = nil
+				p.Visible = nil
+				p.Subdirs = nil
+				p.UnfilteredCount = 0
+				p.SelectedRow = -1
+				p.NavVersion++
+				p.Version++
+				s.syncSidebarHighlight()
+				s.syncWatchedDirs()
+				s.triggerLoad(p)
+				s.notifySessionChange()
+				applied = true
+				continue
+			}
 			p.Entries = nil
 			p.Visible = nil
 			p.Subdirs = nil

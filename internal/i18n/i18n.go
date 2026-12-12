@@ -304,6 +304,10 @@ const (
 	DeleteInProgressSingle
 	DeleteInProgressMulti
 	ToastDeletedPartial
+	// 启动：恢复上次打开的标签页开关。
+	SettingsStartup
+	SettingsRestoreTabs
+	SettingsRestoreTabsDesc
 	// 隐私：匿名使用统计开关。
 	SettingsPrivacy
 	SettingsAnonymousStats
@@ -680,6 +684,9 @@ var zhTable = [keyCount]string{
 	DeleteInProgressSingle:      "正在永久删除 %s…",
 	DeleteInProgressMulti:       "正在永久删除 %d 项…",
 	ToastDeletedPartial:         "已删除 %d 项，%d 项未能删除",
+	SettingsStartup:             "启动",
+	SettingsRestoreTabs:         "恢复上次打开的标签页",
+	SettingsRestoreTabsDesc:     "启动时自动打开上次关闭前的标签页与分栏布局。",
 	SettingsPrivacy:             "隐私",
 	SettingsAnonymousStats:      "匿名使用统计",
 	SettingsAnonymousStatsDesc:  "启用后会上报应用版本、操作系统版本和架构信息，仅用于评估安装量、日活设备数和版本分布。不会发送其它内容，关闭后不再上报。",
@@ -1042,6 +1049,9 @@ var enTable = [keyCount]string{
 	DeleteInProgressSingle:      "Permanently deleting %s…",
 	DeleteInProgressMulti:       "Permanently deleting %d items…",
 	ToastDeletedPartial:         "Deleted %d items, %d could not be deleted",
+	SettingsStartup:             "Startup",
+	SettingsRestoreTabs:         "Reopen previous tabs",
+	SettingsRestoreTabsDesc:     "Automatically reopen tabs and split panes from your last session on launch.",
 	SettingsPrivacy:             "Privacy",
 	SettingsAnonymousStats:      "Anonymous Usage Statistics",
 	SettingsAnonymousStatsDesc:  "Sends the app version, OS version and architecture only, to estimate installs, daily active devices and version distribution. Nothing else is sent; turning it off stops all reporting.",

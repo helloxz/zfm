@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	// 链接 MyGo 内置控件、原生对话框与菜单角色的简体中文文案；
@@ -60,6 +61,7 @@ func main() {
 	// 应用持久化偏好；首屏目录此时正在后台扫描，DrainAsync 会在结果落地时自动按最新设置过滤与排序，无需取消重扫磁盘。
 	config.Apply(state, settings)
 	// 个人收藏独立存储：文件损坏时保留原件（改名为 .bad）后以空列表启动，绝不静默覆盖用户数据。
+	var sessionPath string
 	if pathsErr == nil {
 		bookmarks, err := config.LoadBookmarks(paths.BookmarksPath)
 		if err != nil {
@@ -67,7 +69,19 @@ func main() {
 			_ = config.QuarantineBookmarks(paths.BookmarksPath)
 		}
 		state.SetBookmarks(bookmarks)
+
+		// 仅在用户显式开启「恢复上次打开的标签页」时读取 session.json，默认关闭对启动零开销。
+		sessionPath = paths.SessionPath
+		if state.RestoreTabs {
+			sess, err := config.LoadSession(sessionPath)
+			if err != nil {
+				applog.Error("session.json unreadable", err.Error())
+			} else if len(sess.Tabs) > 0 {
+				state.RestoreSession(sess)
+			}
+		}
 	}
+	sessionStore := newSessionPersistence(sessionPath, 500*time.Millisecond)
 
 	appView := zfmui.NewAppView(state, syncNativeTheme)
 	// 启动时缓存版本号，供设置/关于弹窗在渲染帧零 I/O 读取（打包版取 bundle 版本，开发版为空时显示 dev）
@@ -141,10 +155,20 @@ func main() {
 
 	// 设置变更时实时同步系统语言/原生菜单栏，并在后台串行落盘（零阻塞 UI 线程）
 	var saveMu sync.Mutex
+	prevRestoreTabs := state.RestoreTabs
 	state.SetOnPrefsChange(func() {
 		// 匿名统计开关即时生效：关闭后不再产生任何请求，打开时若满足条件会立即补报一次
 		if stats != nil {
 			stats.SetEnabled(state.AnonymousStats)
+		}
+		// 恢复上次标签页开关联动：开启时立即记下当前会话，关闭时清理残留 session.json
+		if state.RestoreTabs != prevRestoreTabs {
+			prevRestoreTabs = state.RestoreTabs
+			if state.RestoreTabs {
+				sessionStore.SaveNowAsync(state.SessionSnapshot())
+			} else {
+				sessionStore.ClearAsync()
+			}
 		}
 		if appReady {
 			if state.Lang != appliedLang {
@@ -211,6 +235,17 @@ func main() {
 		}()
 	})
 
+	state.SetOnSessionChange(func() {
+		if !state.RestoreTabs {
+			return
+		}
+		sessionStore.ScheduleSave(state.SessionSnapshot())
+	})
+
+	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
+	})
+
 	mygo.App.WhenReady(func() {
 		appReady = true
 		// 启动时同步持久化主题、宿主语言与 macOS 双语系统菜单栏
@@ -264,6 +299,9 @@ func main() {
 			Content:              ui.View(appView.View),
 		})
 		mainWin = win
+		win.OnClose(func(_ *mygo.CloseEvent) {
+			sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
+		})
 		// 注入「打开方式 → 其他…」原生应用选择对话框（macOS 默认定位至 /Applications）
 		platform.SetPickOpenWithAppHandler(func(title string) (string, error) {
 			opts := mygo.OpenDialogOptions{
@@ -314,7 +352,10 @@ func main() {
 		go stats.Run(context.Background())
 	}
 
-	defer state.Close()
+	defer func() {
+		sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
+		state.Close()
+	}()
 	if err := mygo.App.Run(); err != nil {
 		applog.Error("app run failed", err.Error())
 		applog.Sync()

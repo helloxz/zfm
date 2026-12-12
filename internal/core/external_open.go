@@ -89,11 +89,12 @@ func (s *AppState) resolveExternalOpensAsync(paths []string) {
 }
 
 // OpenExternalPathsAtLaunch 处理随进程冷启动送达的打开请求：
-// 复用初始标签页，避免启动后多出一个停留在首页的空白标签。
+// 未恢复上次会话时复用初始标签页，避免启动后多出一个停留在首页的空白标签；
+// 若本次启动已恢复上次关闭前的标签页，则作为新标签页追加并激活，不覆盖用户原有会话。
 // 此时尚在启动阶段且窗口未渲染，直接同步解析（与传统启动读盘处于同一阶段）。
 func (s *AppState) OpenExternalPathsAtLaunch(paths []string) {
 	targets, missing := resolveExternalOpenTargets(paths)
-	s.applyExternalOpens(targets, true)
+	s.applyExternalOpens(targets, !s.sessionRestored)
 	s.toastMissingExternalOpens(missing)
 }
 

@@ -82,12 +82,15 @@ func (v *AppView) renderSettingsModal(c *ui.Context, pal *theme.Palette) {
 							})
 					})
 
-					// 3. 系统集成：接管访达打开（仅在 macOS 运行于 .app 包内时提供）
+					// 3. 启动：恢复上次打开的标签页（默认关闭，按需开启）
+					v.renderStartupSection(c, pal, lang)
+
+					// 4. 系统集成：接管访达打开（仅在 macOS 运行于 .app 包内时提供）
 					if v.state.FinderTakeOverSupported {
 						v.renderFinderTakeOverSection(c, pal, lang)
 					}
 
-					// 4. 隐私：匿名使用统计（默认开启，关闭后立即停止上报）
+					// 5. 隐私：匿名使用统计（默认开启，关闭后立即停止上报）
 					v.renderAnonymousStatsSection(c, pal, lang)
 				})
 			})
@@ -206,6 +209,32 @@ func (v *AppView) renderSettingsToggleRow(c *ui.Context, pal *theme.Palette, key
 		})
 	})
 	return clicked
+}
+
+// renderStartupSection 渲染「启动 → 恢复上次打开的标签页」开关。
+// 默认关闭，开启后退出前自动保存标签页与双栏布局，下次启动按需恢复。
+func (v *AppView) renderStartupSection(c *ui.Context, pal *theme.Palette, lang i18n.Lang) {
+	ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+		ui.Text(c, i18n.T(lang, i18n.SettingsStartup)).
+			FontSize(12).
+			FontWeight(500).
+			TextColor(pal.TextSecondary)
+
+		ui.Column(c).
+			Padding(10).
+			Gap(8).
+			Radius(8).
+			Background(pal.SurfaceBg).
+			Border(1, pal.Border).
+			Children(func() {
+				if v.renderSettingsToggleRow(c, pal, "restore-tabs-switch", icons.AppWindow,
+					i18n.T(lang, i18n.SettingsRestoreTabs),
+					i18n.T(lang, i18n.SettingsRestoreTabsDesc),
+					v.state.RestoreTabs) {
+					v.state.SetRestoreTabs(!v.state.RestoreTabs)
+				}
+			})
+	})
 }
 
 // renderFinderTakeOverSection 渲染「系统集成 → 接管访达打开」开关。
