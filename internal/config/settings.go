@@ -23,6 +23,7 @@ type Paths struct {
 	LogDir        string // 本地日志目录（错误与复制/移动/删除操作概要，仅供用户自查）
 	SettingsPath  string // 主设置文件完整路径
 	BookmarksPath string // 个人收藏独立存储文件（有序列表 + 颜色 + 别名）
+	ImgURLPath    string // ImgURL 图床独立配置文件（明文 Token，0600 权限，按需创建）
 	SessionPath   string // 上次关闭前的标签页会话快照（按开关启停，放 DataDir）
 	RecentPath    string // 跨平台「最近打开」文件历史（最多 100 条 LRU，放 DataDir）
 	IsDev         bool   // 当前是否处于开发隔离模式
@@ -126,6 +127,7 @@ func ResolvePaths() (Paths, error) {
 		LogDir:        resolveProdLogDir(dataDir),
 		SettingsPath:  filepath.Join(configDir, "settings.json"),
 		BookmarksPath: filepath.Join(configDir, "bookmarks.json"),
+		ImgURLPath:    filepath.Join(configDir, "imgurl.json"),
 		SessionPath:   filepath.Join(dataDir, "session.json"),
 		RecentPath:    filepath.Join(dataDir, "recent.json"),
 		IsDev:         false,
@@ -177,6 +179,7 @@ func buildScopedPaths(root string, isDev bool) Paths {
 		LogDir:        filepath.Join(dataDir, "logs"),
 		SettingsPath:  filepath.Join(cfgDir, "settings.json"),
 		BookmarksPath: filepath.Join(cfgDir, "bookmarks.json"),
+		ImgURLPath:    filepath.Join(cfgDir, "imgurl.json"),
 		SessionPath:   filepath.Join(dataDir, "session.json"),
 		RecentPath:    filepath.Join(dataDir, "recent.json"),
 		IsDev:         isDev,
@@ -280,14 +283,20 @@ func SaveTo(path string, p Settings) error {
 // writeFileAtomic 以同目录临时文件 + rename 的方式落盘：任何时刻磁盘上都是一份完整文件，
 // 进程异常退出也不会留下半截 JSON。
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileAtomicMode(path, data, 0o644)
+}
+
+func writeFileAtomicMode(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, perm); err != nil {
 		return err
 	}
+	// 显式调整权限，避免已存在的同名 .tmp 沿用旧权限。
+	_ = os.Chmod(tmp, perm)
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)
 		return err

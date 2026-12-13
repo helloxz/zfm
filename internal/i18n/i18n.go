@@ -383,6 +383,7 @@ const (
 	LogsOpPaste
 	LogsOpTrash
 	LogsOpDelete
+	LogsOpUpload
 	LogsOpError
 	LogsOpSystem
 	LogsOpPanic
@@ -402,6 +403,47 @@ const (
 	MenuClearRecent
 	ToastRecentCleared
 	ToastRecentRemoved
+	// ImgURL 图床设置、右键上传与底部状态栏进度文案。
+	ImgURLMenuEntry
+	ImgURLModalTitle
+	ImgURLEnable
+	ImgURLEnableDesc
+	ImgURLTokenLabel
+	ImgURLTokenPlaceholder
+	ImgURLGetToken
+	ImgURLShowToken
+	ImgURLHideToken
+	ImgURLFetchAlbums
+	ImgURLFetchingAlbums
+	ImgURLAlbumsFetched
+	ImgURLAlbumsEmpty
+	ImgURLTokenRequired
+	ImgURLAlbumLabel
+	ImgURLDefaultAlbum
+	ImgURLOptionsLabel
+	ImgURLCompress
+	ImgURLCompressDesc
+	ImgURLDedup
+	ImgURLDedupDesc
+	ImgURLCopyFormatLabel
+	ImgURLFormatURL
+	ImgURLFormatMarkdown
+	ImgURLFormatHTML
+	ImgURLFormatBBCode
+	ImgURLSave
+	MenuUploadImgURL
+	ImgURLUploading
+	ImgURLProcessing
+	ImgURLCanceling
+	ImgURLCancelUpload
+	ToastImgURLSaved
+	ToastImgURLUploaded
+	ToastImgURLUploadFailed
+	ToastImgURLUploadCanceled
+	ToastImgURLBusy
+	ToastImgURLCopyFailed
+	ToastImgURLTooLarge
+	ToastImgURLEmptyFile
 	keyCount
 )
 
@@ -759,6 +801,7 @@ var zhTable = [keyCount]string{
 	LogsOpPaste:                 "粘贴",
 	LogsOpTrash:                 "移入废纸篓",
 	LogsOpDelete:                "永久删除",
+	LogsOpUpload:                "图床上传",
 	LogsOpError:                 "错误",
 	LogsOpSystem:                "系统",
 	LogsOpPanic:                 "崩溃",
@@ -777,6 +820,46 @@ var zhTable = [keyCount]string{
 	MenuClearRecent:             "清空最近打开",
 	ToastRecentCleared:          "已清空最近打开",
 	ToastRecentRemoved:          "已从最近打开中移除",
+	ImgURLMenuEntry:             "图床设置",
+	ImgURLModalTitle:            "ImgURL 图床设置",
+	ImgURLEnable:                "启用 ImgURL 图床",
+	ImgURLEnableDesc:            "开启并填写 Token 后，支持在图片右键菜单一键上传并复制链接。",
+	ImgURLTokenLabel:            "API Token",
+	ImgURLTokenPlaceholder:      "输入 sk- 开头的 API Token",
+	ImgURLGetToken:              "获取 Token",
+	ImgURLShowToken:             "显示 Token",
+	ImgURLHideToken:             "隐藏 Token",
+	ImgURLFetchAlbums:           "获取相册",
+	ImgURLFetchingAlbums:        "获取中…",
+	ImgURLAlbumsFetched:         "验证成功，已获取 %d 个相册",
+	ImgURLAlbumsEmpty:           "验证成功，当前无自定义相册（将使用默认相册）",
+	ImgURLTokenRequired:         "请先填写 API Token",
+	ImgURLAlbumLabel:            "上传相册",
+	ImgURLDefaultAlbum:          "默认相册",
+	ImgURLOptionsLabel:          "上传选项",
+	ImgURLCompress:              "上传时压缩图片",
+	ImgURLCompressDesc:          "由 ImgURL 服务端自动压缩图片以减小体积。",
+	ImgURLDedup:                 "启用内容去重",
+	ImgURLDedupDesc:             "相同内容图片直接复用已有链接，避免重复占用空间。",
+	ImgURLCopyFormatLabel:       "上传成功后自动复制格式",
+	ImgURLFormatURL:             "URL",
+	ImgURLFormatMarkdown:        "Markdown",
+	ImgURLFormatHTML:            "HTML",
+	ImgURLFormatBBCode:          "BBCode",
+	ImgURLSave:                  "保存",
+	MenuUploadImgURL:            "上传到 ImgURL",
+	ImgURLUploading:             "正在上传 %s",
+	ImgURLProcessing:            "处理中…",
+	ImgURLCanceling:             "正在取消…",
+	ImgURLCancelUpload:          "取消上传",
+	ToastImgURLSaved:            "图床设置已保存",
+	ToastImgURLUploaded:         "已上传 %s 并复制 %s 链接",
+	ToastImgURLUploadFailed:     "上传到 ImgURL 失败",
+	ToastImgURLUploadCanceled:   "已取消上传",
+	ToastImgURLBusy:             "当前已有图片正在上传，请稍候",
+	ToastImgURLCopyFailed:       "图片已上传，但写入剪贴板失败",
+	ToastImgURLTooLarge:         "图片超过 10 MB 上限，无法上传",
+	ToastImgURLEmptyFile:        "图片文件为空，无法上传",
 }
 
 var enTable = [keyCount]string{
@@ -1133,6 +1216,7 @@ var enTable = [keyCount]string{
 	LogsOpPaste:                 "Paste",
 	LogsOpTrash:                 "Move to Trash",
 	LogsOpDelete:                "Permanently Delete",
+	LogsOpUpload:                "Image Upload",
 	LogsOpError:                 "Error",
 	LogsOpSystem:                "System",
 	LogsOpPanic:                 "Crash",
@@ -1151,6 +1235,46 @@ var enTable = [keyCount]string{
 	MenuClearRecent:             "Clear Recent",
 	ToastRecentCleared:          "Recent list cleared",
 	ToastRecentRemoved:          "Removed from Recent",
+	ImgURLMenuEntry:             "Image Hosting",
+	ImgURLModalTitle:            "ImgURL Settings",
+	ImgURLEnable:                "Enable ImgURL Upload",
+	ImgURLEnableDesc:            "When enabled with a valid token, right-click supported images to upload and copy link.",
+	ImgURLTokenLabel:            "API Token",
+	ImgURLTokenPlaceholder:      "Enter API Token starting with sk-",
+	ImgURLGetToken:              "Get Token",
+	ImgURLShowToken:             "Show Token",
+	ImgURLHideToken:             "Hide Token",
+	ImgURLFetchAlbums:           "Fetch Albums",
+	ImgURLFetchingAlbums:        "Fetching…",
+	ImgURLAlbumsFetched:         "Verified, loaded %d albums",
+	ImgURLAlbumsEmpty:           "Verified, no custom albums (default album will be used)",
+	ImgURLTokenRequired:         "Please enter an API Token first",
+	ImgURLAlbumLabel:            "Target Album",
+	ImgURLDefaultAlbum:          "Default Album",
+	ImgURLOptionsLabel:          "Upload Options",
+	ImgURLCompress:              "Compress on upload",
+	ImgURLCompressDesc:          "Let ImgURL compress images on the server to reduce file size.",
+	ImgURLDedup:                 "Enable deduplication",
+	ImgURLDedupDesc:             "Reuse existing links for identical images to save storage.",
+	ImgURLCopyFormatLabel:       "Copy Format After Upload",
+	ImgURLFormatURL:             "URL",
+	ImgURLFormatMarkdown:        "Markdown",
+	ImgURLFormatHTML:            "HTML",
+	ImgURLFormatBBCode:          "BBCode",
+	ImgURLSave:                  "Save",
+	MenuUploadImgURL:            "Upload to ImgURL",
+	ImgURLUploading:             "Uploading %s",
+	ImgURLProcessing:            "Processing…",
+	ImgURLCanceling:             "Canceling…",
+	ImgURLCancelUpload:          "Cancel upload",
+	ToastImgURLSaved:            "Image hosting settings saved",
+	ToastImgURLUploaded:         "Uploaded %s and copied %s link",
+	ToastImgURLUploadFailed:     "ImgURL upload failed",
+	ToastImgURLUploadCanceled:   "Upload canceled",
+	ToastImgURLBusy:             "Another image upload is in progress",
+	ToastImgURLCopyFailed:       "Uploaded, but failed to copy link",
+	ToastImgURLTooLarge:         "Image exceeds the 10 MB upload limit",
+	ToastImgURLEmptyFile:        "Image file is empty",
 }
 
 func init() {

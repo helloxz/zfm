@@ -408,6 +408,8 @@ type AppView struct {
 	takeOverConfirm bool
 	// logs 是本地日志弹窗的界面态（快照、筛选与展开行）。
 	logs logsViewState
+	// imgURLModal 保存独立「图床设置」弹窗的草稿与瞬态（取消时丢弃，保存时写回核心状态）。
+	imgURLModal imgURLModalState
 	// 侧边栏收藏的行内重命名瞬态（不落盘，关闭即释放）。
 	bookmarkRenameID     string
 	bookmarkRenameText   string
@@ -486,6 +488,10 @@ func (v *AppView) HandleCloseCommand() {
 	}
 	if v.state.SettingsOpen {
 		v.state.SettingsOpen = false
+		return
+	}
+	if v.state.ImgURLOpen {
+		v.state.CloseImgURLSettings()
 		return
 	}
 	if v.state.DeleteConfirmOpen {
@@ -636,8 +642,9 @@ func (v *AppView) View(c *ui.Context) {
 			v.renderAudioBar(c, pal)
 		})
 
-	// 模态弹窗覆盖层：设置/关于/日志弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器
+	// 模态弹窗覆盖层：设置/图床设置/关于/日志弹窗 + 显示简介/属性弹窗 + 永久删除确认 + 同名冲突汇总确认 + 内置文本编辑器 + 内置图片查看器
 	v.renderSettingsModal(c, pal)
+	v.renderImgURLModal(c, pal)
 	v.renderAboutModal(c, pal)
 	v.renderLogsModal(c, pal)
 	v.renderPropertiesModal(c, pal)
@@ -906,7 +913,9 @@ func (v *AppView) hasPane(id uint64) bool {
 
 func (v *AppView) hasModalOpen() bool {
 	return v.state.SettingsOpen ||
+		v.state.ImgURLOpen ||
 		v.state.AboutOpen ||
+		v.state.LogsOpen ||
 		v.state.Properties.Open ||
 		v.state.DeleteConfirmOpen ||
 		v.state.TransferConflict.Open ||
@@ -975,7 +984,7 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		v.state.ToggleLogs()
 	}
-	if v.state.SettingsOpen || v.state.AboutOpen || v.state.LogsOpen || v.state.DeleteConfirmOpen || v.state.TransferConflict.Open {
+	if v.state.SettingsOpen || v.state.ImgURLOpen || v.state.AboutOpen || v.state.LogsOpen || v.state.DeleteConfirmOpen || v.state.TransferConflict.Open {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyT) {

@@ -635,12 +635,15 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 				}
 			})
 
-			// 右侧快捷辅助区：进行中传输进度胶囊（点击可展开详情 Popover）+ 排序下拉弹出按钮 + 隐藏文件开关
+			// 右侧快捷辅助区：进行中传输/删除/图床上传进度胶囊 + 排序下拉弹出按钮 + 隐藏文件开关
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				if v.renderStatusTransferProgress(c, pal) {
 					verticalDivider(c, pal, 14)
 				}
 				if v.renderStatusDeleteProgress(c, pal) {
+					verticalDivider(c, pal, 14)
+				}
+				if v.renderStatusImgURLProgress(c, pal) {
 					verticalDivider(c, pal, 14)
 				}
 				if pane != nil {

@@ -76,6 +76,7 @@ const (
 	PlayerNext
 	Volume
 	Clock
+	CloudUpload
 	iconCount
 )
 
@@ -139,6 +140,7 @@ var fileNames = [iconCount]string{
 	Volume:          "volume.svg",
 	ChevronUp:       "chevron-up.svg",
 	Clock:           "clock.svg",
+	CloudUpload:     "cloud-upload.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

@@ -20,6 +20,7 @@ import (
 	"zfm/internal/config"
 	"zfm/internal/core"
 	"zfm/internal/i18n"
+	"zfm/internal/imgurl"
 	"zfm/internal/platform"
 	"zfm/internal/telemetry"
 	"zfm/internal/theme"
@@ -69,6 +70,14 @@ func main() {
 			_ = config.QuarantineBookmarks(paths.BookmarksPath)
 		}
 		state.SetBookmarks(bookmarks)
+
+		// ImgURL 图床独立配置（imgurl.json，0600 权限，明文保存 Token）：未配置时不创建文件，损坏时隔离备份为 .bad。
+		imgURLCfg, err := config.LoadImgURL(paths.ImgURLPath)
+		if err != nil {
+			applog.Error("imgurl.json unreadable (quarantined)", err.Error())
+			_ = config.QuarantineImgURL(paths.ImgURLPath)
+		}
+		state.SetImgURLConfig(imgURLCfg)
 
 		// 跨平台「最近打开」文件历史独立存储于 DataDir/recent.json：损坏时保留原件（.bad）并从空列表启动。
 		recentItems, err := config.LoadRecent(paths.RecentPath)
@@ -238,6 +247,50 @@ func main() {
 				bookmarksSaveMu.Unlock()
 				if err := config.SaveBookmarks(bookmarksPath, next); err != nil {
 					applog.Error("save bookmarks.json", err.Error())
+				}
+			}
+		}()
+	})
+
+	// ImgURL 图床设置单独落盘到 imgurl.json（0600 权限），同样采用「最新快照 + 单写入协程」零阻塞写盘。
+	var imgURLPath string
+	if pathsErr == nil {
+		imgURLPath = paths.ImgURLPath
+	}
+	var (
+		imgURLSaveMu      sync.Mutex
+		imgURLPendingSnap imgurl.Config
+		imgURLHasPending  bool
+		imgURLSaving      bool
+	)
+	state.SetOnImgURLChange(func() {
+		if imgURLPath == "" {
+			return
+		}
+		snap := state.ImgURLConfigSnapshot()
+		imgURLSaveMu.Lock()
+		imgURLPendingSnap = snap
+		imgURLHasPending = true
+		if imgURLSaving {
+			imgURLSaveMu.Unlock()
+			return
+		}
+		imgURLSaving = true
+		imgURLSaveMu.Unlock()
+
+		go func() {
+			for {
+				imgURLSaveMu.Lock()
+				if !imgURLHasPending {
+					imgURLSaving = false
+					imgURLSaveMu.Unlock()
+					return
+				}
+				next := imgURLPendingSnap
+				imgURLHasPending = false
+				imgURLSaveMu.Unlock()
+				if err := config.SaveImgURL(imgURLPath, next); err != nil {
+					applog.Error("save imgurl.json", err.Error())
 				}
 			}
 		}()

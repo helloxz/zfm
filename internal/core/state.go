@@ -13,6 +13,7 @@ import (
 	"zfm/assets/icons"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
+	"zfm/internal/imgurl"
 	"zfm/internal/platform"
 	"zfm/internal/theme"
 )
@@ -468,6 +469,22 @@ type AppState struct {
 	AboutOpen    bool
 	// LogsOpen 是本地日志弹窗的开关（纯界面态，不落盘）。
 	LogsOpen bool
+	// ImgURLOpen 是独立 ImgURL 图床设置弹窗的开关（纯界面态，不落盘）。
+	ImgURLOpen bool
+
+	// ImgURL 图床配置、相册拉取状态与进行中的单张上传快照（主线程只读消费，零锁）。
+	ImgURL              imgurl.Config
+	ImgURLAlbumsBusy    bool
+	ImgURLAlbumsErr     string
+	ImgURLAlbumsOK      string
+	ImgURLFetchedAlbums []imgurl.Album
+	ImgURLAlbumsSeq     uint64 // 相册列表成功拉取后递增，通知弹窗将新相册同步进草稿下拉列表
+	ImgURLUpload        *ImgURLUploadTask
+	nextImgURLUploadID  uint64
+	imgURLAlbumReqSeq   uint64
+	imgURLClient        *imgurl.Client
+	imgURLAlbumsCancel  context.CancelFunc
+	imgURLUploadCancel  context.CancelFunc
 
 	// 系统「打开文件夹 / 在访达中显示」接管状态（内存态，始终以系统实际状态为准，不落盘）
 	FinderTakeOver          bool
@@ -519,6 +536,7 @@ type AppState struct {
 	transferCancels      map[uint64]context.CancelFunc
 	pendingEditor        []editorAsyncResult
 	pendingImageViewer   []imageViewerAsyncResult
+	pendingImgURL        []imgURLEvent
 	pendingOpens         []string            // 外部应用送来的打开请求，按帧合并后统一建标签页
 	pendingWatch         []watchRefreshEvent // 操作系统目录监听合并防抖后的待刷新目录队列
 	toasts               []ToastNotice
@@ -535,6 +553,8 @@ type AppState struct {
 	onSessionChange func()
 	// onRecentChange 在「最近打开」新增、移除、清空或路径联动更新后触发，由入口层异步落盘到 recent.json。
 	onRecentChange func()
+	// onImgURLChange 在 ImgURL 图床设置保存后触发，由入口层异步落盘到独立的 imgurl.json。
+	onImgURLChange func()
 	loadGroup      sync.WaitGroup
 
 	// 可见面板单层目录监听与动态节流状态（独立细粒度锁，不阻塞主渲染帧）
@@ -578,6 +598,7 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		SidebarWidth: DefaultSidebarWidth,
 		// 匿名使用统计默认开启（config.Apply 会在启动时用磁盘偏好覆盖）
 		AnonymousStats: true,
+		ImgURL:         imgurl.DefaultConfig(),
 		OpenInTargets:  platform.DefaultOpenInTargets(),
 		windowActive:   true,
 		watchPolicy:    defaultWatchPolicy(),
@@ -1597,12 +1618,13 @@ func (s *AppState) ToggleTheme(curDark bool) {
 	s.notifyPrefsChange()
 }
 
-// ToggleSettings 打开或关闭设置弹窗；打开设置时关闭关于弹窗，避免两个模态叠加。
+// ToggleSettings 打开或关闭设置弹窗；打开设置时关闭其他应用级模态，避免两个模态叠加。
 func (s *AppState) ToggleSettings() {
 	s.SettingsOpen = !s.SettingsOpen
 	if s.SettingsOpen {
 		s.AboutOpen = false
 		s.LogsOpen = false
+		s.CloseImgURLSettings()
 	}
 }
 
@@ -1610,15 +1632,17 @@ func (s *AppState) ToggleSettings() {
 func (s *AppState) OpenLogs() {
 	s.SettingsOpen = false
 	s.AboutOpen = false
+	s.CloseImgURLSettings()
 	s.LogsOpen = true
 }
 
-// ToggleLogs 打开/关闭本地日志弹窗；与设置、关于互斥，保证同一时间只显示一个应用级模态。
+// ToggleLogs 打开/关闭本地日志弹窗；与设置、关于、图床互斥，保证同一时间只显示一个应用级模态。
 func (s *AppState) ToggleLogs() {
 	s.LogsOpen = !s.LogsOpen
 	if s.LogsOpen {
 		s.SettingsOpen = false
 		s.AboutOpen = false
+		s.CloseImgURLSettings()
 	}
 }
 
@@ -1627,10 +1651,11 @@ func (s *AppState) CloseLogs() {
 	s.LogsOpen = false
 }
 
-// OpenAbout 打开关于弹窗，并关闭设置弹窗，保证同一时间只显示一个应用级模态。
+// OpenAbout 打开关于弹窗，并关闭其他应用级模态，保证同一时间只显示一个应用级模态。
 func (s *AppState) OpenAbout() {
 	s.SettingsOpen = false
 	s.LogsOpen = false
+	s.CloseImgURLSettings()
 	s.AboutOpen = true
 }
 
@@ -1763,6 +1788,8 @@ func (s *AppState) DrainAsync() bool {
 	s.pendingEditor = nil
 	ivResults := s.pendingImageViewer
 	s.pendingImageViewer = nil
+	imgURLEvs := s.pendingImgURL
+	s.pendingImgURL = nil
 	opens := s.pendingOpens
 	s.pendingOpens = nil
 	watchEvs := s.pendingWatch
@@ -1787,6 +1814,10 @@ func (s *AppState) DrainAsync() bool {
 	}
 	for _, ivRes := range ivResults {
 		s.applyImageViewerResult(ivRes)
+		applied = true
+	}
+	if len(imgURLEvs) > 0 {
+		s.applyImgURLEvents(imgURLEvs)
 		applied = true
 	}
 	if len(transferEvs) > 0 {

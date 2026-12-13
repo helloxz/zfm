@@ -174,6 +174,14 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 		}
 	}
 
+	// ImgURL 图床上传：仅在已启用且填写了 Token、且当前右键命中单张支持的图片时出现，零打扰。
+	if single && !inVirtualTrash && v.state.CanUploadToImgURL(entry) {
+		m.Separator()
+		if m.Item(i18n.T(lang, i18n.MenuUploadImgURL)).Chosen() {
+			v.state.UploadToImgURL(entry)
+		}
+	}
+
 	m.Separator()
 
 	// 「最近打开」条目额外提供「从最近打开中移除」（仅清理记录，不删磁盘文件）。

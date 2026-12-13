@@ -248,12 +248,12 @@ export const en: Copy = {
       'ZFM privacy policy: files are processed locally, anonymous usage stats are opt-out, and this website only uses its own analytics.',
     title: 'Privacy Policy',
     updatedLabel: 'Last updated',
-    updatedDate: '2026-12-10',
+    updatedDate: '2026-12-13',
     intro:
       'ZFM is a local-first desktop file manager. This policy covers two things: how the app handles data, and how this website handles visits.',
     summaryTitle: 'In short',
     summary: [
-      'Your files are processed on your computer and are never uploaded.',
+      'Your files stay on your computer by default and are never uploaded unless you explicitly configure and trigger image hosting upload.',
       'Anonymous usage stats are on by default and can be turned off in Settings → Privacy.',
       'This website uses aggregate analytics only — never for ads or cross-site tracking.',
     ],
@@ -261,9 +261,9 @@ export const en: Copy = {
       {
         title: '1. Data the app handles',
         html: `<h3>Files and paths</h3>
-<p>ZFM reads the folders you are browsing on your own machine to show entries, thumbnails and file details. File names, paths and contents are never sent to a server.</p>
+<p>ZFM reads the folders you are browsing on your own machine to show entries, thumbnails and file details. File names, paths and contents are never sent to a server unless you explicitly trigger an image hosting upload.</p>
 <h3>Local settings</h3>
-<p>Theme, language, view mode, sort order, the hidden-file toggle, split state and privacy settings are stored in a local config file so they can be restored on the next launch. You can find and delete them in the system's app data directory.</p>
+<p>Theme, language, view mode, sort order, the hidden-file toggle, split state and privacy settings are stored in a local config file so they can be restored on the next launch. If you enable the optional ImgURL integration, your API token and upload preferences are stored in plaintext in a separate local file (<code>imgurl.json</code>, readable only by your user account). You can find and delete them in the system's app data directory.</p>
 <h3>Cache</h3>
 <p>Thumbnails and some previews are cached locally to speed up repeat browsing. You can delete the cache at any time; it rebuilds automatically.</p>
 <h3>Local logs</h3>
@@ -280,6 +280,7 @@ export const en: Copy = {
         html: `<ul>
 <li><strong>Update checks</strong>: when you check for updates, the app contacts GitHub Releases for version information.</li>
 <li><strong>Text recognition (OCR)</strong>: macOS only, using the built-in Vision framework locally. Images never leave your computer.</li>
+<li><strong>Image hosting upload (ImgURL, off by default)</strong>: only when you explicitly enter a token in Image Hosting settings to fetch albums or right-click a supported image to upload does ZFM send API requests and the selected image to <code>imgurl.org</code>, subject to ImgURL's terms and privacy policy.</li>
 <li>Beyond these, ZFM does not make network requests.</li>
 </ul>`,
       },

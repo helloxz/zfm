@@ -254,7 +254,7 @@ func (f logsFilter) matches(e applog.Entry) bool {
 	switch f {
 	case logsFilterOps:
 		return e.Kind == applog.KindCopy || e.Kind == applog.KindMove || e.Kind == applog.KindPaste ||
-			e.Kind == applog.KindTrash || e.Kind == applog.KindDelete
+			e.Kind == applog.KindTrash || e.Kind == applog.KindDelete || e.Kind == applog.KindUpload
 	case logsFilterErrors:
 		// 失败的操作同样属于用户关心的错误，因此按「出错」而非「操作类型」归类。
 		return e.Level == applog.LevelError || e.Level == applog.LevelWarn
@@ -433,6 +433,8 @@ func logKindKey(kind string) i18n.Key {
 		return i18n.LogsOpTrash
 	case applog.KindDelete:
 		return i18n.LogsOpDelete
+	case applog.KindUpload:
+		return i18n.LogsOpUpload
 	case applog.KindPanic:
 		return i18n.LogsOpPanic
 	case applog.KindSystem:
@@ -446,7 +448,7 @@ func logKindKey(kind string) i18n.Key {
 func logEntryTitle(lang i18n.Lang, e applog.Entry) string {
 	action := i18n.T(lang, logKindKey(e.Kind))
 	switch e.Kind {
-	case applog.KindCopy, applog.KindMove, applog.KindPaste, applog.KindTrash, applog.KindDelete:
+	case applog.KindCopy, applog.KindMove, applog.KindPaste, applog.KindTrash, applog.KindDelete, applog.KindUpload:
 		object := fmt.Sprintf("%d %s", e.Total, i18n.T(lang, i18n.ItemsUnit))
 		if e.Total == 1 && len(e.Names) > 0 {
 			object = e.Names[0]
@@ -468,7 +470,7 @@ func logEntryTitle(lang i18n.Lang, e applog.Entry) string {
 
 func logEntryStatus(lang i18n.Lang, e applog.Entry) string {
 	switch e.Kind {
-	case applog.KindCopy, applog.KindMove, applog.KindPaste, applog.KindTrash, applog.KindDelete:
+	case applog.KindCopy, applog.KindMove, applog.KindPaste, applog.KindTrash, applog.KindDelete, applog.KindUpload:
 		switch {
 		case e.Canceled:
 			return i18n.T(lang, i18n.LogsStatusCanceled)

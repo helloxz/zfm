@@ -126,6 +126,9 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 							if m.Item(i18n.T(lang, i18n.Settings)).Chosen() {
 								v.state.ToggleSettings()
 							}
+							if m.Item(i18n.T(lang, i18n.ImgURLMenuEntry)).Chosen() {
+								v.state.OpenImgURLSettings()
+							}
 							// 操作日志：打开日志弹窗并直接定位到「操作」筛选。
 							if m.Item(i18n.T(lang, i18n.LogsActionTitle)).Chosen() {
 								v.openLogs(logsFilterOps)
