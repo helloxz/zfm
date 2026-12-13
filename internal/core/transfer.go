@@ -15,6 +15,7 @@ import (
 type TransferTask struct {
 	ID          uint64
 	Move        bool
+	Extract     bool
 	Title       string              // 单项时为源条目基名，多项时为首个源条目基名
 	ItemCount   int                 // 顶层源条目数量
 	DestDir     string              // 目标目录绝对路径
@@ -161,16 +162,27 @@ func transferDestDisplayName(destDir string) string {
 
 // beginTransferTask 为一次后台复制/移动注册可取消任务快照，并立即通知主线程。
 func (s *AppState) beginTransferTask(sources []string, destDir string, move bool) (uint64, context.Context, func()) {
-	ctx, cancel := context.WithCancel(context.Background())
-	now := time.Now()
 	title := ""
 	if len(sources) > 0 {
 		title = filepath.Base(filepath.Clean(sources[0]))
 	}
+	return s.beginBackgroundTask(title, len(sources), destDir, move, false)
+}
+
+// beginExtractTask 为一次后台压缩包解压注册可取消任务快照，复用底部状态栏进度胶囊与取消能力。
+func (s *AppState) beginExtractTask(archivePath, destDir string) (uint64, context.Context, func()) {
+	title := filepath.Base(filepath.Clean(archivePath))
+	return s.beginBackgroundTask(title, 1, destDir, false, true)
+}
+
+func (s *AppState) beginBackgroundTask(title string, itemCount int, destDir string, move, extract bool) (uint64, context.Context, func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
 	task := TransferTask{
 		Move:        move,
+		Extract:     extract,
 		Title:       title,
-		ItemCount:   len(sources),
+		ItemCount:   itemCount,
 		DestDir:     destDir,
 		DestName:    transferDestDisplayName(destDir),
 		Phase:       fsops.TransferPhaseRunning,

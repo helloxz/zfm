@@ -391,6 +391,7 @@ type AppView struct {
 	lastAppProbeAt          time.Time
 	editorView              editorViewState
 	imageViewerView         imageViewerViewState
+	archiveView             archiveModalViewState
 	audioBar                audioBarViewState
 	// pendingPreview 记录通过空格快速预览打开、等待内容加载完成后自动进入
 	// 预览态的路径（UI 瞬态，不落盘）；路径不匹配或弹窗关闭时立即清除。
@@ -666,6 +667,7 @@ func (v *AppView) View(c *ui.Context) {
 	v.renderConflictModal(c, pal)
 	v.renderTextEditorModal(c, pal)
 	v.renderImageViewerModal(c, pal)
+	v.renderArchiveModal(c, pal)
 }
 
 // syncPendingSelections 将 core 层一次性下发的选中目标（粘贴、跨栏复制/移动、新建、重命名、外部定位）
@@ -933,7 +935,8 @@ func (v *AppView) hasModalOpen() bool {
 		v.state.DeleteConfirmOpen ||
 		v.state.TransferConflict.Open ||
 		v.state.Editor.Open ||
-		v.state.ImageViewer.Open
+		v.state.ImageViewer.Open ||
+		v.state.ArchivePreview.Open
 }
 
 // previewSelected 处理文件工作区的空格快速预览：
@@ -969,6 +972,11 @@ func (v *AppView) previewSelected(pane *core.PaneState, pv *paneViewState) {
 		v.state.PreviewAudio(target)
 		return
 	}
+	// 压缩包：内置只读预览弹窗（按层级浏览包内文件，底部提供解压按钮）
+	if fsops.CanPreviewArchiveEntry(target) {
+		v.state.OpenArchivePreview(pane, target)
+		return
+	}
 	if !fsops.CanEditEntry(target) {
 		return
 	}
@@ -982,8 +990,8 @@ func (v *AppView) previewSelected(pane *core.PaneState, pv *paneViewState) {
 }
 
 func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv *paneViewState) {
-	// 内置文本编辑器或图片查看器打开时独占键盘输入，避免全局文件管理器快捷键误触发
-	if v.state.Editor.Open || v.state.ImageViewer.Open {
+	// 内置文本编辑器、图片查看器或压缩包预览弹窗打开时独占键盘输入，避免全局文件管理器快捷键误触发
+	if v.state.Editor.Open || v.state.ImageViewer.Open || v.state.ArchivePreview.Open {
 		return
 	}
 	// 属性弹窗为应用级模态，Esc 与关闭按钮由弹窗自身处理，避免全局文件快捷键误触发

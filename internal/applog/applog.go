@@ -52,9 +52,10 @@ const (
 	KindMove   = "move"
 	KindPaste  = "paste"
 	KindTrash  = "trash"
-	KindDelete = "delete"
-	KindUpload = "upload"
-	KindError  = "error"
+	KindDelete  = "delete"
+	KindUpload  = "upload"
+	KindExtract = "extract"
+	KindError   = "error"
 	KindSystem = "system"
 	KindPanic  = "panic"
 )
@@ -387,7 +388,7 @@ func appendEntry(e Entry) {
 // isOpKind 判断是否为需要无条件保留的操作记录。
 func isOpKind(kind string) bool {
 	switch kind {
-	case KindCopy, KindMove, KindPaste, KindTrash, KindDelete, KindUpload:
+	case KindCopy, KindMove, KindPaste, KindTrash, KindDelete, KindUpload, KindExtract:
 		return true
 	default:
 		return false

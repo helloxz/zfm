@@ -61,6 +61,7 @@ type opResult struct {
 	installedApps      *[]platform.InstalledApp
 	openWithIconsDirty bool // 后台按文件查询发现新的打开方式应用，触发 UI 预热菜单图标
 	properties       *propertiesResult
+	archiveInspect   *archiveInspectResult
 	systemFileViewer *systemFileViewerResult
 	externalOpen     *externalOpenBatch
 	viewerTrash      *imageViewerTrashResult
@@ -1010,6 +1011,9 @@ func (s *AppState) applyOpResult(op opResult) {
 	}
 	if op.properties != nil {
 		s.applyPropertiesResult(*op.properties)
+	}
+	if op.archiveInspect != nil {
+		s.applyArchiveInspectResult(*op.archiveInspect)
 	}
 	if op.systemFileViewer != nil {
 		s.applySystemFileViewer(*op.systemFileViewer)

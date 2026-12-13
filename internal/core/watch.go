@@ -114,6 +114,7 @@ func (s *AppState) Close() {
 	}
 	// 音频播放器持有文件句柄与输出资源，退出时必须显式关闭。
 	s.CloseAudioPreview()
+	s.CloseArchivePreview()
 }
 
 // SetWindowActive 同步主窗口当前是否处于系统前台活跃状态：

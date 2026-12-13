@@ -56,6 +56,13 @@ func (v *AppView) visibleTransferTasks(now time.Time) (visible []core.TransferTa
 }
 
 func transferTaskTitle(lang i18n.Lang, t core.TransferTask) string {
+	if t.Extract {
+		name := t.Title
+		if name == "" {
+			name = t.CurrentName
+		}
+		return fmt.Sprintf(i18n.T(lang, i18n.TransferExtractingSingle), name)
+	}
 	if t.ItemCount > 1 {
 		if t.Move {
 			return fmt.Sprintf(i18n.T(lang, i18n.TransferMovingMulti), t.ItemCount)

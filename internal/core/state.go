@@ -515,10 +515,11 @@ type AppState struct {
 	Deletes          []DeleteTask   // 当前正在后台进行的永久删除任务快照（主线程只读消费，零锁）
 	nextDeleteID     uint64         // 永久删除任务自增 ID（仅主线程写入）
 
-	// 内置弹窗文本编辑器、内置图片查看器与右下角音频迷你播放器的纯业务会话状态（不持有 UI 控件）
-	Editor      EditorSession
-	ImageViewer ImageViewerSession
-	Audio       AudioPreviewSession
+	// 内置弹窗文本编辑器、内置图片查看器、压缩包预览与右下角音频迷你播放器的纯业务会话状态（不持有 UI 控件）
+	Editor         EditorSession
+	ImageViewer    ImageViewerSession
+	ArchivePreview ArchivePreviewSession
+	Audio          AudioPreviewSession
 
 	HomeDir string
 

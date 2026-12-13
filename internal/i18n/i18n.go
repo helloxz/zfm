@@ -445,6 +445,34 @@ const (
 	ToastImgURLCopyFailed
 	ToastImgURLTooLarge
 	ToastImgURLEmptyFile
+	ArchiveLoading
+	ArchiveEmpty
+	ArchiveDirEmpty
+	ArchiveReadFailed
+	ArchiveTooLargeTitle
+	ArchiveTooLargeDesc
+	ArchiveTruncatedNotice
+	ArchiveEncryptedNotice
+	ArchiveTrashNotice
+	ArchiveGoUp
+	ArchiveExtractHere
+	ArchiveExtractToFolder
+	ArchiveSelectAll
+	ArchiveSelectedCount
+	ArchiveClearSelection
+	ArchiveMenuExtractHere
+	ArchiveExtractSelectedHere
+	ArchiveExtractSelectedFolder
+	ArchiveSummaryFilesDirs
+	ArchiveSummaryUnpacked
+	ArchiveSummaryItems
+	TransferExtractingSingle
+	LogsOpExtract
+	ToastExtracted
+	ToastExtractedItem
+	ToastExtractCanceled
+	ToastExtractFailed
+	ToastExtractEncrypted
 	keyCount
 )
 
@@ -862,6 +890,34 @@ var zhTable = [keyCount]string{
 	ToastImgURLCopyFailed:       "图片已上传，但写入剪贴板失败",
 	ToastImgURLTooLarge:         "图片超过 10 MB 上限，无法上传",
 	ToastImgURLEmptyFile:        "图片文件为空，无法上传",
+	ArchiveLoading:              "正在读取压缩包内容…",
+	ArchiveEmpty:                "压缩包为空",
+	ArchiveDirEmpty:             "此目录为空",
+	ArchiveReadFailed:           "无法读取压缩包",
+	ArchiveTooLargeTitle:        "文件较大，已跳过内容预览",
+	ArchiveTooLargeDesc:         "该流式压缩包大小为 %s，超过 %s 预览上限。你仍可直接点击下方按钮进行解压。",
+	ArchiveTruncatedNotice:      "条目较多，仅展示前 %d 项（解压仍会提取全部内容）",
+	ArchiveEncryptedNotice:      "检测到加密条目，暂不支持解压加密压缩包",
+	ArchiveTrashNotice:          "废纸篓中无法直接解压",
+	ArchiveGoUp:                 "返回上一级",
+	ArchiveExtractHere:           "解压到当前目录",
+	ArchiveExtractToFolder:       "解压到同名文件夹",
+	ArchiveSelectAll:             "全选当前目录",
+	ArchiveSelectedCount:         "已选 %d 项",
+	ArchiveClearSelection:        "清空",
+	ArchiveMenuExtractHere:       "提取到当前目录",
+	ArchiveExtractSelectedHere:   "提取选中到当前目录 (%d)",
+	ArchiveExtractSelectedFolder: "提取选中到同名文件夹 (%d)",
+	ArchiveSummaryFilesDirs:      "%d 个文件，%d 个文件夹",
+	ArchiveSummaryUnpacked:       "解压后 %s",
+	ArchiveSummaryItems:          "%d 项",
+	TransferExtractingSingle:     "解压 %s 中",
+	LogsOpExtract:                "解压",
+	ToastExtracted:               "已解压 %s",
+	ToastExtractedItem:           "已提取 %s",
+	ToastExtractCanceled:         "已取消解压",
+	ToastExtractFailed:           "解压失败",
+	ToastExtractEncrypted:        "暂不支持解压加密压缩包",
 }
 
 var enTable = [keyCount]string{
@@ -1278,6 +1334,34 @@ var enTable = [keyCount]string{
 	ToastImgURLCopyFailed:       "Uploaded, but failed to copy link",
 	ToastImgURLTooLarge:         "Image exceeds the 10 MB upload limit",
 	ToastImgURLEmptyFile:        "Image file is empty",
+	ArchiveLoading:              "Reading archive contents…",
+	ArchiveEmpty:                "Archive is empty",
+	ArchiveDirEmpty:             "Folder is empty",
+	ArchiveReadFailed:           "Unable to read archive",
+	ArchiveTooLargeTitle:        "Preview skipped for large archive",
+	ArchiveTooLargeDesc:         "This stream archive is %s, exceeding the %s preview limit. You can still extract it directly below.",
+	ArchiveTruncatedNotice:      "Showing first %d entries only (extraction still unpacks everything)",
+	ArchiveEncryptedNotice:      "Encrypted entries detected; extracting encrypted archives is not supported",
+	ArchiveTrashNotice:          "Cannot extract directly inside Trash",
+	ArchiveGoUp:                 "Parent Folder",
+	ArchiveExtractHere:           "Extract Here",
+	ArchiveExtractToFolder:       "Extract to Folder",
+	ArchiveSelectAll:             "Select all in folder",
+	ArchiveSelectedCount:         "%d selected",
+	ArchiveClearSelection:        "Clear",
+	ArchiveMenuExtractHere:       "Extract Here",
+	ArchiveExtractSelectedHere:   "Extract Selected Here (%d)",
+	ArchiveExtractSelectedFolder: "Extract Selected to Folder (%d)",
+	ArchiveSummaryFilesDirs:      "%d files, %d folders",
+	ArchiveSummaryUnpacked:       "%s unpacked",
+	ArchiveSummaryItems:          "%d items",
+	TransferExtractingSingle:     "Extracting %s",
+	LogsOpExtract:                "Extract",
+	ToastExtracted:               "Extracted %s",
+	ToastExtractedItem:           "Extracted %s",
+	ToastExtractCanceled:         "Extraction canceled",
+	ToastExtractFailed:           "Extraction failed",
+	ToastExtractEncrypted:        "Encrypted archives are not supported",
 }
 
 func init() {

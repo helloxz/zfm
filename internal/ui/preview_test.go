@@ -27,7 +27,7 @@ func setupPreviewDir(t *testing.T) (dir string, state *core.AppState, v *AppView
 	write("notes.txt", "hello world\n")
 	write("guide.md", "# Guide\n\n- item\n")
 	write("main.go", "package main\n\nfunc main() {}\n")
-	write("archive.zip", "PK\x03\x04")
+	write("archive.7z", "7z\xbc\xaf")
 	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -204,14 +204,14 @@ func TestSpacePreviewMarkdownEntersPreviewAndSpaceCloses(t *testing.T) {
 	}
 }
 
-// TestSpacePreviewUnsupportedAndDirectory 验证压缩包与目录按下空格无任何效果。
+// TestSpacePreviewUnsupportedAndDirectory 验证不支持的压缩格式与目录按下空格无任何效果。
 func TestSpacePreviewUnsupportedAndDirectory(t *testing.T) {
 	dir, state, _, tt := setupPreviewDir(t)
 
-	clickRow(t, tt, "archive.zip")
+	clickRow(t, tt, "archive.7z")
 	tt.Key(0, ui.KeySpace)
 	tt.Frame()
-	if state.Editor.Open || state.ImageViewer.Open {
+	if state.Editor.Open || state.ImageViewer.Open || state.ArchivePreview.Open {
 		t.Fatal("unsupported file type must not preview")
 	}
 
@@ -312,8 +312,8 @@ func TestSpacePreviewKeyboardSelection(t *testing.T) {
 	state.WaitAllAsync()
 	tt.Frame()
 
-	// 名称升序下：archive.zip → guide.md，从压缩包向下移动一格后按空格应预览 Markdown
-	clickRow(t, tt, "archive.zip")
+	// 名称升序下：archive.7z → guide.md，从不支持格式向下移动一格后按空格应预览 Markdown
+	clickRow(t, tt, "archive.7z")
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
 	pane := state.ActivePane()
