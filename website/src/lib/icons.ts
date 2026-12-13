@@ -13,6 +13,7 @@ import deviceDesktop from '../icons/device-desktop.svg?raw';
 import download from '../icons/download.svg?raw';
 import externalLink from '../icons/external-link.svg?raw';
 import fileText from '../icons/file-text.svg?raw';
+import fileZip from '../icons/file-zip.svg?raw';
 import gridDots from '../icons/grid-dots.svg?raw';
 import handClick from '../icons/hand-click.svg?raw';
 import layoutColumns from '../icons/layout-columns.svg?raw';
@@ -21,6 +22,7 @@ import moon from '../icons/moon.svg?raw';
 import music from '../icons/music.svg?raw';
 import photo from '../icons/photo.svg?raw';
 import shieldLock from '../icons/shield-lock.svg?raw';
+import star from '../icons/star.svg?raw';
 import sun from '../icons/sun.svg?raw';
 import textRecognition from '../icons/text-recognition.svg?raw';
 import x from '../icons/x.svg?raw';
@@ -37,6 +39,7 @@ export const ICONS = {
   download,
   'external-link': externalLink,
   'file-text': fileText,
+  'file-zip': fileZip,
   'grid-dots': gridDots,
   'hand-click': handClick,
   'layout-columns': layoutColumns,
@@ -45,6 +48,7 @@ export const ICONS = {
   music,
   photo,
   'shield-lock': shieldLock,
+  star,
   sun,
   'text-recognition': textRecognition,
   x,

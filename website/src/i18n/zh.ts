@@ -87,8 +87,23 @@ export const zh: Copy = {
           title: 'OCR（仅 macOS）',
           body: '调用系统 Vision 离线识别截图与扫描件里的文字，图片不会离开电脑。',
         },
+        {
+          icon: 'file-zip',
+          title: '压缩包预览',
+          body: '按空格键预览 zip、tar、tar.gz 等压缩包，挑需要的条目提取，或整包解压。',
+        },
+        {
+          icon: 'layout-columns',
+          title: '左右分栏',
+          body: '一个标签页并排看两个目录，文件拖过去即移动，按住 Option 变复制。',
+        },
+        {
+          icon: 'star',
+          title: '个人收藏',
+          body: '右键文件夹即可固定到侧边栏，下次一点就打开，还能改颜色和排序。',
+        },
       ],
-      more: '还有：个人收藏 · 多标签页 · 左右分栏 · 文件拖入拖出 · 接管访达（macOS） · 暗色 / 亮色主题',
+      more: '还有：多标签页 · 文件拖入拖出 · 搜索与过滤 · 接管访达（macOS） · 暗色 / 亮色主题',
     },
     screens: {
       blocks: [
@@ -157,6 +172,10 @@ export const zh: Copy = {
         {
           q: '为什么「零 WebView」很重要？',
           a: '很多桌面应用会把整个 Chromium 打包进安装目录。ZFM 的界面由原生 GPU 直接绘制，没有浏览器内核：启动更快，也少了一大块安全攻击面。',
+        },
+        {
+          q: '支持哪些压缩格式？',
+          a: '压缩包预览与解压支持 zip、tar、tar.gz（.tgz）、tar.bz2、tar.xz 与单个 .gz；.7z、.rar 以及加密压缩包暂不支持。.tar.gz / .tar.bz2 超过 256 MB、.tar.xz 超过 64 MB 时不再列出包内目录，但仍可直接解压。',
         },
         {
           q: '内置 OCR 为什么只支持 macOS？',

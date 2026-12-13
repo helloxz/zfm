@@ -88,8 +88,23 @@ export const en: Copy = {
           title: 'OCR (macOS only)',
           body: 'Uses the system Vision framework to read text from screenshots and scans offline. Images never leave your Mac.',
         },
+        {
+          icon: 'file-zip',
+          title: 'Archive preview',
+          body: 'Press Space to browse zip, tar and tar.gz archives, extract just the files you need, or unpack the whole thing.',
+        },
+        {
+          icon: 'layout-columns',
+          title: 'Split view',
+          body: 'Browse two folders side by side in one tab: drag files across to move them, hold Option to copy.',
+        },
+        {
+          icon: 'star',
+          title: 'Bookmarks',
+          body: 'Right-click a folder to pin it to the sidebar, open it in one click, and give it your own color and order.',
+        },
       ],
-      more: 'Also: favorites · tabs · split view · drag and drop · Finder takeover (macOS) · dark and light themes',
+      more: 'Also: tabs · drag and drop · search and filter · Finder takeover (macOS) · dark and light themes',
     },
     screens: {
       blocks: [
@@ -158,6 +173,10 @@ export const en: Copy = {
         {
           q: 'Why does "zero webview" matter?',
           a: 'Many desktop apps ship an entire Chromium build inside. ZFM renders its interface directly on the GPU, with no browser engine: faster startup and a much smaller attack surface.',
+        },
+        {
+          q: 'Which archive formats are supported?',
+          a: 'Preview and extraction support zip, tar, tar.gz (.tgz), tar.bz2, tar.xz and single .gz files; .7z, .rar and encrypted archives are not supported yet. Above 256 MB for .tar.gz / .tar.bz2 and 64 MB for .tar.xz, ZFM skips the file list but still extracts the archive.',
         },
         {
           q: 'Why is OCR macOS-only?',
