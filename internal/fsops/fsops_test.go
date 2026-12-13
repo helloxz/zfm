@@ -259,9 +259,40 @@ func TestListSubdirsAndFilter(t *testing.T) {
 	if got := FilterSubdirs(subdirs, "", false, 2); len(got) != 2 || got[0] != "Alpha" {
 		t.Fatalf("expected first 2 visible subdirs, got %+v", got)
 	}
+	// 空前缀不列点开头目录（避免主目录被点目录占满候选上限）
 	all := FilterSubdirs(subdirs, "", true, 50)
-	if len(all) != len(want) || all[0] != ".hidden" {
-		t.Fatalf("expected all subdirs including hidden, got %+v", all)
+	if len(all) != len(want)-1 || all[0] != "Alpha" {
+		t.Fatalf("expected non-dot subdirs only, got %+v", all)
+	}
+	for _, name := range all {
+		if name == ".hidden" {
+			t.Fatalf("dot-prefixed dir must not be suggested without a dot prefix, got %+v", all)
+		}
+	}
+
+	// 输入点前缀时点目录重新参与补全
+	if got := FilterSubdirs(subdirs, ".", true, 50); len(got) != 1 || got[0] != ".hidden" {
+		t.Fatalf("expected [.hidden] for dot prefix, got %+v", got)
+	}
+	if got := FilterSubdirs(subdirs, ".h", true, 50); len(got) != 1 || got[0] != ".hidden" {
+		t.Fatalf("expected [.hidden] for dot prefix .h, got %+v", got)
+	}
+
+	// 非点开头的系统隐藏目录（macOS 的 /usr、~/Library）仍按 showHidden 控制
+	synthetic := []Subdir{
+		{Name: "usr", NameLower: "usr", Hidden: true},
+		{Name: ".config", NameLower: ".config", Hidden: true},
+		{Name: "Docs", NameLower: "docs"},
+	}
+	if got := FilterSubdirs(synthetic, "", true, 10); len(got) != 2 || got[0] != "usr" || got[1] != "Docs" {
+		t.Fatalf("expected [usr Docs] with hidden allowed, got %+v", got)
+	}
+	if got := FilterSubdirs(synthetic, "", false, 10); len(got) != 1 || got[0] != "Docs" {
+		t.Fatalf("expected [Docs] with hidden filtered, got %+v", got)
+	}
+	// 点前缀 + showHidden=false：点目录仍受隐藏开关约束
+	if got := FilterSubdirs(synthetic, ".", false, 10); len(got) != 0 {
+		t.Fatalf("expected no dot dirs when hidden filtered, got %+v", got)
 	}
 
 	// CollectSubdirs 与 ListSubdirs 对同一目录应得到一致结果

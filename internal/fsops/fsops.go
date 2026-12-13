@@ -479,12 +479,21 @@ func ListSubdirs(ctx context.Context, dirPath string) ([]Subdir, error) {
 
 // FilterSubdirs 按已小写化的前缀过滤直属子目录，遵循隐藏文件开关并限制返回条数。
 // 返回的名称用于直接拼接用户输入的目录部分，因此保持原始大小写。
+//
+// 点开头目录只在用户输入点前缀时才参与：主目录里点目录往往远超候选上限，空前缀时会把正常目录
+// 全部挤掉；而输入 "." 或 ".s" 时用户明确想找隐藏目录，此时正常放行。
+// 系统隐藏目录（如 /usr、~/Library，macOS 由 UF_HIDDEN 标记而非点前缀）仍按 showHidden 控制，
+// 保证手动输路径时系统目录依然可以补全。
 func FilterSubdirs(all []Subdir, lowerPrefix string, showHidden bool, limit int) []string {
 	if len(all) == 0 {
 		return nil
 	}
+	wantDotDirs := strings.HasPrefix(lowerPrefix, ".")
 	out := make([]string, 0, min(len(all), limit))
 	for _, sd := range all {
+		if strings.HasPrefix(sd.Name, ".") && !wantDotDirs {
+			continue
+		}
 		if sd.Hidden && !showHidden {
 			continue
 		}

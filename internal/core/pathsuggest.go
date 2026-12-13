@@ -49,7 +49,10 @@ func pathSuggestTarget(p *PaneState) (split pathInputSplit, base, dir string) {
 	split = splitPathInput(p.PathInput)
 	// 输入恰好等于当前目录（进入编辑时即是如此）：把整段视为目录部分，
 	// 直接列出它的直属子目录，而不是将末级目录名当作父目录下的前缀。
-	if p.PathInput != "" && platform.ExpandPath(p.PathInput) == p.Path {
+	// "." 与 ".." 例外：它们本身就是要补全的前缀（如 "~/.s"），归一化后会等于当前目录，
+	// 若照常短路就会把点前缀吞掉，导致隐藏目录永远无法补全。
+	if p.PathInput != "" && platform.ExpandPath(p.PathInput) == p.Path &&
+		split.prefix != "." && split.prefix != ".." {
 		split = pathInputSplit{dir: p.Path + string(filepath.Separator)}
 	}
 	base = suggestionBase(p, split)
@@ -82,7 +85,7 @@ func (s *AppState) RefreshPathSuggestions() {
 
 	// 1) 当前目录：目录加载时已在后台收集并排序好直属子目录，直接内存过滤。
 	//    路径编辑属于显式输入，候选不受「隐藏文件」开关限制：系统隐藏目录（如 /usr、~/Library）
-	//    也必须能补全，否则手动路径输入会被悄悄挡住。
+	//    也必须能补全，否则手动路径输入会被悄悄挡住；但点开头目录不参与，避免主目录被点目录刷屏。
 	if dir == p.Path {
 		p.stopSuggestedRead()
 		p.Suggestions = fsops.FilterSubdirs(p.Subdirs, lowerPrefix, true, maxPathSuggestions)
