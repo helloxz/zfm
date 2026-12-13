@@ -847,3 +847,142 @@ func TestNavigateCancelsDebouncedFilterAndClearsSubdirs(t *testing.T) {
 		t.Fatalf("expected new directory Visible intact after stale filter window, got %+v", pane.Visible)
 	}
 }
+
+func TestNavigateMissingPathKeepsHistoryClean(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(root)
+	s.HomeDir = root
+	s.WaitAllAsync()
+
+	missing := filepath.Join(root, "definitely-missing")
+	s.NavigateCurrent(missing)
+	s.WaitAllAsync()
+
+	p := s.ActivePane()
+	if p.Path != platform.CleanPath(missing) {
+		t.Fatalf("expected pane at missing path, got %q", p.Path)
+	}
+	if p.ErrMsg == "" || !p.ErrNotExist {
+		t.Fatalf("expected ErrNotExist classification, got msg=%q notExist=%v", p.ErrMsg, p.ErrNotExist)
+	}
+	// 失败导航不回滚前路径之外的任何内容：历史里只应留下 root
+	if len(p.History) != 1 || p.History[0] != platform.CleanPath(root) || p.HistoryIdx != 0 {
+		t.Fatalf("expected history rolled back to [root], got %v idx=%d", p.History, p.HistoryIdx)
+	}
+	if p.LastGoodPath != platform.CleanPath(root) {
+		t.Fatalf("expected LastGoodPath=root, got %q", p.LastGoodPath)
+	}
+
+	// 错误态按后退：直接回到上一位置（不会越过它）
+	if !s.BackCurrent() {
+		t.Fatal("expected BackCurrent to recover from error state")
+	}
+	s.WaitAllAsync()
+	if p.Path != platform.CleanPath(root) || p.ErrMsg != "" {
+		t.Fatalf("expected back to root, got path=%q err=%q", p.Path, p.ErrMsg)
+	}
+	if p.CanForward() {
+		t.Fatal("expected no forward entry into the dead path")
+	}
+
+	// 错误态导航到正常目录：历史不残留死路径，后退回到 root，前进回到 sub
+	s.NavigateCurrent(missing)
+	s.WaitAllAsync()
+	s.NavigateCurrent(sub)
+	s.WaitAllAsync()
+	for _, h := range p.History {
+		if platform.CleanPath(h) == platform.CleanPath(missing) {
+			t.Fatalf("dead path leaked into history: %v", p.History)
+		}
+	}
+	if !s.BackCurrent() {
+		t.Fatal("expected back from sub")
+	}
+	s.WaitAllAsync()
+	if p.Path != platform.CleanPath(root) {
+		t.Fatalf("expected back to root, got %q", p.Path)
+	}
+	if !s.ForwardCurrent() {
+		t.Fatal("expected forward to sub")
+	}
+	s.WaitAllAsync()
+	if p.Path != platform.CleanPath(sub) {
+		t.Fatalf("expected forward to sub, got %q", p.Path)
+	}
+}
+
+func TestRetryFailedNavigationCommitsHistory(t *testing.T) {
+	root := t.TempDir()
+	s := NewAppStateWithPath(root)
+	s.HomeDir = root
+	s.WaitAllAsync()
+
+	late := filepath.Join(root, "late-dir")
+	s.NavigateCurrent(late)
+	s.WaitAllAsync()
+	if s.ActivePane().ErrNotExist == false {
+		t.Fatalf("expected missing dir classification")
+	}
+
+	// 目录在重试前被创建：重试成功后该路径应正常进入历史，后退可用
+	if err := os.Mkdir(late, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.NavigateCurrent(late)
+	s.WaitAllAsync()
+	p := s.ActivePane()
+	if p.ErrMsg != "" || !p.CanBack() {
+		t.Fatalf("expected successful retry with back available, err=%q canBack=%v", p.ErrMsg, p.CanBack())
+	}
+	if !s.BackCurrent() {
+		t.Fatal("expected back after retry success")
+	}
+	s.WaitAllAsync()
+	if p.Path != platform.CleanPath(root) {
+		t.Fatalf("expected back to root, got %q", p.Path)
+	}
+}
+
+func TestRecoverToLastGoodAndGoHome(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "inner", "deeper")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(sub)
+	s.HomeDir = root
+	s.WaitAllAsync()
+
+	missing := filepath.Join(sub, "typo")
+	s.NavigateCurrent(missing)
+	s.WaitAllAsync()
+	if s.ActivePane().ErrMsg == "" {
+		t.Fatal("expected error state before recovery")
+	}
+
+	if !s.RecoverToLastGood() {
+		t.Fatal("expected RecoverToLastGood to navigate")
+	}
+	s.WaitAllAsync()
+	if got := s.ActivePane().Path; got != platform.CleanPath(sub) {
+		t.Fatalf("expected recovery to last good %q, got %q", sub, got)
+	}
+
+	if !s.GoHome() {
+		t.Fatal("expected GoHome to navigate")
+	}
+	s.WaitAllAsync()
+	if got := s.ActivePane().Path; got != platform.CleanPath(root) {
+		t.Fatalf("expected home %q, got %q", root, got)
+	}
+	if s.GoHome() {
+		t.Fatal("expected GoHome=false when already at home")
+	}
+}
+

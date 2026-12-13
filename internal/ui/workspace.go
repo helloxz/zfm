@@ -372,26 +372,7 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 			v.renderTrashPermissionGuide(c, pal)
 			return true
 		}
-		ui.Column(c).
-			Grow(1).
-			MinHeight(0).
-			Padding(24).
-			Gap(12).
-			AlignItems(ui.Center).
-			Justify(ui.Center).
-			Background(pal.CanvasBg).
-			Children(func() {
-				ui.Text(c, i18n.T(lang, i18n.ReadDirError)).
-					FontSize(14).
-					Bold().
-					TextColor(pal.TextPrimary)
-				ui.Text(c, pane.ErrMsg).
-					FontSize(12).
-					TextColor(pal.TextMuted)
-				if ui.Button(c, i18n.T(lang, i18n.Retry)).Clicked() {
-					v.state.RefreshCurrent()
-				}
-			})
+		v.renderDirError(c, pal, pane)
 		return true
 	}
 
@@ -426,6 +407,102 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 	}
 
 	return false
+}
+
+// dirErrorAction 描述错误页上的一个恢复动作；首个动作按主操作（强调色）渲染。
+type dirErrorAction struct {
+	key     string
+	label   string
+	onClick func()
+}
+
+// renderDirError 渲染目录读取失败占位：按「路径不存在 / 无访问权限 / 其它」分类给出本地化文案与恢复入口。
+func (v *AppView) renderDirError(c *ui.Context, pal *theme.Palette, pane *core.PaneState) {
+	lang := v.state.Lang
+	title := i18n.ReadDirError
+	detail := pane.ErrMsg
+	switch {
+	case pane.ErrNotExist:
+		title = i18n.DirNotExistTitle
+		detail = i18n.T(lang, i18n.DirNotExistHint)
+	case pane.ErrIsPermission:
+		title = i18n.DirPermissionTitle
+		detail = i18n.T(lang, i18n.DirPermissionHint)
+	}
+
+	actions := make([]dirErrorAction, 0, 4)
+	// 返回上一位置是首选出口：输错路径后通常只想回到刚才的目录，而不是一路退回主目录。
+	if pane.LastGoodPath != "" && platform.CleanPath(pane.LastGoodPath) != platform.CleanPath(pane.Path) {
+		actions = append(actions, dirErrorAction{"err-back", i18n.T(lang, i18n.ErrBackToLastGood), func() { v.state.RecoverToLastGood() }})
+	}
+	if pane.ErrIsPermission && platform.SupportsFullDiskAccessSettings() {
+		actions = append(actions, dirErrorAction{"err-fda", i18n.T(lang, i18n.OpenSystemSettings), v.state.OpenFullDiskAccessSettings})
+	}
+	// 重试保留给「卷稍后才挂载 / 权限刚变更」这类瞬时错误，删除即可再点一次。
+	actions = append(actions, dirErrorAction{"err-retry", i18n.T(lang, i18n.Retry), v.state.RefreshCurrent})
+	if v.state.HomeDir != "" && platform.CleanPath(v.state.HomeDir) != platform.CleanPath(pane.Path) {
+		actions = append(actions, dirErrorAction{"err-home", i18n.T(lang, i18n.ErrGoHome), func() { v.state.GoHome() }})
+	}
+
+	ui.Column(c).
+		Grow(1).
+		MinHeight(0).
+		Padding(24).
+		Gap(12).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Background(pal.CanvasBg).
+		Children(func() {
+			ui.Text(c, i18n.T(lang, title)).
+				FontSize(14).
+				Bold().
+				TextColor(pal.TextPrimary)
+			ui.Text(c, detail).
+				FontSize(12).
+				TextColor(pal.TextMuted).
+				SingleLine()
+			ui.Row(c).
+				Gap(8).
+				AlignItems(ui.Center).
+				Children(func() {
+					for i, action := range actions {
+						v.renderDirErrorAction(c, pal, action, i == 0)
+					}
+				})
+		})
+}
+
+// renderDirErrorAction 绘制错误页的恢复按钮：主操作用强调色，其余沿用应用默认按钮外观。
+func (v *AppView) renderDirErrorAction(c *ui.Context, pal *theme.Palette, action dirErrorAction, primary bool) {
+	if !primary {
+		// 次操作直接复用主题按钮，与确认弹窗等处的按钮保持一致。
+		if ui.Button(c.Key(action.key), action.label).Clicked() {
+			action.onClick()
+		}
+		return
+	}
+	btn := ui.ButtonBase(c.Key(action.key)).
+		Height(30).
+		Padding(0, 14).
+		Radius(7).
+		AlignItems(ui.Center).
+		Justify(ui.Center).
+		Cursor(ui.CursorPointer).
+		Background(pal.Accent).
+		Label(action.label)
+	if btn.Hovered() {
+		btn.Opacity(0.9)
+	}
+	btn.Children(func() {
+		ui.Text(c, action.label).
+			FontSize(12).
+			FontWeight(500).
+			TextColor(pal.AccentText).
+			SingleLine()
+	})
+	if btn.Clicked() {
+		action.onClick()
+	}
 }
 
 // renderTrashPermissionGuide 在 macOS 读取 ~/.Trash 因 TCC 权限受限时，展示友好的「完全磁盘访问权限」授权引导与访达兜底入口。

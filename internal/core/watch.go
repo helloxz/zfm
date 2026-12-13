@@ -513,6 +513,7 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = false
+			p.ErrNotExist = true
 			p.Version++
 			return true
 		}
@@ -528,6 +529,7 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = isPerm
+			p.ErrNotExist = false
 			p.Version++
 			return true
 		}
@@ -580,6 +582,8 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 
 	p.ErrMsg = ""
 	p.ErrIsPermission = false
+	p.ErrNotExist = false
+	p.LastGoodPath = p.Path
 	p.Entries = res.entries
 	p.Visible = nextVisible
 	p.Subdirs = res.subdirs

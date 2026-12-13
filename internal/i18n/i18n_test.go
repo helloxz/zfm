@@ -138,3 +138,20 @@ func TestLogsKeysTranslated(t *testing.T) {
 		}
 	}
 }
+
+func TestDirErrorKeysTranslated(t *testing.T) {
+	keys := []Key{
+		ErrBackToLastGood, ErrGoHome,
+		DirNotExistTitle, DirNotExistHint,
+		DirPermissionTitle, DirPermissionHint,
+	}
+	for _, k := range keys {
+		if T(LangZH, k) == "" {
+			t.Fatalf("missing ZH copy for key %d", k)
+		}
+		if T(LangEN, k) == "" {
+			t.Fatalf("missing EN copy for key %d", k)
+		}
+	}
+}
+

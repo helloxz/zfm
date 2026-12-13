@@ -166,7 +166,9 @@ type PaneState struct {
 	Loading         bool
 	LoadingSince    time.Time // 本次加载起始时间，供 UI 层实现短耗时防闪烁宽限期
 	ErrMsg          string
-	ErrIsPermission bool // 目录读取是否因系统权限拒绝（如 macOS TCC 限制读取 ~/.Trash）
+	ErrIsPermission bool   // 目录读取是否因系统权限拒绝（如 macOS TCC 限制读取 ~/.Trash）
+	ErrNotExist     bool   // 目录读取是否因路径不存在/卷未挂载（os.ErrNotExist），供错误页给出针对性文案
+	LastGoodPath    string // 最近一次成功加载的目录，「返回上一位置」优先回到这里
 	Entries         []fsops.Entry
 	Visible         []fsops.Entry
 	Subdirs         []fsops.Subdir // 直属子目录（已排序），供路径栏补全在渲染帧零磁盘过滤
@@ -208,13 +210,14 @@ type PaneState struct {
 func NewPaneState(id uint64, initialPath string) *PaneState {
 	clean := platform.CleanPath(initialPath)
 	return &PaneState{
-		ID:          id,
-		Path:        clean,
-		History:     []string{clean},
-		HistoryIdx:  0,
-		SortBy:      fsops.SortModTime,
-		SortAsc:     false,
-		SelectedRow: -1,
+		ID:           id,
+		Path:         clean,
+		LastGoodPath: clean,
+		History:      []string{clean},
+		HistoryIdx:   0,
+		SortBy:       fsops.SortModTime,
+		SortAsc:      false,
+		SelectedRow:  -1,
 	}
 }
 
@@ -787,6 +790,8 @@ func (s *AppState) newPaneFromBase(path string, base *PaneState) *PaneState {
 	s.nextPaneID++
 
 	if base != nil && !base.Loading && base.ErrMsg == "" && base.Path == p.Path {
+		// 复用已有快照时不会触发加载成功分支，这里补齐「最近成功目录」标记。
+		p.LastGoodPath = p.Path
 		p.Entries = base.Entries
 		p.Subdirs = base.Subdirs
 		p.VolumeKey = base.VolumeKey
@@ -1189,8 +1194,10 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 	}
 
 	pathChanged := clean != p.Path
-	if pathChanged {
-		wasRecent := p.IsRecent()
+	// 重试失败路径（clean 与 p.Path 相同）同样视为一次导航，成功后应进入历史；
+	// 但历史末尾已是同一路径时不再重复入栈（例如错误态下重复点击侧边栏同一项）。
+	atHistoryTail := p.HistoryIdx >= 0 && p.HistoryIdx < len(p.History) && p.History[p.HistoryIdx] == clean
+	if (pathChanged || p.ErrMsg != "") && !atHistoryTail {
 		if p.HistoryIdx+1 < len(p.History) {
 			p.History = p.History[:p.HistoryIdx+1]
 		}
@@ -1200,6 +1207,9 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 			p.History = p.History[len(p.History)-maxHistory:]
 		}
 		p.HistoryIdx = len(p.History) - 1
+	}
+	if pathChanged {
+		wasRecent := p.IsRecent()
 		p.Path = clean
 		if p.IsRecent() {
 			p.SortBy = fsops.SortModTime
@@ -1229,12 +1239,21 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 // BackCurrent 当前激活面板后退并加载历史目录。
 func (s *AppState) BackCurrent() bool {
 	p := s.ActivePane()
-	if p == nil || !p.CanBack() {
+	if p == nil {
 		return false
 	}
+	if p.ErrMsg != "" && p.HistoryIdx >= 0 && p.HistoryIdx < len(p.History) && p.History[p.HistoryIdx] != p.Path {
+		// 错误态：当前路径从未成功打开，加载失败时已从历史回滚，
+		// History[HistoryIdx] 就是上一位置，直接回去（不能再递减，否则会越过它）。
+		p.Path = p.History[p.HistoryIdx]
+	} else {
+		if !p.CanBack() {
+			return false
+		}
+		p.HistoryIdx--
+		p.Path = p.History[p.HistoryIdx]
+	}
 	wasRecent := p.IsRecent()
-	p.HistoryIdx--
-	p.Path = p.History[p.HistoryIdx]
 	if p.IsRecent() {
 		p.SortBy = fsops.SortModTime
 		p.SortAsc = false
@@ -1313,6 +1332,30 @@ func (s *AppState) GoUpCurrent() bool {
 		return false
 	}
 	s.NavigateCurrent(parent)
+	return true
+}
+
+// RecoverToLastGood 从错误态回到最近一次成功加载的目录（输错路径后的一键回退）。
+// 这里不做同步 os.Stat：网络卷上可能长时间阻塞 UI 线程；目标若也已失效，错误页会再次出现并提供其它出口。
+func (s *AppState) RecoverToLastGood() bool {
+	p := s.ActivePane()
+	if p == nil {
+		return false
+	}
+	if p.LastGoodPath != "" && platform.CleanPath(p.LastGoodPath) != platform.CleanPath(p.Path) {
+		s.NavigateCurrent(p.LastGoodPath)
+		return true
+	}
+	return s.GoHome()
+}
+
+// GoHome 导航到用户主目录；主目录未知或已在主目录时返回 false。
+func (s *AppState) GoHome() bool {
+	p := s.ActivePane()
+	if p == nil || s.HomeDir == "" || platform.CleanPath(s.HomeDir) == platform.CleanPath(p.Path) {
+		return false
+	}
+	s.NavigateCurrent(s.HomeDir)
 	return true
 }
 
@@ -1690,6 +1733,7 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	p.LoadingSince = time.Now()
 	p.ErrMsg = ""
 	p.ErrIsPermission = false
+	p.ErrNotExist = false
 	// 手动刷新的一次性提示标记：仅随本次加载提交，被后续导航覆盖时自然丢弃。
 	notifyRefresh := p.refreshToast
 	p.refreshToast = false
@@ -1875,6 +1919,7 @@ func (s *AppState) DrainAsync() bool {
 			// 并清理死路径历史，避免用户启动后面对报错空页。
 			if res.fallbackDir != "" && res.fallbackDir != p.Path {
 				p.Path = res.fallbackDir
+				p.LastGoodPath = res.fallbackDir
 				p.History = []string{res.fallbackDir}
 				p.HistoryIdx = 0
 				p.Entries = nil
@@ -1897,12 +1942,21 @@ func (s *AppState) DrainAsync() bool {
 			p.UnfilteredCount = 0
 			p.ErrMsg = res.err.Error()
 			p.ErrIsPermission = os.IsPermission(res.err) || errors.Is(res.err, os.ErrPermission)
+			p.ErrNotExist = errors.Is(res.err, os.ErrNotExist)
+			// 本次导航失败：回滚刚写入的历史条目，历史栈里不保留从未成功打开过的死路径。
+			// 回滚后 History[HistoryIdx] 即上一位置，由 BackCurrent 的错误态分支直接回去。
+			if p.HistoryIdx > 0 && p.HistoryIdx == len(p.History)-1 && p.History[p.HistoryIdx] == p.Path {
+				p.History = p.History[:p.HistoryIdx]
+				p.HistoryIdx--
+			}
 			if res.notifyRefresh {
 				s.pushToast(i18n.T(s.Lang, i18n.ToastRefreshFailed), res.err.Error(), true)
 			}
 		} else {
 			p.ErrMsg = ""
 			p.ErrIsPermission = false
+			p.ErrNotExist = false
+			p.LastGoodPath = p.Path
 			p.lastLoadedAt = time.Now()
 			s.updateWatchedDirSize(p.Path, len(res.entries))
 			p.Entries = res.entries

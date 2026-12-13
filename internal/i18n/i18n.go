@@ -75,6 +75,12 @@ const (
 	EmptyFilterDir
 	ReadDirError
 	Retry
+	ErrBackToLastGood
+	ErrGoHome
+	DirNotExistTitle
+	DirNotExistHint
+	DirPermissionTitle
+	DirPermissionHint
 	EditPath
 	PathPlaceholder
 	RefreshDir
@@ -540,6 +546,12 @@ var zhTable = [keyCount]string{
 	EmptyFilterDir:              "当前目录没有匹配项",
 	ReadDirError:                "无法读取该目录",
 	Retry:                       "重试",
+	ErrBackToLastGood:           "返回上一位置",
+	ErrGoHome:                   "回到主目录",
+	DirNotExistTitle:            "此位置不存在",
+	DirNotExistHint:             "路径可能已删除、拼写有误，或所在磁盘未连接",
+	DirPermissionTitle:          "没有访问权限",
+	DirPermissionHint:           "请在系统设置中授予完全磁盘访问权限后重试",
 	EditPath:                    "编辑路径 (Cmd/Ctrl+L)",
 	PathPlaceholder:             "输入路径并按回车跳转...",
 	RefreshDir:                  "刷新目录",
@@ -984,6 +996,12 @@ var enTable = [keyCount]string{
 	EmptyFilterDir:              "No matching items",
 	ReadDirError:                "Cannot open folder",
 	Retry:                       "Retry",
+	ErrBackToLastGood:           "Back to Previous Folder",
+	ErrGoHome:                   "Go to Home",
+	DirNotExistTitle:            "This folder doesn't exist",
+	DirNotExistHint:             "It may have been deleted, misspelled, or the disk is disconnected",
+	DirPermissionTitle:          "Permission denied",
+	DirPermissionHint:           "Grant Full Disk Access in System Settings, then try again",
 	EditPath:                    "Edit Path (Cmd/Ctrl+L)",
 	PathPlaceholder:             "Enter path and press Enter...",
 	RefreshDir:                  "Refresh",

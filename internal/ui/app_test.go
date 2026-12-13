@@ -2782,3 +2782,82 @@ func TestManualRefreshRendersSuccessToast(t *testing.T) {
 		t.Fatalf("expected refresh success toast rendered, texts=%v", tt.Texts())
 	}
 }
+
+func TestDirErrorStateClassifiedActions(t *testing.T) {
+	root, _ := makeSampleDir(t)
+	state := core.NewAppStateWithPath(root)
+	state.HomeDir = root
+	state.WaitAllAsync()
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.SetDark(false)
+	tt.Frame()
+
+	missing := filepath.Join(root, "no-such-dir")
+	state.NavigateCurrent(missing)
+	state.WaitAllAsync()
+	tt.Frame()
+
+	// 路径不存在：展示本地化标题与提示，不再直接摊开英文原始错误
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.DirNotExistTitle)) {
+		t.Fatalf("expected not-exist title, got texts: %v", tt.Texts())
+	}
+	if !tt.HasText(i18n.T(i18n.LangZH, i18n.DirNotExistHint)) {
+		t.Fatalf("expected not-exist hint, got texts: %v", tt.Texts())
+	}
+	if tt.HasText("no such file or directory") {
+		t.Fatalf("expected raw os error hidden, got texts: %v", tt.Texts())
+	}
+	for _, label := range []i18n.Key{i18n.ErrBackToLastGood, i18n.ErrGoHome, i18n.Retry} {
+		if !tt.HasText(i18n.T(i18n.LangZH, label)) {
+			t.Fatalf("expected action %q, got texts: %v", i18n.T(i18n.LangZH, label), tt.Texts())
+		}
+	}
+	saveSnapshot(t, tt, "dir_error_not_exist.png")
+
+	// 「返回上一位置」回到最近一次成功加载的目录
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.ErrBackToLastGood)); err != nil {
+		t.Fatalf("click back-to-last-good: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if got := state.ActivePane().Path; got != platform.CleanPath(root) || state.ActivePane().ErrMsg != "" {
+		t.Fatalf("expected recovery to root, got path=%q err=%q", got, state.ActivePane().ErrMsg)
+	}
+
+	// 「回到主目录」同样可用（此处主目录与上一位置相同，点完仍在 root）
+	state.NavigateCurrent(missing)
+	state.WaitAllAsync()
+	tt.Frame()
+	if err := tt.Click(i18n.T(i18n.LangZH, i18n.ErrGoHome)); err != nil {
+		t.Fatalf("click go-home: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if got := state.ActivePane().Path; got != platform.CleanPath(root) {
+		t.Fatalf("expected home root, got %q", got)
+	}
+
+	// 权限拒绝：非访达回收站场景也给出「打开系统设置」入口（仅 macOS 提供该系统面板）
+	if platform.SupportsFullDiskAccessSettings() && os.Geteuid() != 0 {
+		denied := filepath.Join(root, "denied")
+		if err := os.Mkdir(denied, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(denied, 0o700) })
+
+		state.NavigateCurrent(denied)
+		state.WaitAllAsync()
+		tt.Frame()
+		if !tt.HasText(i18n.T(i18n.LangZH, i18n.DirPermissionTitle)) {
+			t.Fatalf("expected permission title, got texts: %v", tt.Texts())
+		}
+		if !tt.HasText(i18n.T(i18n.LangZH, i18n.OpenSystemSettings)) {
+			t.Fatalf("expected open-settings action, got texts: %v", tt.Texts())
+		}
+		saveSnapshot(t, tt, "dir_error_permission.png")
+	}
+}
+
