@@ -19,7 +19,7 @@ func CanRunEntry(entry fsops.Entry) bool {
 	if entry.IsDir || entry.Path == "" || entry.Kind == fsops.KindApp {
 		return false
 	}
-	if platform.IsVirtualTrash(entry.Path) || inSystemTrash(entry.Path) {
+	if platform.IsVirtualPath(entry.Path) || inSystemTrash(entry.Path) {
 		return false
 	}
 	if !platform.SupportsDirectExec() {
@@ -88,6 +88,8 @@ func (s *AppState) launchExecutable(path string, makeExec bool) {
 		}
 		if err := platform.RunExecutable(path); err != nil {
 			s.pushToast(i18n.T(lang, i18n.ToastRunFailed), err.Error(), true)
+			return
 		}
+		s.enqueueOpResult(opResult{recordRecent: path})
 	}()
 }

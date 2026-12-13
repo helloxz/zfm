@@ -14,6 +14,7 @@ const (
 	colIDName     = "name"
 	colIDModified = "modified"
 	colIDKind     = "kind"
+	colIDLocation = "location"
 	colIDSize     = "size"
 
 	// listRowHeight 是详细列表每一行的固定高度（DIP），供 Table 配置与底部空白区框选行号反推共用。
@@ -97,18 +98,32 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 		}
 	}
 
+	isRecent := pane.IsRecent()
+	timeTitle := i18n.T(lang, i18n.ColModified)
+	if isRecent {
+		timeTitle = i18n.T(lang, i18n.ColOpenedAt)
+	}
+
 	var cols []ui.TableColumn
 	if isSplit {
-		// 左右双栏下横向空间减半，收起低优先级「类型」列，为文件名与修改日期保留充裕展示宽度
+		// 左右双栏下横向空间减半，收起低优先级「类型 / 位置」列，为文件名与日期保留充裕展示宽度
 		cols = []ui.TableColumn{
 			{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 140, Sortable: true},
-			{ID: colIDModified, Title: i18n.T(lang, i18n.ColModified), Width: 124, MinWidth: 96, Sortable: true},
+			{ID: colIDModified, Title: timeTitle, Width: 124, MinWidth: 96, Sortable: true},
 			{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 86, MinWidth: 68, Align: ui.End, Sortable: true},
+		}
+	} else if isRecent {
+		// 「最近打开」聚合跨目录文件，用「位置」列替代「类型」列，一眼辨认同名文件所属目录。
+		cols = []ui.TableColumn{
+			{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 200, Sortable: true},
+			{ID: colIDModified, Title: timeTitle, Width: 148, MinWidth: 120, Sortable: true},
+			{ID: colIDLocation, Title: i18n.T(lang, i18n.ColLocation), Width: 184, MinWidth: 110, Sortable: false},
+			{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 108, MinWidth: 84, Align: ui.End, Sortable: true},
 		}
 	} else {
 		cols = []ui.TableColumn{
 			{ID: colIDName, Title: i18n.T(lang, i18n.ColName), MinWidth: 200, Sortable: true},
-			{ID: colIDModified, Title: i18n.T(lang, i18n.ColModified), Width: 152, MinWidth: 120, Sortable: true},
+			{ID: colIDModified, Title: timeTitle, Width: 152, MinWidth: 120, Sortable: true},
 			{ID: colIDKind, Title: i18n.T(lang, i18n.ColKind), Width: 108, MinWidth: 80, Sortable: true},
 			{ID: colIDSize, Title: i18n.T(lang, i18n.ColSize), Width: 112, MinWidth: 84, Align: ui.End, Sortable: true},
 		}
@@ -125,7 +140,7 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 	tbl := ui.Table(c.Key(tableSlotKey(slotIdx)), pv.table, cols, len(entries), func(row, col int) {
 		entry := entries[row]
 		isCut := v.state.IsCutPath(entry.Path)
-		canFolderDrop := entry.IsDir && !pane.IsVirtualTrash()
+		canFolderDrop := entry.IsDir && !pane.IsVirtual()
 		var cellEl ui.Element
 
 		switch cols[col].ID {
@@ -218,6 +233,19 @@ func (v *AppView) renderFileList(c *ui.Context, pal *theme.Palette, pane *core.P
 					FontSize(12).
 					TextColor(pal.TextMuted).
 					SingleLine()
+				if isCut {
+					txt.Opacity(0.48)
+				}
+			})
+		case colIDLocation:
+			cellEl = ui.Row(c).Fill().AlignItems(ui.Center).MinWidth(0).Clip().Children(func() {
+				txt := ui.Text(c, entry.Location).
+					FontSize(12).
+					TextColor(pal.TextMuted).
+					SingleLine().
+					TruncateMiddle().
+					Grow(1).
+					MinWidth(0)
 				if isCut {
 					txt.Opacity(0.48)
 				}

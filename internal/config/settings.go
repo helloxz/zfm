@@ -24,6 +24,7 @@ type Paths struct {
 	SettingsPath  string // 主设置文件完整路径
 	BookmarksPath string // 个人收藏独立存储文件（有序列表 + 颜色 + 别名）
 	SessionPath   string // 上次关闭前的标签页会话快照（按开关启停，放 DataDir）
+	RecentPath    string // 跨平台「最近打开」文件历史（最多 100 条 LRU，放 DataDir）
 	IsDev         bool   // 当前是否处于开发隔离模式
 }
 
@@ -126,6 +127,7 @@ func ResolvePaths() (Paths, error) {
 		SettingsPath:  filepath.Join(configDir, "settings.json"),
 		BookmarksPath: filepath.Join(configDir, "bookmarks.json"),
 		SessionPath:   filepath.Join(dataDir, "session.json"),
+		RecentPath:    filepath.Join(dataDir, "recent.json"),
 		IsDev:         false,
 	}, nil
 }
@@ -176,6 +178,7 @@ func buildScopedPaths(root string, isDev bool) Paths {
 		SettingsPath:  filepath.Join(cfgDir, "settings.json"),
 		BookmarksPath: filepath.Join(cfgDir, "bookmarks.json"),
 		SessionPath:   filepath.Join(dataDir, "session.json"),
+		RecentPath:    filepath.Join(dataDir, "recent.json"),
 		IsDev:         isDev,
 	}
 }

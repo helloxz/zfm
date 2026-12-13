@@ -123,6 +123,7 @@ func (s *AppState) OpenImageViewer(entry fsops.Entry) {
 	s.ImageViewer.ShowInfo = false
 	s.ImageViewer.ShowSidebar = len(items) > 1
 	s.loadImageViewerAt(selectedIdx)
+	s.RecordRecentFile(entry.Path)
 }
 
 // ImageViewerSelect 切换图片查看器到指定索引的图片，并立即取消上一张尚未完成的解码任务。
@@ -303,9 +304,10 @@ func (s *AppState) TrashCurrentImageViewerImage() {
 		}
 		logOpSummary(applog.KindTrash, 1, 1, dir, "", []string{path}, nil)
 		s.enqueueOpResult(opResult{
-			refreshDirs: []string{dir},
-			viewerTrash: &imageViewerTrashResult{path: path, removed: true},
-			toast:       &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, []string{path}))},
+			refreshDirs:  []string{dir},
+			viewerTrash:  &imageViewerTrashResult{path: path, removed: true},
+			removeRecent: []string{path},
+			toast:        &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, []string{path}))},
 		})
 	}()
 }

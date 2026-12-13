@@ -17,7 +17,7 @@ func (s *AppState) CopyPathText(paths []string) {
 	}
 	cleanPaths := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if p == "" || platform.IsVirtualTrash(p) {
+		if p == "" || platform.IsVirtualPath(p) {
 			continue
 		}
 		cleanPaths = append(cleanPaths, platform.CleanPath(p))
@@ -74,7 +74,9 @@ func (s *AppState) OpenWithApp(filePath, appPath string) {
 		defer s.loadGroup.Done()
 		if err := platform.OpenWithApp(filePath, appPath); err != nil {
 			s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+			return
 		}
+		s.enqueueOpResult(opResult{recordRecent: filePath})
 	}()
 }
 
@@ -98,7 +100,9 @@ func (s *AppState) OpenWithOther(filePath string) {
 		}
 		if err := platform.OpenWithApp(filePath, appPath); err != nil {
 			s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+			return
 		}
+		s.enqueueOpResult(opResult{recordRecent: filePath})
 	}()
 }
 
@@ -113,7 +117,9 @@ func (s *AppState) OpenWithSystemDialog(filePath string) {
 		defer s.loadGroup.Done()
 		if err := platform.ShowSystemOpenWithDialog(filePath); err != nil {
 			s.pushToast(i18n.T(lang, i18n.ToastOpFailed), err.Error(), true)
+			return
 		}
+		s.enqueueOpResult(opResult{recordRecent: filePath})
 	}()
 }
 

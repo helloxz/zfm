@@ -140,7 +140,7 @@ func (v *AppView) buildTabOverflowMenu(m *ui.Menu) {
 		title := tabDisplayTitle(tb, lang)
 		label := title
 		if counts[title] > 1 {
-			if pane := tb.Active(); pane != nil && !pane.IsTrash() {
+			if pane := tb.Active(); pane != nil && !pane.IsTrash() && !pane.IsRecent() {
 				if parent := paneParentDisplayName(pane); parent != "" {
 					label = title + " — " + parent
 				}
@@ -174,7 +174,7 @@ func paneParentDisplayName(pane *core.PaneState) string {
 // isVolumeRoot 判断面板是否停留在磁盘卷根路径（macOS "/"、Windows "C:\"、挂载卷根），
 // 用于给标签页换用硬盘图标，与侧边栏「位置与设备」保持视觉一致。
 func isVolumeRoot(pane *core.PaneState) bool {
-	if pane == nil || pane.IsTrash() {
+	if pane == nil || pane.IsTrash() || pane.IsRecent() {
 		return false
 	}
 	clean := filepath.Clean(pane.Path)
@@ -185,20 +185,32 @@ func isVolumeRoot(pane *core.PaneState) bool {
 }
 
 // tabTooltip 返回标签页的完整路径提示：根目录显示卷名后，仍可悬停核对真实路径；
-// 双栏标签同时展示两侧路径。废纸篓不暴露内部路径。
-func tabTooltip(tb *core.Tab) string {
+// 双栏标签同时展示两侧路径。废纸篓与最近打开不暴露内部协议路径。
+func tabTooltip(tb *core.Tab, lang i18n.Lang) string {
 	if tb == nil {
 		return ""
 	}
 	if tb.IsSplit() {
 		if len(tb.Panes) >= 2 {
-			return tb.Panes[0].Path + " | " + tb.Panes[1].Path
+			left := tabPaneTooltip(tb.Panes[0], lang)
+			right := tabPaneTooltip(tb.Panes[1], lang)
+			return left + " | " + right
 		}
 		return ""
 	}
 	pane := tb.Active()
-	if pane == nil || pane.IsTrash() {
+	if pane == nil || pane.IsTrash() || pane.IsRecent() {
 		return ""
+	}
+	return pane.Path
+}
+
+func tabPaneTooltip(pane *core.PaneState, lang i18n.Lang) string {
+	if pane == nil {
+		return ""
+	}
+	if pane.IsTrash() || pane.IsRecent() {
+		return paneDisplayTitle(pane, lang)
 	}
 	return pane.Path
 }
@@ -209,6 +221,9 @@ func paneDisplayTitle(pane *core.PaneState, lang i18n.Lang) string {
 	}
 	if pane.IsTrash() {
 		return i18n.T(lang, i18n.Trash)
+	}
+	if pane.IsRecent() {
+		return i18n.T(lang, i18n.Recent)
 	}
 	name := pane.DisplayName()
 	// Linux 根卷没有系统卷名，DisplayName 会退化成裸分隔符；这里统一显示本地化的
@@ -234,10 +249,12 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 	lang := v.state.Lang
 	title := tabDisplayTitle(tb, lang)
 	isTrash := false
+	isRecent := false
 	isVolume := false
 	if pane := tb.Active(); pane != nil {
 		isTrash = pane.IsTrash()
-		isVolume = !isTrash && isVolumeRoot(pane)
+		isRecent = pane.IsRecent()
+		isVolume = !isTrash && !isRecent && isVolumeRoot(pane)
 	}
 
 	maxW := float32(176)
@@ -259,7 +276,7 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		ContextMenu(func(m *ui.Menu) {
 			v.buildTabContextMenu(m, tb)
 		})
-	if tip := tabTooltip(tb); tip != "" {
+	if tip := tabTooltip(tb, lang); tip != "" {
 		tab.Tooltip(tip)
 	}
 
@@ -277,6 +294,8 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		iconName = icons.Music
 	case isTrash:
 		iconName = icons.Trash
+	case isRecent:
+		iconName = icons.Clock
 	case isVolume:
 		// 磁盘卷根使用硬盘图标，与侧边栏「位置与设备」保持一致
 		iconName = icons.HardDrive
@@ -292,7 +311,7 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		switch {
 		case hasAudio:
 			iconColor = pal.AudioColor
-		case isTrash:
+		case isTrash || isRecent:
 			iconColor = pal.Accent
 		default:
 			iconColor = pal.FolderColor

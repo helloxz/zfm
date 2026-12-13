@@ -12,6 +12,9 @@ import (
 // VirtualTrashPath 表示跨盘聚合的系统回收站虚拟路径（Windows 下用于应用内浏览 $Recycle.Bin）。
 const VirtualTrashPath = "zfm://trash"
 
+// VirtualRecentPath 表示跨平台「最近打开」文件历史虚拟路径。
+const VirtualRecentPath = "zfm://recent"
+
 var (
 	trashMu        sync.RWMutex
 	trashFn        func(path string) error
@@ -23,6 +26,8 @@ var (
 	openFDAFn      func() error
 	ejectMu        sync.RWMutex
 	ejectFn        func(path string) error
+	openDefaultMu  sync.RWMutex
+	openDefaultFn  func(path string) error
 	volumesMu      sync.RWMutex
 	volumesFn      func() []Volume
 	fileIconMu     sync.RWMutex
@@ -278,6 +283,17 @@ func IsVirtualTrash(path string) bool {
 	return strings.TrimSpace(path) == VirtualTrashPath
 }
 
+// IsRecentPath 判断路径是否为应用内「最近打开」虚拟视图路径。
+func IsRecentPath(path string) bool {
+	return strings.TrimSpace(path) == VirtualRecentPath
+}
+
+// IsVirtualPath 判断路径是否为应用内虚拟协议路径（如虚拟回收站、最近打开）。
+func IsVirtualPath(path string) bool {
+	s := strings.TrimSpace(path)
+	return s == VirtualTrashPath || s == VirtualRecentPath
+}
+
 // IsTrashPath 判断路径是否对应当前平台的系统废纸篓/回收站。
 func IsTrashPath(path string) bool {
 	if IsVirtualTrash(path) {
@@ -326,26 +342,44 @@ func OpenFullDiskAccessSettings() error {
 	return openFullDiskAccessPlatform()
 }
 
-// CleanPath 规范化路径，同时保护 VirtualTrashPath 不被 filepath.Clean 破坏协议双斜杠。
+// SetOpenDefaultHandler 允许测试注入「系统默认程序打开」处理器，避免单测真正拉起外部应用。
+func SetOpenDefaultHandler(fn func(path string) error) {
+	openDefaultMu.Lock()
+	openDefaultFn = fn
+	openDefaultMu.Unlock()
+}
+
+// OpenDefault 使用当前操作系统的默认关联程序打开指定文件或目录。
+func OpenDefault(path string) error {
+	openDefaultMu.RLock()
+	fn := openDefaultFn
+	openDefaultMu.RUnlock()
+	if fn != nil {
+		return fn(path)
+	}
+	return openDefaultPlatform(path)
+}
+
+// CleanPath 规范化路径，同时保护应用内虚拟协议路径不被 filepath.Clean 破坏协议双斜杠。
 func CleanPath(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
-	if s == VirtualTrashPath {
-		return VirtualTrashPath
+	if s == VirtualTrashPath || s == VirtualRecentPath {
+		return s
 	}
 	return filepath.Clean(s)
 }
 
-// ExpandPath 规范化用户输入路径，支持 "~" 与 "~/..." 展开为主目录，并保留 VirtualTrashPath。
+// ExpandPath 规范化用户输入路径，支持 "~" 与 "~/..." 展开为主目录，并保留应用内虚拟协议路径。
 func ExpandPath(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
-	if s == VirtualTrashPath {
-		return VirtualTrashPath
+	if s == VirtualTrashPath || s == VirtualRecentPath {
+		return s
 	}
 	if s == "~" {
 		return HomeDir()

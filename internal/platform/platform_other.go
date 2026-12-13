@@ -50,8 +50,8 @@ func wrapTypeIcon(fn func(ext string, size int) ([]byte, error)) func(ext string
 	return fn
 }
 
-// OpenDefault 调用 xdg-open 打开文件。
-func OpenDefault(path string) error {
+// openDefaultPlatform 调用 xdg-open 打开文件。
+func openDefaultPlatform(path string) error {
 	return exec.Command("xdg-open", path).Start()
 }
 
@@ -83,7 +83,7 @@ func moveToTrashFallback(path string) error {
 
 // VolumeKey 返回 path 所在文件系统的设备标识（st_dev），用于判断拖拽是否同卷。
 func VolumeKey(path string) string {
-	if path == "" || IsVirtualTrash(path) {
+	if path == "" || IsVirtualPath(path) {
 		return ""
 	}
 	info, err := os.Stat(path)

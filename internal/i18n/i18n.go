@@ -392,6 +392,16 @@ const (
 	LogsStatusSkipped
 	LogsStatusWarn
 	LogsStatusCanceled
+	// 最近打开：跨平台文件访问历史虚拟视图、列头与菜单文案。
+	Recent
+	EmptyRecentDir
+	ColLocation
+	ColOpenedAt
+	MenuRevealInFolder
+	MenuRemoveRecent
+	MenuClearRecent
+	ToastRecentCleared
+	ToastRecentRemoved
 	keyCount
 )
 
@@ -758,6 +768,15 @@ var zhTable = [keyCount]string{
 	LogsStatusSkipped:           "已跳过",
 	LogsStatusWarn:              "警告",
 	LogsStatusCanceled:          "已取消",
+	Recent:                      "最近打开",
+	EmptyRecentDir:              "暂无最近打开的文件",
+	ColLocation:                 "位置",
+	ColOpenedAt:                 "打开时间",
+	MenuRevealInFolder:          "打开所在文件夹",
+	MenuRemoveRecent:            "从最近打开中移除",
+	MenuClearRecent:             "清空最近打开",
+	ToastRecentCleared:          "已清空最近打开",
+	ToastRecentRemoved:          "已从最近打开中移除",
 }
 
 var enTable = [keyCount]string{
@@ -1123,6 +1142,15 @@ var enTable = [keyCount]string{
 	LogsStatusSkipped:           "Skipped",
 	LogsStatusWarn:              "Warning",
 	LogsStatusCanceled:          "Canceled",
+	Recent:                      "Recent",
+	EmptyRecentDir:              "No recent files yet",
+	ColLocation:                 "Location",
+	ColOpenedAt:                 "Date Opened",
+	MenuRevealInFolder:          "Open Containing Folder",
+	MenuRemoveRecent:            "Remove from Recent",
+	MenuClearRecent:             "Clear Recent",
+	ToastRecentCleared:          "Recent list cleared",
+	ToastRecentRemoved:          "Removed from Recent",
 }
 
 func init() {

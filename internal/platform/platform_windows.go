@@ -297,8 +297,8 @@ func isRemotePath(path string) bool {
 	return driveTypeOf(vol+`\`) == driveRemote
 }
 
-// OpenDefault 调用 Windows ShellExecuteW 以系统默认程序异步打开文件。
-func OpenDefault(path string) error {
+// openDefaultPlatform 调用 Windows ShellExecuteW 以系统默认程序异步打开文件。
+func openDefaultPlatform(path string) error {
 	verb, _ := syscall.UTF16PtrFromString("open")
 	target, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
@@ -385,7 +385,7 @@ func moveToTrashFallback(path string) error {
 
 // VolumeKey 返回 path 所在磁盘卷的规范化标识（盘符或 UNC 共享前缀，大写），用于判断拖拽是否同卷。
 func VolumeKey(path string) string {
-	if path == "" || IsVirtualTrash(path) {
+	if path == "" || IsVirtualPath(path) {
 		return ""
 	}
 	return strings.ToUpper(filepath.VolumeName(filepath.Clean(path)))

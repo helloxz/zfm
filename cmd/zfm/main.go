@@ -70,6 +70,14 @@ func main() {
 		}
 		state.SetBookmarks(bookmarks)
 
+		// 跨平台「最近打开」文件历史独立存储于 DataDir/recent.json：损坏时保留原件（.bad）并从空列表启动。
+		recentItems, err := config.LoadRecent(paths.RecentPath)
+		if err != nil {
+			applog.Error("recent.json unreadable (quarantined)", err.Error())
+			_ = config.QuarantineRecent(paths.RecentPath)
+		}
+		state.SetRecentItems(recentItems)
+
 		// 仅在用户显式开启「恢复上次打开的标签页」时读取 session.json，默认关闭对启动零开销。
 		sessionPath = paths.SessionPath
 		if state.RestoreTabs {
@@ -235,6 +243,71 @@ func main() {
 		}()
 	})
 
+	// 「最近打开」单独落盘到 recent.json：同样使用「最新快照 + 单写入协程」串行合并写入，零阻塞 UI 线程。
+	// recentFileMu 串行保护磁盘写入，防止后台保存协程与退出时的同步 Flush 并发写同一个 .tmp 文件，
+	// 并保证最终落盘的一定是最新快照（锁序固定为 recentFileMu -> recentSaveMu，正常回调仅短拿 recentSaveMu）。
+	var recentPath string
+	if pathsErr == nil {
+		recentPath = paths.RecentPath
+	}
+	var (
+		recentFileMu      sync.Mutex
+		recentSaveMu      sync.Mutex
+		recentPendingSnap []core.RecentItem
+		recentHasPending  bool
+		recentSaving      bool
+	)
+	state.SetOnRecentChange(func() {
+		if recentPath == "" {
+			return
+		}
+		snap := state.RecentSnapshot()
+		recentSaveMu.Lock()
+		recentPendingSnap = snap
+		recentHasPending = true
+		if recentSaving {
+			recentSaveMu.Unlock()
+			return
+		}
+		recentSaving = true
+		recentSaveMu.Unlock()
+
+		go func() {
+			for {
+				recentFileMu.Lock()
+				recentSaveMu.Lock()
+				if !recentHasPending {
+					recentSaving = false
+					recentSaveMu.Unlock()
+					recentFileMu.Unlock()
+					return
+				}
+				next := recentPendingSnap
+				recentHasPending = false
+				recentSaveMu.Unlock()
+
+				if err := config.SaveRecent(recentPath, next); err != nil {
+					applog.Error("save recent.json", err.Error())
+				}
+				recentFileMu.Unlock()
+			}
+		}()
+	})
+	flushRecentSync := func() {
+		if recentPath == "" {
+			return
+		}
+		snap := state.RecentSnapshot()
+		recentFileMu.Lock()
+		defer recentFileMu.Unlock()
+		recentSaveMu.Lock()
+		recentHasPending = false
+		recentSaveMu.Unlock()
+		if err := config.SaveRecent(recentPath, snap); err != nil {
+			applog.Error("save recent.json", err.Error())
+		}
+	}
+
 	state.SetOnSessionChange(func() {
 		if !state.RestoreTabs {
 			return
@@ -243,6 +316,7 @@ func main() {
 	})
 
 	mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) {
+		flushRecentSync()
 		sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
 	})
 
@@ -300,6 +374,7 @@ func main() {
 		})
 		mainWin = win
 		win.OnClose(func(_ *mygo.CloseEvent) {
+			flushRecentSync()
 			sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
 		})
 		// 注入「打开方式 → 其他…」原生应用选择对话框（macOS 默认定位至 /Applications）
@@ -353,6 +428,7 @@ func main() {
 	}
 
 	defer func() {
+		flushRecentSync()
 		sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
 		state.Close()
 	}()

@@ -2636,7 +2636,7 @@ func TestTabTitleIconAndTooltipForVolumeRoot(t *testing.T) {
 	}
 
 	tb := &core.Tab{Panes: []*core.PaneState{pane}, ActivePane: 0}
-	if got := tabTooltip(tb); got != root {
+	if got := tabTooltip(tb, i18n.LangZH); got != root {
 		t.Fatalf("tab tooltip = %q, want %q", got, root)
 	}
 
@@ -2680,7 +2680,7 @@ func TestTabTitleForVolumeRootWithoutName(t *testing.T) {
 
 	// 面包屑与 Tooltip 不受影响，仍指向真实路径。
 	tb := &core.Tab{Panes: []*core.PaneState{pane}, ActivePane: 0}
-	if got := tabTooltip(tb); got != root {
+	if got := tabTooltip(tb, i18n.LangZH); got != root {
 		t.Fatalf("tab tooltip = %q, want %q", got, root)
 	}
 	crumbs := pane.Breadcrumbs()

@@ -156,12 +156,14 @@ func (s *AppState) PreviewAudio(entry fsops.Entry) {
 			if s.Audio.Items[i].Path == entry.Path {
 				s.Audio.mu.Unlock()
 				s.loadAudioAt(i, false, 0, seq)
+				s.RecordRecentFile(entry.Path)
 				return
 			}
 		}
 	}
 	s.Audio.mu.Unlock()
 	s.openAudioPlaylist(entry, tb.ID, pane.ID, pane.Path)
+	s.RecordRecentFile(entry.Path)
 }
 
 // openAudioPlaylist 按当前面板可见列表（保持排序与过滤顺序）收集可预览音频，

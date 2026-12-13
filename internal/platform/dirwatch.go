@@ -14,11 +14,11 @@ func normalizeWatchPaths(paths []string) []string {
 	}
 	out := make([]string, 0, len(paths))
 	for _, raw := range paths {
-		if raw == "" || IsVirtualTrash(raw) {
+		if raw == "" || IsVirtualPath(raw) {
 			continue
 		}
 		clean := CleanPath(raw)
-		if clean == "" || IsVirtualTrash(clean) {
+		if clean == "" || IsVirtualPath(clean) {
 			continue
 		}
 		dup := false

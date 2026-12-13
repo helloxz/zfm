@@ -75,12 +75,13 @@ var knownFolderQuickAccessList = [...]knownFolderQuickAccess{
 }
 
 // defaultQuickAccess 依据平台真实探测到的「已知文件夹」构建快速访问：
-// 主目录固定置顶，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
+// 「最近打开」置顶第一位，主目录紧随其后，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
 // 平台层返回的路径已兼容 macOS 目录名、Windows 已知文件夹重定向与 OneDrive 场景。
-// 该分组由系统探测驱动、用户不可增删；用户自己挑选的目录属于「个人收藏」（Bookmarks）。
+// 该分组由系统探测与内置虚拟视图驱动、用户不可增删；用户自己挑选的目录属于「个人收藏」（Bookmarks）。
 func defaultQuickAccess(home string) []SidebarEntry {
 	folders := platform.KnownFolders()
-	entries := make([]SidebarEntry, 0, 1+len(folders))
+	entries := make([]SidebarEntry, 0, 2+len(folders))
+	entries = append(entries, SidebarEntry{ID: "recent", Path: platform.VirtualRecentPath, LabelKey: i18n.Recent, Icon: icons.Clock, Group: GroupQuickAccess})
 	entries = append(entries, SidebarEntry{ID: "home", Path: home, LabelKey: i18n.Home, Icon: icons.Home, Group: GroupQuickAccess})
 	for _, folder := range folders {
 		for _, mapping := range knownFolderQuickAccessList {
@@ -263,13 +264,23 @@ func (p *PaneState) IsVirtualTrash() bool {
 	return platform.IsVirtualTrash(p.Path)
 }
 
+// IsRecent 返回当前面板是否正位于「最近打开」虚拟视图。
+func (p *PaneState) IsRecent() bool {
+	return platform.IsRecentPath(p.Path)
+}
+
+// IsVirtual 返回当前面板是否正位于应用内虚拟视图（如虚拟回收站、最近打开）。
+func (p *PaneState) IsVirtual() bool {
+	return platform.IsVirtualPath(p.Path)
+}
+
 // DisplayName 提取当前目录的末级展示名称，用于 Tab 标题展示。
 // 根路径（macOS "/"、Windows "C:\"）优先展示所在卷的友好名称（如 "Macintosh HD"、
 // "本地磁盘 (C:)"），避免多个盘符都退化成完全相同的 "/" 或 "\"。
 func (p *PaneState) DisplayName() string {
 	clean := filepath.Clean(p.Path)
-	// 排除空路径（Clean 后为 "."）与虚拟回收站协议路径，它们不参与卷名解析。
-	if clean != "." && !p.IsVirtualTrash() && filepath.Dir(clean) == clean {
+	// 排除空路径（Clean 后为 "."）与虚拟协议路径，它们不参与卷名解析。
+	if clean != "." && !p.IsVirtual() && filepath.Dir(clean) == clean {
 		if name, ok := platform.VolumeNameForPath(clean); ok {
 			return name
 		}
@@ -335,6 +346,11 @@ func (p *PaneState) RebuildVisible(showHidden, foldersFirst bool) {
 		p.filterTimer = nil
 	}
 	p.filterSeq++
+	if p.IsRecent() {
+		// 最近打开视图展示用户主动打开过的文件（含隐藏文件），且无需文件夹置顶。
+		showHidden = true
+		foldersFirst = false
+	}
 	p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(p.Visible, p.Entries, showHidden, p.SearchQuery, p.SortBy, p.SortAsc, foldersFirst)
 	p.Version++
 	if p.SelectedRow >= len(p.Visible) {
@@ -490,6 +506,10 @@ type AppState struct {
 	// 个人收藏（用户自选目录）的自增 ID 与后台可用性探测状态。
 	nextBookmarkSeq uint64
 
+	// 跨平台「最近打开」文件历史（最多 100 条 LRU，仅主线程读写）。
+	recentItems []RecentItem
+	recentNow   func() time.Time // 测试注入时钟，生产为 nil 使用 time.Now()
+
 	// 后台目录扫描与文件操作结果队列及主线程唤醒回调（避免在渲染帧内持重锁）
 	asyncMu              sync.Mutex
 	pending              []loadResult
@@ -513,7 +533,9 @@ type AppState struct {
 	onBookmarksChange func()
 	// onSessionChange 在标签页/分栏增删切或目录导航后触发，由入口层按开关状态防抖落盘到 session.json。
 	onSessionChange func()
-	loadGroup       sync.WaitGroup
+	// onRecentChange 在「最近打开」新增、移除、清空或路径联动更新后触发，由入口层异步落盘到 recent.json。
+	onRecentChange func()
+	loadGroup      sync.WaitGroup
 
 	// 可见面板单层目录监听与动态节流状态（独立细粒度锁，不阻塞主渲染帧）
 	watchMu       sync.Mutex
@@ -726,8 +748,14 @@ func (s *AppState) IsSplit() bool {
 // newPaneFromBase 创建新的浏览面板；若与 base 路径一致且快照就绪，先复用其只读目录快照再后台静默校验，避免白屏闪烁。
 func (s *AppState) newPaneFromBase(path string, base *PaneState) *PaneState {
 	p := NewPaneState(s.nextPaneID, path)
-	p.SortBy = s.SortBy
-	p.SortAsc = s.SortAsc
+	if p.IsRecent() {
+		// 最近打开视图始终默认按最近打开时间降序排列，不沿用普通目录的按名称/大小排序。
+		p.SortBy = fsops.SortModTime
+		p.SortAsc = false
+	} else {
+		p.SortBy = s.SortBy
+		p.SortAsc = s.SortAsc
+	}
 	s.nextPaneID++
 
 	if base != nil && !base.Loading && base.ErrMsg == "" && base.Path == p.Path {
@@ -1134,6 +1162,7 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 
 	pathChanged := clean != p.Path
 	if pathChanged {
+		wasRecent := p.IsRecent()
 		if p.HistoryIdx+1 < len(p.History) {
 			p.History = p.History[:p.HistoryIdx+1]
 		}
@@ -1144,6 +1173,13 @@ func (s *AppState) navigatePane(p *PaneState, target string) {
 		}
 		p.HistoryIdx = len(p.History) - 1
 		p.Path = clean
+		if p.IsRecent() {
+			p.SortBy = fsops.SortModTime
+			p.SortAsc = false
+		} else if wasRecent {
+			p.SortBy = s.SortBy
+			p.SortAsc = s.SortAsc
+		}
 		p.deferredLoad = false
 		p.fallbackOnMissing = false
 		p.SearchQuery = ""
@@ -1168,8 +1204,16 @@ func (s *AppState) BackCurrent() bool {
 	if p == nil || !p.CanBack() {
 		return false
 	}
+	wasRecent := p.IsRecent()
 	p.HistoryIdx--
 	p.Path = p.History[p.HistoryIdx]
+	if p.IsRecent() {
+		p.SortBy = fsops.SortModTime
+		p.SortAsc = false
+	} else if wasRecent {
+		p.SortBy = s.SortBy
+		p.SortAsc = s.SortAsc
+	}
 	p.deferredLoad = false
 	p.fallbackOnMissing = false
 	p.SearchQuery = ""
@@ -1198,8 +1242,16 @@ func (s *AppState) ForwardCurrent() bool {
 	if p == nil || !p.CanForward() {
 		return false
 	}
+	wasRecent := p.IsRecent()
 	p.HistoryIdx++
 	p.Path = p.History[p.HistoryIdx]
+	if p.IsRecent() {
+		p.SortBy = fsops.SortModTime
+		p.SortAsc = false
+	} else if wasRecent {
+		p.SortBy = s.SortBy
+		p.SortAsc = s.SortAsc
+	}
 	p.deferredLoad = false
 	p.fallbackOnMissing = false
 	p.SearchQuery = ""
@@ -1225,7 +1277,7 @@ func (s *AppState) ForwardCurrent() bool {
 // GoUpCurrent 当前激活面板返回父目录。
 func (s *AppState) GoUpCurrent() bool {
 	p := s.ActivePane()
-	if p == nil || p.IsVirtualTrash() {
+	if p == nil || p.IsVirtual() {
 		return false
 	}
 	parent := filepath.Dir(p.Path)
@@ -1280,6 +1332,7 @@ func (s *AppState) OpenEntry(entry fsops.Entry) error {
 		s.pushToast(i18n.T(s.Lang, i18n.ToastOpFailed), err.Error(), true)
 		return err
 	}
+	s.RecordRecentFile(entry.Path)
 	return nil
 }
 
@@ -1306,7 +1359,7 @@ func (s *AppState) StartEditPath() {
 		return
 	}
 	p.EditingPath = true
-	if p.IsVirtualTrash() {
+	if p.IsVirtual() {
 		p.PathInput = ""
 	} else {
 		p.PathInput = p.Path
@@ -1355,6 +1408,10 @@ func (s *AppState) SetSort(field fsops.SortField, asc bool) {
 	p.SortBy = field
 	p.SortAsc = asc
 	p.RebuildVisible(s.ShowHidden, s.FoldersFirst)
+	// 最近打开视图的临时表头重排不覆盖普通目录的全局排序偏好。
+	if p.IsRecent() {
+		return
+	}
 	// 排序可能由单个 Tab 触发，但作为「最近使用的排序」全局只在真正变化时落盘一次
 	s.SortBy = field
 	s.SortAsc = asc
@@ -1401,6 +1458,10 @@ func (s *AppState) scheduleDebouncedFilter(p *PaneState) {
 	entries := p.Entries // 扫描完成后的只读切片，后台并发读取安全
 	showHidden := s.ShowHidden
 	foldersFirst := s.FoldersFirst
+	if p.IsRecent() {
+		showHidden = true
+		foldersFirst = false
+	}
 	query := p.SearchQuery
 	sortBy := p.SortBy
 	sortAsc := p.SortAsc
@@ -1609,8 +1670,17 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	seq := p.loadSeq
 	targetPath := p.Path
 	homeDir := s.HomeDir
+	isRecent := platform.IsRecentPath(targetPath)
+	var recentSnap []RecentItem
+	if isRecent {
+		recentSnap = s.RecentSnapshot()
+	}
 	showHidden := s.ShowHidden
 	foldersFirst := s.FoldersFirst
+	if isRecent {
+		showHidden = true
+		foldersFirst = false
+	}
 	query := p.SearchQuery
 	sortBy := p.SortBy
 	sortAsc := p.SortAsc
@@ -1618,7 +1688,15 @@ func (s *AppState) triggerLoad(p *PaneState) {
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
-		entries, err := fsops.ReadDir(ctx, targetPath)
+		var (
+			entries []fsops.Entry
+			err     error
+		)
+		if isRecent {
+			entries, err = loadRecentEntries(ctx, recentSnap, homeDir)
+		} else {
+			entries, err = fsops.ReadDir(ctx, targetPath)
+		}
 		if errors.Is(err, context.Canceled) {
 			return
 		}
@@ -1630,10 +1708,12 @@ func (s *AppState) triggerLoad(p *PaneState) {
 		var fallbackDir string
 		if err == nil {
 			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
-			// 顺手提取并排序直属子目录：路径栏补全随后只需内存前缀过滤
-			subdirs = fsops.CollectSubdirs(entries)
-			volKey = platform.VolumeKey(targetPath)
-		} else if fallbackOnMissing && errors.Is(err, os.ErrNotExist) && !platform.IsVirtualTrash(targetPath) {
+			if !isRecent {
+				// 顺手提取并排序直属子目录：路径栏补全随后只需内存前缀过滤
+				subdirs = fsops.CollectSubdirs(entries)
+				volKey = platform.VolumeKey(targetPath)
+			}
+		} else if fallbackOnMissing && errors.Is(err, os.ErrNotExist) && !platform.IsVirtualPath(targetPath) {
 			// 后台探测最近存在的父目录，若磁盘卷整体卸载导致祖先均不可达则回退主目录，零阻塞主线程。
 			fallbackDir = nearestExistingAncestor(targetPath)
 			if fallbackDir == "" && homeDir != "" {
@@ -1791,11 +1871,17 @@ func (s *AppState) DrainAsync() bool {
 			p.Subdirs = res.subdirs
 			p.VolumeKey = res.volKey
 			// 条件未变时直接复用后台 goroutine 已排好序的可视切片，避免主线程重复排序
-			if res.showHidden == s.ShowHidden && res.foldersFirst == s.FoldersFirst && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
+			wantShowHidden := s.ShowHidden
+			wantFoldersFirst := s.FoldersFirst
+			if p.IsRecent() {
+				wantShowHidden = true
+				wantFoldersFirst = false
+			}
+			if res.showHidden == wantShowHidden && res.foldersFirst == wantFoldersFirst && res.query == p.SearchQuery && res.sortBy == p.SortBy && res.sortAsc == p.SortAsc {
 				p.Visible = res.visible
 				p.UnfilteredCount = res.unfiltered
 			} else {
-				p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(nil, res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, s.FoldersFirst)
+				p.Visible, p.UnfilteredCount = fsops.FilterAndSortInto(nil, res.entries, wantShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, wantFoldersFirst)
 			}
 			// 用户在目录加载完成前就打开了路径编辑：用刚就绪的子目录快照补齐候选
 			if p.EditingPath {

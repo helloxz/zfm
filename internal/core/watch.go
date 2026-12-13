@@ -178,7 +178,7 @@ func (s *AppState) syncWatchedDirs() {
 	if tb != nil {
 		paths = make([]string, 0, len(tb.Panes))
 		for _, p := range tb.Panes {
-			if p == nil || p.Path == "" || p.IsVirtualTrash() {
+			if p == nil || p.Path == "" || p.IsVirtual() {
 				continue
 			}
 			paths = append(paths, p.Path)
@@ -194,7 +194,7 @@ func (s *AppState) syncWatchedDirs() {
 	}
 	if tb != nil {
 		for _, p := range tb.Panes {
-			if p == nil || p.Path == "" || p.IsVirtualTrash() {
+			if p == nil || p.Path == "" || p.IsVirtual() {
 				continue
 			}
 			clean := platform.CleanPath(p.Path)
@@ -395,11 +395,27 @@ func (s *AppState) triggerSilentLoad(p *PaneState) {
 	query := p.SearchQuery
 	sortBy := p.SortBy
 	sortAsc := p.SortAsc
+	isRecent := platform.IsRecentPath(targetPath)
+	homeDir := s.HomeDir
+	var recentSnap []RecentItem
+	if isRecent {
+		recentSnap = s.RecentSnapshot()
+		showHidden = true
+		foldersFirst = false
+	}
 
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
-		entries, err := fsops.ReadDir(ctx, targetPath)
+		var (
+			entries []fsops.Entry
+			err     error
+		)
+		if isRecent {
+			entries, err = loadRecentEntries(ctx, recentSnap, homeDir)
+		} else {
+			entries, err = fsops.ReadDir(ctx, targetPath)
+		}
 		if errors.Is(err, context.Canceled) {
 			return
 		}
@@ -410,9 +426,11 @@ func (s *AppState) triggerSilentLoad(p *PaneState) {
 		var fallbackDir string
 		if err == nil {
 			visible, unfiltered = fsops.FilterAndSortInto(nil, entries, showHidden, query, sortBy, sortAsc, foldersFirst)
-			subdirs = fsops.CollectSubdirs(entries)
-			volKey = platform.VolumeKey(targetPath)
-		} else if errors.Is(err, os.ErrNotExist) && !platform.IsVirtualTrash(targetPath) {
+			if !isRecent {
+				subdirs = fsops.CollectSubdirs(entries)
+				volKey = platform.VolumeKey(targetPath)
+			}
+		} else if errors.Is(err, os.ErrNotExist) && !platform.IsVirtualPath(targetPath) {
 			// 在后台 goroutine 提前探测最近可用的父目录，避免主线程 DrainAsync 执行任何磁盘 Stat
 			fallbackDir = nearestExistingAncestor(targetPath)
 		}
@@ -478,7 +496,7 @@ func (s *AppState) applySilentLoadResult(p *PaneState, res loadResult) bool {
 func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 	if res.err != nil {
 		// 目录本身被外部删除或移走：自动回退到后台探测好的最近父目录并给出轻量提示
-		if errors.Is(res.err, os.ErrNotExist) && !p.IsVirtualTrash() {
+		if errors.Is(res.err, os.ErrNotExist) && !p.IsVirtual() {
 			if fallback := res.fallbackDir; fallback != "" && fallback != p.Path {
 				s.pushToast(
 					i18n.T(s.Lang, i18n.ToastDirRemoved),
@@ -520,12 +538,18 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 
 	nextVisible := res.visible
 	nextUnfiltered := res.unfiltered
-	if res.showHidden != s.ShowHidden ||
-		res.foldersFirst != s.FoldersFirst ||
+	wantShowHidden := s.ShowHidden
+	wantFoldersFirst := s.FoldersFirst
+	if p.IsRecent() {
+		wantShowHidden = true
+		wantFoldersFirst = false
+	}
+	if res.showHidden != wantShowHidden ||
+		res.foldersFirst != wantFoldersFirst ||
 		res.query != p.SearchQuery ||
 		res.sortBy != p.SortBy ||
 		res.sortAsc != p.SortAsc {
-		nextVisible, nextUnfiltered = fsops.FilterAndSortInto(nil, res.entries, s.ShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, s.FoldersFirst)
+		nextVisible, nextUnfiltered = fsops.FilterAndSortInto(nil, res.entries, wantShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, wantFoldersFirst)
 	}
 
 	// 可视列表、过滤总数、直属子目录与错误态完全一致：静默更新底层 Entries（以防隐藏文件变动）并跳过 Version 递增与重绘
@@ -621,7 +645,7 @@ func (s *AppState) drainWatchEvents(events []watchRefreshEvent) bool {
 			continue
 		}
 		for _, p := range tb.Panes {
-			if p == nil || p.IsVirtualTrash() {
+			if p == nil || p.IsVirtual() {
 				continue
 			}
 			if platform.CleanPath(p.Path) != ev.dir {

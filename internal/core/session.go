@@ -3,6 +3,7 @@ package core
 import (
 	"strings"
 
+	"zfm/internal/fsops"
 	"zfm/internal/platform"
 )
 
@@ -164,8 +165,13 @@ func (s *AppState) RestoreSession(sess TabSession) bool {
 		for _, dir := range st.Panes {
 			p := NewPaneState(s.nextPaneID, dir)
 			s.nextPaneID++
-			p.SortBy = s.SortBy
-			p.SortAsc = s.SortAsc
+			if p.IsRecent() {
+				p.SortBy = fsops.SortModTime
+				p.SortAsc = false
+			} else {
+				p.SortBy = s.SortBy
+				p.SortAsc = s.SortAsc
+			}
 			p.fallbackOnMissing = true
 			if !isActiveTab {
 				p.deferredLoad = true

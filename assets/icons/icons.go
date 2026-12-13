@@ -75,6 +75,7 @@ const (
 	PlayerPrev
 	PlayerNext
 	Volume
+	Clock
 	iconCount
 )
 
@@ -137,6 +138,7 @@ var fileNames = [iconCount]string{
 	PlayerNext:      "player-next.svg",
 	Volume:          "volume.svg",
 	ChevronUp:       "chevron-up.svg",
+	Clock:           "clock.svg",
 }
 
 // 使用固定数组 + sync.Once 全局缓存解析结果：

@@ -87,7 +87,7 @@ func (s *AppState) OpenTextEditor(entry fsops.Entry, forceReadOnly bool) {
 		displayName = filepath.Base(entry.Path)
 	}
 	dir := filepath.Dir(entry.Path)
-	if p := s.ActivePane(); p != nil && !p.IsVirtualTrash() && p.Path != "" {
+	if p := s.ActivePane(); p != nil && !p.IsVirtual() && p.Path != "" {
 		dir = p.Path
 	}
 
@@ -356,4 +356,5 @@ func (s *AppState) applyEditorResult(res editorAsyncResult) {
 	s.Editor.DiskSize = res.data.Size
 	s.Editor.ReadOnly = res.data.ReadOnly
 	s.Editor.ContentVersion++
+	s.RecordRecentFile(s.Editor.Path)
 }

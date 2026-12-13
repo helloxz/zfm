@@ -124,7 +124,7 @@ func buildFileDragData(paths []string) (transfer.Data, error) {
 	seen := make(map[string]struct{}, len(paths))
 	for _, raw := range paths {
 		clean := platform.CleanPath(raw)
-		if clean == "" || platform.IsVirtualTrash(clean) || !filepath.IsAbs(clean) {
+		if clean == "" || platform.IsVirtualPath(clean) || !filepath.IsAbs(clean) {
 			continue
 		}
 		if _, dup := seen[clean]; dup {
@@ -300,7 +300,7 @@ func (v *AppView) finalizeEndedNativeDrag() {
 //
 // 返回值 over 表示当前帧是否有合法拖拽悬停在该目标上，供调用方绘制高亮边框/底色。
 func (v *AppView) bindDirDropTarget(c *ui.Context, elem ui.Element, pane *core.PaneState, destPaneID uint64, destDir, destName string) bool {
-	if pane == nil || destDir == "" || platform.IsVirtualTrash(destDir) {
+	if pane == nil || destDir == "" || platform.IsVirtualPath(destDir) {
 		return false
 	}
 	over := false
@@ -451,7 +451,7 @@ func (v *AppView) bindEntryPointerInteractions(c *ui.Context, elem ui.Element, p
 // canDropIntoDir 校验拖拽负载是否允许投放到目标目录：
 // 拒绝虚拟回收站、同目录原地投放以及把文件夹拖入自身或其子目录。
 func canDropIntoDir(payload fileDragPayload, destDir string) bool {
-	if !payload.hasItems() || destDir == "" || platform.IsVirtualTrash(destDir) {
+	if !payload.hasItems() || destDir == "" || platform.IsVirtualPath(destDir) {
 		return false
 	}
 	cleanDest := platform.CleanPath(destDir)

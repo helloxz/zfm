@@ -65,8 +65,8 @@ func (s *AppState) RefreshPathSuggestions() {
 	if p == nil || !p.EditingPath {
 		return
 	}
-	// 废纸篓为虚拟路径，没有真实直属子目录可补全
-	if p.IsTrash() {
+	// 废纸篓与最近打开等虚拟路径没有真实直属子目录可补全
+	if p.IsTrash() || p.IsVirtual() {
 		p.clearPathSuggestions()
 		return
 	}

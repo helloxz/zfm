@@ -71,5 +71,8 @@ func OpenDirIn(target OpenInTarget, dirPath string) error {
 		}
 		return fmt.Errorf("target %d is not supported for virtual trash", target)
 	}
+	if IsVirtualPath(dirPath) {
+		return fmt.Errorf("target %d is not supported for virtual path %q", target, dirPath)
+	}
 	return openDirInPlatform(target, dirPath)
 }

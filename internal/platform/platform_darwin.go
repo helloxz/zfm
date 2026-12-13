@@ -221,8 +221,8 @@ func wrapTypeIcon(fn func(ext string, size int) ([]byte, error)) func(ext string
 	return fn
 }
 
-// OpenDefault 调用 macOS 默认关联程序异步打开文件或目录。
-func OpenDefault(path string) error {
+// openDefaultPlatform 调用 macOS 默认关联程序异步打开文件或目录。
+func openDefaultPlatform(path string) error {
 	return exec.Command("open", path).Start()
 }
 
@@ -265,7 +265,7 @@ func moveToTrashFallback(path string) error {
 
 // VolumeKey 返回 path 所在挂载卷的稳定标识（macOS 使用内核设备号 st_dev），用于零猜测判断拖拽是否同卷。
 func VolumeKey(path string) string {
-	if path == "" || IsVirtualTrash(path) {
+	if path == "" || IsVirtualPath(path) {
 		return ""
 	}
 	info, err := os.Stat(path)

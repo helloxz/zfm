@@ -68,6 +68,10 @@ type opResult struct {
 	bookmarkAvailability map[string]bool
 	deleteProgress       *DeleteTask // 非 nil 时新增或更新对应永久删除任务快照
 	deleteTaskDone       uint64      // 非 0 时移除该 ID 的永久删除任务快照
+	recordRecent         string      // 非空时记录该文件到「最近打开」
+	renameRecent         *[2]string  // 非 nil 时同步更新「最近打开」中的路径（[old, new]）
+	movedRecent          [][2]string // 移动成功后同步更新「最近打开」中的路径映射
+	removeRecent         []string    // 删除或移入回收站成功后同步清理「最近打开」记录
 	toast                *ToastNotice
 }
 
@@ -156,7 +160,7 @@ func (s *AppState) enqueueOpResult(res opResult) {
 // CreateNewFolder 在当前目录异步新建文件夹，创建成功后自动选中并进入行内重命名。
 func (s *AppState) CreateNewFolder() {
 	p := s.ActivePane()
-	if p == nil || p.IsVirtualTrash() {
+	if p == nil || p.IsVirtual() {
 		return
 	}
 	paneID := p.ID
@@ -187,7 +191,7 @@ func (s *AppState) CreateNewFolder() {
 // CreateNewFile 在当前目录异步新建空白文件，创建成功后自动选中并进入行内重命名。
 func (s *AppState) CreateNewFile() {
 	p := s.ActivePane()
-	if p == nil || p.IsVirtualTrash() {
+	if p == nil || p.IsVirtual() {
 		return
 	}
 	paneID := p.ID
@@ -278,9 +282,10 @@ func (s *AppState) CommitRename() {
 			return
 		}
 		s.enqueueOpResult(opResult{
-			paneID:      paneID,
-			refreshDirs: []string{dir},
-			selectPath:  newPath,
+			paneID:       paneID,
+			refreshDirs:  []string{dir},
+			selectPath:   newPath,
+			renameRecent: &[2]string{oldPath, newPath},
 		})
 	}()
 }
@@ -290,7 +295,7 @@ func (s *AppState) CommitRename() {
 func clipboardFilePaths(paths []string) []string {
 	out := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if p == "" || platform.IsVirtualTrash(p) {
+		if p == "" || platform.IsVirtualPath(p) {
 			continue
 		}
 		clean := platform.CleanPath(p)
@@ -386,7 +391,7 @@ func (s *AppState) CanPaste() bool {
 // 同目录原地复制直接自动追加编号生成副本；跨目录存在同名项目时先弹出一次汇总确认框。
 func (s *AppState) PasteIntoCurrent() {
 	p := s.ActivePane()
-	if p == nil || p.IsVirtualTrash() {
+	if p == nil || p.IsVirtual() {
 		return
 	}
 	paths, move := s.pasteSources()
@@ -422,7 +427,7 @@ func (s *AppState) TransferToOtherPane(paths []string, move bool) {
 	}
 	active := tb.Active()
 	other := tb.OtherPane()
-	if active == nil || other == nil || other.IsVirtualTrash() || other.Path == "" || other.Path == active.Path {
+	if active == nil || other == nil || other.IsVirtual() || other.Path == "" || other.Path == active.Path {
 		return
 	}
 	s.startTransferAsync(other.ID, other.Path, slices.Clone(paths), move, false, true)
@@ -432,7 +437,7 @@ func (s *AppState) TransferToOtherPane(paths []string, move bool) {
 // 自动过滤同目录原地投放与拖入自身/子目录的非法项，并复用同名冲突汇总弹窗、安全替换、刷新与 Toast 链路。
 // 当 destPaneID > 0（投放到某分栏当前目录）时，完成后自动在该栏高亮并滚入新落地条目。
 func (s *AppState) DropTransfer(paths []string, destPaneID uint64, destDir string, move bool) {
-	if destDir == "" || platform.IsVirtualTrash(destDir) || len(paths) == 0 {
+	if destDir == "" || platform.IsVirtualPath(destDir) || len(paths) == 0 {
 		return
 	}
 	cleanDest := platform.CleanPath(destDir)
@@ -585,12 +590,21 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 		titleKey = i18n.ToastPasted
 	}
 
+	var movedPairs [][2]string
+	if move && len(created) > 0 && len(created) == len(sources) {
+		movedPairs = make([][2]string, len(sources))
+		for i := range sources {
+			movedPairs[i] = [2]string{sources[i], created[i]}
+		}
+	}
+
 	logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, nil)
 	s.enqueueOpResult(opResult{
 		paneID:      destPaneID,
 		refreshDirs: dirs,
 		selectPaths: created,
 		clearClip:   clearClip,
+		movedRecent: movedPairs,
 		toast:       &ToastNotice{Title: outcomeTitle(lang, titleKey, formatCountDesc(lang, created))},
 	})
 }
@@ -616,6 +630,7 @@ func (s *AppState) TrashPaths(paths []string) {
 		defer s.loadGroup.Done()
 		defer applog.Recover("trash")
 		var firstErr error
+		var trashed []string
 		done := 0
 		for _, target := range targets {
 			if err := platform.MoveToTrash(target); err != nil {
@@ -624,22 +639,26 @@ func (s *AppState) TrashPaths(paths []string) {
 				}
 				continue
 			}
+			trashed = append(trashed, target)
 			done++
 		}
+		refreshDirs := collectAffectedDirs(dir, targets)
 		// 只记录一条概要：永久不可逆操作之外，移入回收站也保留可回看的历史。
 		logOpSummary(applog.KindTrash, len(targets), done, dir, "", targets, firstErr)
 		if firstErr != nil {
 			s.enqueueOpResult(opResult{
-				paneID:      paneID,
-				refreshDirs: []string{dir},
-				toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: firstErr.Error(), IsError: true},
+				paneID:       paneID,
+				refreshDirs:  refreshDirs,
+				removeRecent: trashed,
+				toast:        &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: firstErr.Error(), IsError: true},
 			})
 			return
 		}
 		s.enqueueOpResult(opResult{
-			paneID:      paneID,
-			refreshDirs: []string{dir},
-			toast:       &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, targets))},
+			paneID:       paneID,
+			refreshDirs:  refreshDirs,
+			removeRecent: trashed,
+			toast:        &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, targets))},
 		})
 	}()
 }
@@ -768,11 +787,26 @@ func (s *AppState) ConfirmPermanentDelete() {
 		// 永久删除不可恢复，日志除了数量还保留前几个条目名，便于用户事后核对。
 		logOpSummary(applog.KindDelete, len(targets), res.Deleted, dir, "", names, res.FirstErr)
 
+		var deletedPaths []string
+		if res.Deleted > 0 {
+			failedSet := make(map[string]struct{}, len(res.Failed))
+			for _, f := range res.Failed {
+				failedSet[f] = struct{}{}
+			}
+			deletedPaths = make([]string, 0, res.Deleted)
+			for _, tgt := range targets {
+				if _, failed := failedSet[tgt]; !failed {
+					deletedPaths = append(deletedPaths, tgt)
+				}
+			}
+		}
+
 		out := opResult{
 			paneID:         paneID,
-			refreshDirs:    []string{dir},
+			refreshDirs:    collectAffectedDirs(dir, targets),
 			refreshSilent:  true,
 			deleteTaskDone: task.ID,
+			removeRecent:   deletedPaths,
 		}
 		switch {
 		case len(res.Failed) == 0:
@@ -959,6 +993,18 @@ func (s *AppState) applyOpResult(op opResult) {
 			}
 		}
 	}
+	if op.recordRecent != "" {
+		s.RecordRecentFile(op.recordRecent)
+	}
+	if op.renameRecent != nil {
+		s.RenameRecentPath(op.renameRecent[0], op.renameRecent[1])
+	}
+	for _, pair := range op.movedRecent {
+		s.RenameRecentPath(pair[0], pair[1])
+	}
+	if len(op.removeRecent) > 0 {
+		s.removeRecentByDeletedPaths(op.removeRecent)
+	}
 	if op.toast != nil {
 		s.asyncMu.Lock()
 		s.toasts = append(s.toasts, *op.toast)
@@ -1096,4 +1142,25 @@ func formatToastName(name string) string {
 	head := (toastObjectMaxRunes - 1) / 2
 	tail := toastObjectMaxRunes - 1 - head
 	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
+}
+
+// collectAffectedDirs 汇总删除操作后需要刷新的目录列表：
+// 普通目录只需刷新当前目录；在「最近打开」等跨目录虚拟视图中删除文件时，
+// 还需顺手纳入被删文件的父目录，保证其它分栏或标签页同步更新。
+func collectAffectedDirs(currentDir string, targets []string) []string {
+	dirs := make([]string, 0, 1+len(targets))
+	if currentDir != "" {
+		dirs = append(dirs, currentDir)
+	}
+	if !platform.IsRecentPath(currentDir) {
+		return dirs
+	}
+	for _, tgt := range targets {
+		parent := filepath.Dir(platform.CleanPath(tgt))
+		if parent == "" || platform.IsVirtualPath(parent) || slices.Contains(dirs, parent) {
+			continue
+		}
+		dirs = append(dirs, parent)
+	}
+	return dirs
 }

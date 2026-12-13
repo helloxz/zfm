@@ -104,10 +104,13 @@ func (v *AppView) renderFileGrid(c *ui.Context, pal *theme.Palette, pane *core.P
 			// 同时保持「拖动不触发点击」的原生语义与 GridView 键盘导航焦点。
 			v.bindEntryPointerInteractions(c, card, pane, pv, slotIdx, i, entry, isSplit, isActive, false)
 		}
-		if entry.IsDir && !pane.IsVirtualTrash() {
+		if entry.IsDir && !pane.IsVirtual() {
 			if v.bindDirDropTarget(c, card, pane, 0, entry.Path, entry.Name) {
 				card.Background(pal.AccentSoft).Border(1, pal.AccentBorder).Radius(8)
 			}
+		}
+		if pane.IsRecent() && entry.Location != "" {
+			card.Tooltip(entry.Location)
 		}
 		if r := card.Bounds(); r.W > 0 && r.H > 0 {
 			pv.gridCardHits = append(pv.gridCardHits, gridCardHit{index: i, path: entry.Path, rect: r})

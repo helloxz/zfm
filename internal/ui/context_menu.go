@@ -83,9 +83,16 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	single := len(targets) == 1
 	inTrash := pane.IsTrash()
 	inVirtualTrash := pane.IsVirtualTrash()
+	inRecent := pane.IsRecent()
+	inVirtual := pane.IsVirtual()
 
 	if m.Item(i18n.T(lang, i18n.MenuOpen)).Shortcut(0, ui.KeyEnter).Chosen() {
 		_ = v.state.OpenEntry(entry)
+	}
+	if single && inRecent {
+		if m.Item(i18n.T(lang, i18n.MenuRevealInFolder)).Chosen() {
+			v.state.RevealInFolder(entry.Path)
+		}
 	}
 	// Linux 白名单内的可执行包（.appimage/.run/.bin）：xdg-open 不会执行它们，必须由应用自己拉起。
 	// 缺少执行位时先弹二次确认，确认后再补齐权限运行。
@@ -130,8 +137,8 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuProperties)).Disabled(!single || inVirtualTrash).Chosen() {
 		v.state.OpenProperties(entry)
 	}
-	// 个人收藏只接受真实目录：文件、废纸篓与虚拟回收站内的条目都不提供该动作。
-	if single && entry.IsDir && !inTrash && !inVirtualTrash {
+	// 个人收藏只接受真实目录：文件、废纸篓与虚拟视图内的条目都不提供该动作。
+	if single && entry.IsDir && !inTrash && !inVirtual {
 		v.buildBookmarkToggleItem(m, entry.Path)
 	}
 
@@ -147,12 +154,14 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 	if m.Item(i18n.T(lang, i18n.MenuCut)).Shortcut(ui.Cmd, ui.KeyX).Disabled(inVirtualTrash).Chosen() {
 		v.state.CutPaths(targets)
 	}
-	if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(inVirtualTrash || !v.state.CanPaste()).Chosen() {
-		v.state.PasteIntoCurrent()
+	if !inRecent {
+		if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(inVirtualTrash || !v.state.CanPaste()).Chosen() {
+			v.state.PasteIntoCurrent()
+		}
 	}
 	// 左右双栏且对侧为不同真实目录时，提供一步到位的「复制到另一栏 / 移动到另一栏」
 	if tb := v.state.ActiveTab(); tb != nil && tb.IsSplit() {
-		if other := tb.OtherPane(); other != nil && !other.IsVirtualTrash() && other.Path != pane.Path {
+		if other := tb.OtherPane(); other != nil && !other.IsVirtual() && other.Path != pane.Path {
 			m.Separator()
 			if m.Item(i18n.T(lang, i18n.MenuCopyToOtherPane)).Chosen() {
 				v.state.TransferToOtherPane(targets, false)
@@ -167,9 +176,17 @@ func (v *AppView) buildEntryMenu(m *ui.Menu, pane *core.PaneState, pv *paneViewS
 
 	m.Separator()
 
+	// 「最近打开」条目额外提供「从最近打开中移除」（仅清理记录，不删磁盘文件）。
+	if inRecent {
+		if m.Item(i18n.T(lang, i18n.MenuRemoveRecent)).Chosen() {
+			v.state.RemoveRecentPaths(targets)
+		}
+		m.Separator()
+	}
+
 	// 列表视图的行满宽铺满内容区时不存在可右键的空白像素，因此在条目菜单末尾也提供新建入口，
-	// 保证任意位置右键都能创建；判定条件与空白区背景菜单保持一致：虚拟回收站内不可新建。
-	if !inVirtualTrash {
+	// 保证任意位置右键都能创建；判定条件与空白区背景菜单保持一致：虚拟视图内不可新建。
+	if !inVirtual {
 		if m.Item(i18n.T(lang, i18n.NewFolder)).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
 			v.state.CreateNewFolder()
 		}
@@ -196,8 +213,10 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	lang := v.state.Lang
 	pane := v.state.ActivePane()
 	inVirtualTrash := pane != nil && pane.IsVirtualTrash()
+	inRecent := pane != nil && pane.IsRecent()
+	inVirtual := pane != nil && pane.IsVirtual()
 
-	if !inVirtualTrash {
+	if !inVirtual {
 		if m.Item(i18n.T(lang, i18n.NewFolder)).Shortcut(ui.Cmd|ui.Shift, ui.KeyN).Chosen() {
 			v.state.CreateNewFolder()
 		}
@@ -214,7 +233,7 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 		m.Separator()
 	}
 
-	if !inVirtualTrash {
+	if !inVirtual {
 		if m.Item(i18n.T(lang, i18n.MenuPaste)).Shortcut(ui.Cmd, ui.KeyV).Disabled(!v.state.CanPaste()).Chosen() {
 			v.state.PasteIntoCurrent()
 		}
@@ -222,8 +241,15 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 	if m.Item(i18n.T(lang, i18n.RefreshDir)).Shortcut(ui.Cmd, ui.KeyR).Chosen() {
 		v.state.RefreshCurrent()
 	}
+	if inRecent {
+		m.Separator()
+		if m.Item(i18n.T(lang, i18n.MenuClearRecent)).Disabled(len(pane.Entries) == 0).Chosen() {
+			v.state.ClearRecent()
+		}
+		return
+	}
 	// 空白区右键同时提供「收藏当前文件夹」，与条目右键的收藏动作保持同一套判定。
-	if pane != nil && !pane.IsTrash() && !pane.IsVirtualTrash() {
+	if pane != nil && !pane.IsTrash() && !inVirtual {
 		v.buildBookmarkToggleItem(m, pane.Path)
 	}
 	if pane != nil {
@@ -416,11 +442,17 @@ func (v *AppView) buildSortMenu(m *ui.Menu, pane *core.PaneState) {
 	if m.Item(i18n.T(lang, i18n.ColName)).Checked(pane.SortBy == fsops.SortName).Chosen() {
 		chooseField(fsops.SortName)
 	}
-	if m.Item(i18n.T(lang, i18n.ColModified)).Checked(pane.SortBy == fsops.SortModTime).Chosen() {
+	timeKey := i18n.ColModified
+	if pane.IsRecent() {
+		timeKey = i18n.ColOpenedAt
+	}
+	if m.Item(i18n.T(lang, timeKey)).Checked(pane.SortBy == fsops.SortModTime).Chosen() {
 		chooseField(fsops.SortModTime)
 	}
-	if m.Item(i18n.T(lang, i18n.ColKind)).Checked(pane.SortBy == fsops.SortKind).Chosen() {
-		chooseField(fsops.SortKind)
+	if !pane.IsRecent() {
+		if m.Item(i18n.T(lang, i18n.ColKind)).Checked(pane.SortBy == fsops.SortKind).Chosen() {
+			chooseField(fsops.SortKind)
+		}
 	}
 	if m.Item(i18n.T(lang, i18n.ColSize)).Checked(pane.SortBy == fsops.SortSize).Chosen() {
 		chooseField(fsops.SortSize)
@@ -435,10 +467,12 @@ func (v *AppView) buildSortMenu(m *ui.Menu, pane *core.PaneState) {
 		v.state.SetSort(pane.SortBy, false)
 	}
 
-	m.Separator()
+	if !pane.IsRecent() {
+		m.Separator()
 
-	if m.Item(i18n.T(lang, i18n.SortFoldersFirst)).Checked(v.state.FoldersFirst).Chosen() {
-		v.state.ToggleFoldersFirst()
+		if m.Item(i18n.T(lang, i18n.SortFoldersFirst)).Checked(v.state.FoldersFirst).Chosen() {
+			v.state.ToggleFoldersFirst()
+		}
 	}
 }
 

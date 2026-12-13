@@ -51,7 +51,7 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 					if iconButton(c.Key("nav-fwd"), pal, icons.ChevronRight, i18n.T(lang, i18n.Forward), 28, !pane.CanForward()) {
 						v.state.ForwardCurrent()
 					}
-					if iconButton(c.Key("nav-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 28, pane.IsVirtualTrash()) {
+					if iconButton(c.Key("nav-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 28, pane.IsVirtual()) {
 						v.state.GoUpCurrent()
 					}
 					if iconButton(c.Key("nav-refresh"), pal, icons.Refresh, i18n.T(lang, i18n.RefreshDir), 28, false) {
@@ -240,34 +240,37 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 					v.focusWorkspace = true
 				}
 
-				// 「在…中打开」快捷弹出按钮：调用访达/资源管理器、默认终端或本机已安装的 VS Code / Zed 打开当前目录
-				openInBtn := ui.ButtonBase(c.Key("toolbar-open-in")).
-					Height(28).
-					Padding(0, 7).
-					Gap(3).
-					Radius(7).
-					AlignItems(ui.Center).
-					Justify(ui.Center).
-					Shrink(0).
-					Cursor(ui.CursorPointer).
-					Background(pal.SurfaceBg).
-					Border(1, pal.Border).
-					Label(i18n.T(lang, i18n.OpenIn)).
-					Tooltip(i18n.T(lang, i18n.OpenIn))
-				if openInBtn.Pressed() {
-					openInBtn.Background(pal.SurfaceActive)
-				} else if openInBtn.Hovered() {
-					openInBtn.Background(pal.SurfaceHover)
+				// 「在…中打开」快捷弹出按钮：调用访达/资源管理器、默认终端或本机已安装的 VS Code / Zed 打开当前目录。
+				// 「最近打开」是跨目录聚合视图，没有对应物理目录，不展示该入口。
+				if !pane.IsRecent() {
+					openInBtn := ui.ButtonBase(c.Key("toolbar-open-in")).
+						Height(28).
+						Padding(0, 7).
+						Gap(3).
+						Radius(7).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Cursor(ui.CursorPointer).
+						Background(pal.SurfaceBg).
+						Border(1, pal.Border).
+						Label(i18n.T(lang, i18n.OpenIn)).
+						Tooltip(i18n.T(lang, i18n.OpenIn))
+					if openInBtn.Pressed() {
+						openInBtn.Background(pal.SurfaceActive)
+					} else if openInBtn.Hovered() {
+						openInBtn.Background(pal.SurfaceHover)
+					}
+					openInBtn.Children(func() {
+						ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextSecondary).Shrink(0)
+					})
+					openInBtn.PopoverMenuButton(func(m *ui.Menu) {
+						v.buildOpenInMenu(m, pane.Path, true)
+					}, ui.PopoverMenuButtonOptions{
+						At:   ui.AnchorBottomEnd,
+						Self: ui.AnchorTopEnd,
+					})
 				}
-				openInBtn.Children(func() {
-					ui.Icon(c, icons.Get(icons.ExternalLink)).FontSize(13).TextColor(pal.TextSecondary).Shrink(0)
-				})
-				openInBtn.PopoverMenuButton(func(m *ui.Menu) {
-					v.buildOpenInMenu(m, pane.Path, true)
-				}, ui.PopoverMenuButtonOptions{
-					At:   ui.AnchorBottomEnd,
-					Self: ui.AnchorTopEnd,
-				})
 			})
 		})
 }
@@ -336,6 +339,59 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 						TextColor(textColor).
 						SingleLine()
 				})
+		} else if pane.IsRecent() {
+			// 「最近打开」虚拟视图直接展示语义化图标与名称，避免暴露内部协议路径；
+			// 有记录时右侧提供轻量「清空」按钮，零学习成本。
+			ui.Row(c).
+				Height(itemH).
+				Padding(0, 6).
+				Gap(5).
+				Radius(5).
+				AlignItems(ui.Center).
+				Shrink(0).
+				Children(func() {
+					iconColor := pal.Accent
+					textColor := pal.TextPrimary
+					if !isActive {
+						iconColor = pal.TextMuted
+						textColor = pal.TextSecondary
+					}
+					ui.Icon(c, icons.Get(icons.Clock)).FontSize(12).TextColor(iconColor).Shrink(0)
+					ui.Text(c, i18n.T(lang, i18n.Recent)).
+						FontSize(12).
+						FontWeight(500).
+						TextColor(textColor).
+						SingleLine()
+				})
+			if !compact && len(pane.Entries) > 0 {
+				ui.Box(c).Grow(1).MinWidth(0)
+				clearBtn := ui.ButtonBase(c.Key("recent-clear-btn")).
+					Height(24).
+					Padding(0, 8).
+					Radius(5).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0).
+					Cursor(ui.CursorPointer).
+					Label(i18n.T(lang, i18n.MenuClearRecent))
+				clearColor := pal.TextMuted
+				if clearBtn.Pressed() {
+					clearBtn.Background(pal.SurfaceActive)
+					clearColor = pal.TextPrimary
+				} else if clearBtn.Hovered() {
+					clearBtn.Background(pal.SurfaceHover)
+					clearColor = pal.TextPrimary
+				}
+				clearBtn.Children(func() {
+					ui.Text(c, i18n.T(lang, i18n.MenuClearRecent)).
+						FontSize(11).
+						TextColor(clearColor).
+						SingleLine()
+				})
+				if clearBtn.Clicked() {
+					v.state.ClearRecent()
+				}
+			}
 		} else {
 			ui.ScrollHorizontal(c).Shrink(1).MinWidth(0).Scrollbars(false).Children(func() {
 				crumbs := pane.Breadcrumbs()

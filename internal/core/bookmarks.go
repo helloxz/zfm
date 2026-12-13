@@ -145,7 +145,7 @@ func normalizeBookmarkPath(raw string) (string, bool) {
 	if clean == "" || !filepath.IsAbs(clean) {
 		return "", false
 	}
-	if platform.IsVirtualTrash(clean) || platform.IsTrashPath(clean) {
+	if platform.IsVirtualPath(clean) || platform.IsTrashPath(clean) {
 		return "", false
 	}
 	return clean, true
@@ -446,7 +446,7 @@ func (s *AppState) ToggleCurrentDirBookmark() {
 	if p == nil {
 		return
 	}
-	if p.IsTrash() || p.IsVirtualTrash() {
+	if p.IsTrash() || p.IsVirtual() {
 		s.pushToast(i18n.T(s.Lang, i18n.BookmarkInvalidPath), p.Path, true)
 		return
 	}

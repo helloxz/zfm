@@ -89,7 +89,9 @@ type Entry struct {
 	ModTime     int64 // Unix 秒时间戳，比 time.Time 更紧凑且便于直接比较
 	SizeText    string
 	ModTimeText string
-	IsDir       bool
+	// Location 仅在跨目录虚拟视图（如「最近打开」）中预计算，保存精简父目录路径，渲染帧零字符串拼接。
+	Location   string
+	IsDir      bool
 	Hidden      bool
 	// Executable 表示该条目是否为带执行位的普通文件（软链取目标文件判定）。
 	// 在后台扫描阶段一次性算好，供「直接运行」入口零 I/O 判断。
@@ -247,6 +249,115 @@ func buildEntry(dirPrefix string, de os.DirEntry) Entry {
 		Hidden:      platform.IsHiddenWithInfo(name, fullPath, entryInfo),
 		Executable:  executable,
 	}
+}
+
+// StatFileEntry 为单条绝对文件路径构造只读展示快照，专供「最近打开」等跨目录虚拟视图在后台 goroutine 组装列表。
+// 目标不存在、无权访问或为普通目录（macOS .app 包除外）时返回 ok=false，由调用方过滤隐藏。
+// openedAt > 0 时用打开时间填充 ModTime / ModTimeText，使默认时间排序直接对齐「最近打开时间倒序」。
+func StatFileEntry(fullPath string, openedAt int64, homeDir string) (Entry, bool) {
+	clean := platform.CleanPath(fullPath)
+	if clean == "" || platform.IsVirtualPath(clean) {
+		return Entry{}, false
+	}
+	linkInfo, err := os.Lstat(clean)
+	if err != nil {
+		return Entry{}, false
+	}
+
+	isSymlink := linkInfo.Mode()&os.ModeSymlink != 0
+	targetInfo := linkInfo
+	if isSymlink {
+		statInfo, statErr := os.Stat(clean)
+		if statErr != nil {
+			// 失效软链直接隐藏，避免最近打开里出现点击必报错的死项
+			return Entry{}, false
+		}
+		targetInfo = statInfo
+	}
+
+	name := filepath.Base(clean)
+	isDir := targetInfo.IsDir()
+	// 「最近打开」只展示文件与 macOS .app 应用包，普通目录一律过滤。
+	if isDir && !platform.IsAppBundle(name, true) {
+		return Entry{}, false
+	}
+
+	nameLower := strings.ToLower(name)
+	ext := ""
+	badge := ""
+	size := int64(0)
+	sizeText := "--"
+	kind := KindFile
+
+	if platform.IsAppBundle(name, isDir) {
+		isDir = false
+		ext = "app"
+		kind = KindApp
+	} else {
+		size = targetInfo.Size()
+		if rawExt := filepath.Ext(name); len(rawExt) > 1 {
+			ext = strings.ToLower(rawExt[1:])
+		}
+		kind = classifyFile(nameLower, ext)
+		badge = buildExtBadge(nameLower, ext)
+		sizeText = FormatSize(size)
+	}
+
+	modUnix := openedAt
+	var modText string
+	if modUnix > 0 {
+		modText = formatModTime(time.Unix(modUnix, 0))
+	} else {
+		mt := targetInfo.ModTime()
+		modUnix = mt.Unix()
+		modText = formatModTime(mt)
+	}
+
+	executable := false
+	if !isDir && targetInfo.Mode().IsRegular() && targetInfo.Mode().Perm()&0o111 != 0 {
+		executable = true
+	}
+
+	return Entry{
+		Name:        name,
+		NameLower:   nameLower,
+		Path:        clean,
+		Ext:         ext,
+		Badge:       badge,
+		Kind:        kind,
+		Size:        size,
+		ModTime:     modUnix,
+		SizeText:    sizeText,
+		ModTimeText: modText,
+		Location:    FormatLocation(filepath.Dir(clean), homeDir),
+		IsDir:       false,
+		Hidden:      platform.IsHiddenWithInfo(name, clean, linkInfo),
+		Executable:  executable,
+	}, true
+}
+
+// FormatLocation 将父目录绝对路径精简为更易扫读的展示串：主目录前缀折叠为 "~"。
+func FormatLocation(dir, homeDir string) string {
+	cleanDir := platform.CleanPath(dir)
+	if cleanDir == "" {
+		return ""
+	}
+	cleanHome := platform.CleanPath(homeDir)
+	if cleanHome == "" {
+		return cleanDir
+	}
+	if cleanDir == cleanHome {
+		return "~"
+	}
+	sep := string(filepath.Separator)
+	prefix := cleanHome
+	if !strings.HasSuffix(prefix, sep) {
+		prefix += sep
+	}
+	if strings.HasPrefix(cleanDir, prefix) {
+		return "~" + sep + strings.TrimPrefix(cleanDir, prefix)
+	}
+	return cleanDir
 }
 
 // formatModTime 将时间格式化为 "2006-01-02 15:04"，使用固定栈数组直接写入避免 time.Format 的 layout 解析开销。

@@ -561,20 +561,23 @@ func TestDefaultFavoritesUsesKnownFolders(t *testing.T) {
 	defer platform.SetKnownFoldersHandler(nil)
 
 	s := NewAppStateWithPath(root)
-	if len(s.QuickAccess) != 3 {
-		t.Fatalf("expected home + 2 known folders, got %+v", s.QuickAccess)
+	if len(s.QuickAccess) != 4 {
+		t.Fatalf("expected recent + home + 2 known folders, got %+v", s.QuickAccess)
 	}
-	if s.QuickAccess[0].ID != "home" || s.QuickAccess[0].Path != platform.HomeDir() {
-		t.Fatalf("expected home entry first, got %+v", s.QuickAccess[0])
+	if s.QuickAccess[0].ID != "recent" || s.QuickAccess[0].Path != platform.VirtualRecentPath {
+		t.Fatalf("expected recent entry first, got %+v", s.QuickAccess[0])
 	}
-	if s.QuickAccess[1].ID != string(platform.KnownFolderDesktop) || s.QuickAccess[1].Path != desktop {
-		t.Fatalf("unexpected desktop entry: %+v", s.QuickAccess[1])
+	if s.QuickAccess[1].ID != "home" || s.QuickAccess[1].Path != platform.HomeDir() {
+		t.Fatalf("expected home entry second, got %+v", s.QuickAccess[1])
 	}
-	if s.QuickAccess[2].ID != string(platform.KnownFolderPictures) || s.QuickAccess[2].Path != pictures {
-		t.Fatalf("unexpected pictures entry: %+v", s.QuickAccess[2])
+	if s.QuickAccess[2].ID != string(platform.KnownFolderDesktop) || s.QuickAccess[2].Path != desktop {
+		t.Fatalf("unexpected desktop entry: %+v", s.QuickAccess[2])
 	}
-	if s.QuickAccess[2].Label(i18n.LangZH) != "图片" {
-		t.Fatalf("unexpected pictures label: %q", s.QuickAccess[2].Label(i18n.LangZH))
+	if s.QuickAccess[3].ID != string(platform.KnownFolderPictures) || s.QuickAccess[3].Path != pictures {
+		t.Fatalf("unexpected pictures entry: %+v", s.QuickAccess[3])
+	}
+	if s.QuickAccess[3].Label(i18n.LangZH) != "图片" {
+		t.Fatalf("unexpected pictures label: %q", s.QuickAccess[3].Label(i18n.LangZH))
 	}
 }
 

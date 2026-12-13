@@ -132,7 +132,7 @@ func (v *AppView) renderPaneWorkspace(c *ui.Context, pal *theme.Palette, pane *c
 			MinHeight(0).
 			MinWidth(0).
 			AlignItems(ui.Stretch)
-		if !pane.IsVirtualTrash() {
+		if !pane.IsVirtual() {
 			if v.bindDirDropTarget(c, contentBox, pane, pane.ID, pane.Path, paneDisplayTitle(pane, v.state.Lang)) {
 				contentBox.Border(2, pal.AccentBorder)
 			}
@@ -277,7 +277,7 @@ func (v *AppView) renderPaneHeader(c *ui.Context, pal *theme.Palette, pane *core
 						if iconButton(c.Key("pane-fwd"), pal, icons.ChevronRight, i18n.T(lang, i18n.Forward), 26, !pane.CanForward()) {
 							v.state.ForwardPane(slotIdx)
 						}
-						if iconButton(c.Key("pane-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 26, pane.IsVirtualTrash()) {
+						if iconButton(c.Key("pane-up"), pal, icons.ArrowUp, i18n.T(lang, i18n.Up), 26, pane.IsVirtual()) {
 							v.state.GoUpPane(slotIdx)
 						}
 					})
@@ -401,6 +401,8 @@ func (v *AppView) renderWorkspaceEmptyOrError(c *ui.Context, pal *theme.Palette,
 			msgKey = i18n.EmptyFilterDir
 		} else if pane.IsTrash() {
 			msgKey = i18n.EmptyTrashDir
+		} else if pane.IsRecent() {
+			msgKey = i18n.EmptyRecentDir
 		}
 		ui.Column(c).
 			Grow(1).
