@@ -1849,6 +1849,11 @@ func TestOpenWithAndCopyPathContextMenu(t *testing.T) {
 		return mockApps, nil
 	})
 	defer platform.SetInstalledAppsHandler(nil)
+	// 本测试覆盖规则推荐分支，显式返回未启用按文件查询，确保结果不受运行环境本机软件差异影响。
+	platform.SetOpenWithAppsForFileHandler(func(string) ([]platform.InstalledApp, bool, error) {
+		return nil, false, nil
+	})
+	defer platform.SetOpenWithAppsForFileHandler(nil)
 
 	var openedFile, openedApp string
 	platform.SetOpenWithAppHandler(func(filePath, appPath string) error {
@@ -1971,6 +1976,71 @@ func TestOpenWithAndCopyPathContextMenu(t *testing.T) {
 		if !pickCalled || openedFile != mainPath || openedApp != "/Applications/Nova.app" {
 			t.Fatalf("expected picker invoked and opened with Nova.app, pick=%v file=%q app=%q", pickCalled, openedFile, openedApp)
 		}
+	}
+}
+
+func TestContextMenuOpenWithSystemAppsAndDefaultLabel(t *testing.T) {
+	if platform.SupportsSystemOpenWithDialog() {
+		t.Skip("macOS/Linux submenu test only")
+	}
+	root := t.TempDir()
+	pdfPath := filepath.Join(root, "report.pdf")
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	platform.SetOpenWithAppsForFileHandler(func(p string) ([]platform.InstalledApp, bool, error) {
+		if p == pdfPath {
+			return []platform.InstalledApp{
+				{Name: "WPS Office", ID: "com.kingsoft.wpsoffice.mac", Path: "/Applications/WPS Office.app", IsDefault: true},
+				{Name: "UPDF", ID: "com.superace.updf.mac", Path: "/Applications/UPDF.app"},
+				{Name: "预览", ID: "com.apple.Preview", Path: "/System/Applications/Preview.app"},
+			}, true, nil
+		}
+		return nil, true, nil
+	})
+	defer platform.SetOpenWithAppsForFileHandler(nil)
+
+	var openedFile, openedApp string
+	platform.SetOpenWithAppHandler(func(filePath, appPath string) error {
+		openedFile = filePath
+		openedApp = appPath
+		return nil
+	})
+	defer platform.SetOpenWithAppHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.WaitAllAsync()
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	openWithLabel := i18n.T(i18n.LangZH, i18n.MenuOpenWith)
+	defaultLabel := "WPS Office" + i18n.T(i18n.LangZH, i18n.MenuOpenWithDefaultSuffix)
+
+	// 1. 默认应用应展示 "WPS Office (默认)" 并可直接触发打开
+	if err := tt.RightClick("report.pdf"); err != nil {
+		t.Fatalf("right click report.pdf: %v", err)
+	}
+	if err := tt.ChooseMenuItem(openWithLabel, defaultLabel); err != nil {
+		t.Fatalf("choose default app %q: %v", defaultLabel, err)
+	}
+	state.WaitAllAsync()
+	if openedFile != pdfPath || openedApp != "/Applications/WPS Office.app" {
+		t.Fatalf("expected opened with WPS Office, got file=%q app=%q", openedFile, openedApp)
+	}
+
+	// 2. 非白名单第三方应用（如 UPDF）也应出现在子菜单中并可用
+	if err := tt.RightClick("report.pdf"); err != nil {
+		t.Fatalf("right click report.pdf for UPDF: %v", err)
+	}
+	if err := tt.ChooseMenuItem(openWithLabel, "UPDF"); err != nil {
+		t.Fatalf("choose UPDF from Open With submenu: %v", err)
+	}
+	state.WaitAllAsync()
+	if openedFile != pdfPath || openedApp != "/Applications/UPDF.app" {
+		t.Fatalf("expected opened with UPDF, got file=%q app=%q", openedFile, openedApp)
 	}
 }
 

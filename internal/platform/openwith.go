@@ -7,9 +7,10 @@ import (
 
 // InstalledApp 描述本机已安装、可用于「打开方式」的桌面应用程序。
 type InstalledApp struct {
-	Name string // 本地化应用名称（例如“预览”、“Visual Studio Code”）
-	ID   string // macOS Bundle ID / Windows AUMID / Linux Desktop ID
-	Path string // macOS .app 路径或可执行文件路径
+	Name      string // 本地化应用名称（例如“预览”、“Visual Studio Code”）
+	ID        string // macOS Bundle ID / Windows AUMID / Linux Desktop ID
+	Path      string // macOS .app 路径或可执行文件路径
+	IsDefault bool   // 是否为当前目标文件的系统默认打开方式
 }
 
 // ErrPickAppUnsupported 表示当前运行环境未注入宿主应用选择器对话框。
@@ -20,6 +21,8 @@ var (
 	clipboardTextFn    func(text string) error
 	installedAppsMu    sync.RWMutex
 	installedAppsFn    func() ([]InstalledApp, error)
+	openWithForFileMu  sync.RWMutex
+	openWithForFileFn  func(filePath string) ([]InstalledApp, bool, error)
 	openWithAppMu      sync.RWMutex
 	openWithAppFn      func(filePath, appPath string) error
 	pickOpenWithAppMu  sync.RWMutex
@@ -64,6 +67,25 @@ func InstalledApps() ([]InstalledApp, error) {
 	return listInstalledAppsPlatform()
 }
 
+// SetOpenWithAppsForFileHandler 允许测试注入「按文件查询系统可用打开方式」处理器。
+func SetOpenWithAppsForFileHandler(fn func(filePath string) ([]InstalledApp, bool, error)) {
+	openWithForFileMu.Lock()
+	openWithForFileFn = fn
+	openWithForFileMu.Unlock()
+}
+
+// OpenWithAppsForFile 查询系统为指定文件登记的全部「打开方式」应用程序（macOS 走 Launch Services / NSWorkspace）。
+// 返回值 supported 为 false 表示当前平台不支持按文件直接向系统查询，调用方应回退到跨平台推荐规则。
+func OpenWithAppsForFile(filePath string) ([]InstalledApp, bool, error) {
+	openWithForFileMu.RLock()
+	fn := openWithForFileFn
+	openWithForFileMu.RUnlock()
+	if fn != nil {
+		return fn(filePath)
+	}
+	return openWithAppsForFilePlatform(filePath)
+}
+
 // SetOpenWithAppHandler 允许测试注入指定应用打开文件处理器。
 func SetOpenWithAppHandler(fn func(filePath, appPath string) error) {
 	openWithAppMu.Lock()
@@ -82,7 +104,7 @@ func OpenWithApp(filePath, appPath string) error {
 	return openWithAppPlatform(filePath, appPath)
 }
 
-// SetPickOpenWithAppHandler 允许入口层注入原生应用选择器对话框（如 macOS 定位到 /Applications 的 mygo.Dialog.Open）。
+// SetPickOpenWithAppHandler 允许入口层或测试注入原生应用选择器对话框。
 func SetPickOpenWithAppHandler(fn func(title string) (string, error)) {
 	pickOpenWithAppMu.Lock()
 	pickOpenWithAppFn = fn
@@ -97,7 +119,7 @@ func PickOpenWithApp(title string) (string, error) {
 	if fn != nil {
 		return fn(title)
 	}
-	return "", ErrPickAppUnsupported
+	return pickOpenWithAppPlatform(title)
 }
 
 // SetSystemOpenWithDialogHandler 允许测试注入系统「打开方式」对话框处理器（Windows 原生弹窗）。

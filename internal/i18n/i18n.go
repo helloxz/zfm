@@ -152,6 +152,7 @@ const (
 	AppZed
 	MenuOpenWith
 	MenuOpenWithOther
+	MenuOpenWithDefaultSuffix
 	MenuCopyPath
 	ToastPathCopied
 	ToastTextCopied
@@ -588,6 +589,7 @@ var zhTable = [keyCount]string{
 	AppZed:                      "Zed",
 	MenuOpenWith:                "打开方式",
 	MenuOpenWithOther:           "其他…",
+	MenuOpenWithDefaultSuffix:   " (默认)",
 	MenuCopyPath:                "复制路径",
 	ToastPathCopied:             "已复制路径",
 	ToastTextCopied:             "已复制文字",
@@ -1003,6 +1005,7 @@ var enTable = [keyCount]string{
 	AppZed:                      "Zed",
 	MenuOpenWith:                "Open With",
 	MenuOpenWithOther:           "Other…",
+	MenuOpenWithDefaultSuffix:   " (Default)",
 	MenuCopyPath:                "Copy Path",
 	ToastPathCopied:             "Path copied",
 	ToastTextCopied:             "Text copied",

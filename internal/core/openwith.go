@@ -3,11 +3,24 @@ package core
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/platform"
 )
+
+const (
+	openWithCacheTTL        = 30 * time.Second
+	openWithCacheMaxEntries = 64
+	openWithDiscoveredLimit = 256
+)
+
+type openWithCacheEntry struct {
+	apps      []platform.InstalledApp
+	supported bool
+	fetchedAt time.Time
+}
 
 // CopyPathText 将选中条目（或当前目录）的完整绝对路径写入系统剪贴板，多选时按换行拼接。
 // 与「复制」「剪切」保持一致：写入成功时静默不弹 Toast，仅失败时弹出错误提示。
@@ -151,7 +164,119 @@ func (s *AppState) OpenWithCandidateAppPaths() []string {
 			}
 		}
 	}
+	s.openWithMu.Lock()
+	for p := range s.openWithDiscoveredSet {
+		add(p)
+	}
+	s.openWithMu.Unlock()
 	return out
+}
+
+// ClearOpenWithCache 清空按文件缓存的系统「打开方式」结果（例如窗口重新激活时，感知外部刚变更的默认应用或新安装软件）。
+func (s *AppState) ClearOpenWithCache() {
+	s.openWithMu.Lock()
+	clear(s.openWithCache)
+	s.openWithMu.Unlock()
+}
+
+// PrefetchOpenWithForPathAsync 在后台 goroutine 预查询目标文件的系统「打开方式」列表并触发菜单图标预热，
+// 使后续右键菜单展开时直接命中内存缓存（零 I/O）且首次即可展示完整应用图标。
+func (s *AppState) PrefetchOpenWithForPathAsync(filePath string) {
+	if filePath == "" || platform.SupportsSystemOpenWithDialog() || platform.IsVirtualPath(filePath) {
+		return
+	}
+	now := time.Now()
+	s.openWithMu.Lock()
+	if ent, ok := s.openWithCache[filePath]; ok && now.Sub(ent.fetchedAt) < openWithCacheTTL {
+		s.openWithMu.Unlock()
+		return
+	}
+	if s.openWithInflight == nil {
+		s.openWithInflight = make(map[string]struct{}, 8)
+	}
+	if _, busy := s.openWithInflight[filePath]; busy {
+		s.openWithMu.Unlock()
+		return
+	}
+	s.openWithInflight[filePath] = struct{}{}
+	s.openWithMu.Unlock()
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		apps, supported, err := platform.OpenWithAppsForFile(filePath)
+		var newIcons bool
+		s.openWithMu.Lock()
+		delete(s.openWithInflight, filePath)
+		if err == nil {
+			newIcons = s.storeOpenWithCacheLocked(filePath, apps, supported, time.Now())
+		}
+		s.openWithMu.Unlock()
+		if newIcons {
+			s.enqueueOpResult(opResult{openWithIconsDirty: true})
+		}
+	}()
+}
+
+func (s *AppState) storeOpenWithCacheLocked(filePath string, apps []platform.InstalledApp, supported bool, now time.Time) bool {
+	if s.openWithCache == nil {
+		s.openWithCache = make(map[string]openWithCacheEntry, 16)
+	}
+	if len(s.openWithCache) >= openWithCacheMaxEntries {
+		clear(s.openWithCache)
+	}
+	copied := make([]platform.InstalledApp, len(apps))
+	copy(copied, apps)
+	s.openWithCache[filePath] = openWithCacheEntry{
+		apps:      copied,
+		supported: supported,
+		fetchedAt: now,
+	}
+	if len(apps) == 0 {
+		return false
+	}
+	if s.openWithDiscoveredSet == nil {
+		s.openWithDiscoveredSet = make(map[string]struct{}, 32)
+	}
+	added := false
+	for _, a := range apps {
+		if a.Path == "" {
+			continue
+		}
+		if _, ok := s.openWithDiscoveredSet[a.Path]; ok {
+			continue
+		}
+		if len(s.openWithDiscoveredSet) >= openWithDiscoveredLimit {
+			break
+		}
+		s.openWithDiscoveredSet[a.Path] = struct{}{}
+		added = true
+	}
+	return added
+}
+
+func (s *AppState) openWithAppsForFileCached(filePath string) ([]platform.InstalledApp, bool) {
+	if filePath == "" || platform.IsVirtualPath(filePath) {
+		return nil, false
+	}
+	now := time.Now()
+	s.openWithMu.Lock()
+	if ent, ok := s.openWithCache[filePath]; ok && now.Sub(ent.fetchedAt) < openWithCacheTTL {
+		apps := ent.apps
+		supported := ent.supported
+		s.openWithMu.Unlock()
+		return apps, supported
+	}
+	s.openWithMu.Unlock()
+
+	apps, supported, err := platform.OpenWithAppsForFile(filePath)
+	if err != nil {
+		return nil, false
+	}
+	s.openWithMu.Lock()
+	s.storeOpenWithCacheLocked(filePath, apps, supported, now)
+	s.openWithMu.Unlock()
+	return apps, supported
 }
 
 // allOpenWithRules 汇总全部「打开方式」推荐候选规则，供后台图标预热复用。
@@ -165,9 +290,19 @@ var allOpenWithRules = []appMatchRule{
 	ruleAcrobat, ruleArchiveUtil, ruleKeka, ruleUnarchiver,
 }
 
-// RecommendOpenWithApps 根据文件类型与扩展名，从内存缓存的已安装应用列表中按优先级筛选推荐应用（零 I/O）。
+// RecommendOpenWithApps 返回目标文件的「打开方式」应用列表：
+// macOS 优先查询系统 Launch Services（对齐访达，含系统默认应用置顶与全部已注册第三方应用，带内存缓存）；
+// 非支持平台或系统未返回结果时自动回退到本机已安装应用白名单规则推荐（零 I/O）。
 func (s *AppState) RecommendOpenWithApps(entry fsops.Entry) []platform.InstalledApp {
-	if len(s.InstalledApps) == 0 || entry.IsDir || entry.Kind == fsops.KindApp {
+	if entry.IsDir || entry.Kind == fsops.KindApp {
+		return nil
+	}
+	if entry.Path != "" {
+		if sysApps, supported := s.openWithAppsForFileCached(entry.Path); supported && len(sysApps) > 0 {
+			return sysApps
+		}
+	}
+	if len(s.InstalledApps) == 0 {
 		return nil
 	}
 	rules := openWithRulesFor(entry)
@@ -247,7 +382,7 @@ func openWithRulesFor(entry fsops.Entry) []appMatchRule {
 	ext := strings.ToLower(entry.Ext)
 	switch ext {
 	case "pdf":
-		return []appMatchRule{rulePreview, rulePDFExpert, ruleAcrobat, ruleSafari, ruleChrome, ruleArc, ruleFirefox}
+		return []appMatchRule{rulePreview, ruleWPS, rulePDFExpert, ruleAcrobat, ruleSafari, ruleChrome, ruleArc, ruleFirefox}
 	case "md", "markdown":
 		return []appMatchRule{ruleVSCode, ruleZed, ruleCursor, ruleTypora, ruleObsidian, ruleTextEdit, ruleSublime, ruleCotEditor}
 	case "html", "htm":
@@ -270,7 +405,7 @@ func openWithRulesFor(entry fsops.Entry) []appMatchRule {
 	case fsops.KindCode, fsops.KindConfig:
 		return []appMatchRule{ruleVSCode, ruleVSCodeInsiders, ruleZed, ruleCursor, ruleSublime, ruleCotEditor, ruleXcode, ruleTextEdit}
 	case fsops.KindPDF:
-		return []appMatchRule{rulePreview, rulePDFExpert, ruleAcrobat, ruleSafari, ruleChrome, ruleArc, ruleFirefox}
+		return []appMatchRule{rulePreview, ruleWPS, rulePDFExpert, ruleAcrobat, ruleSafari, ruleChrome, ruleArc, ruleFirefox}
 	case fsops.KindMarkdown:
 		return []appMatchRule{ruleVSCode, ruleZed, ruleCursor, ruleTypora, ruleObsidian, ruleTextEdit, ruleSublime, ruleCotEditor}
 	case fsops.KindDoc, fsops.KindSpreadsheet, fsops.KindPresentation, fsops.KindText:

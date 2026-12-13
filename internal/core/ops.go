@@ -58,7 +58,8 @@ type opResult struct {
 	volumes          *[]platform.Volume
 	openInTargets    *[]platform.OpenInTarget
 	openInIconPaths  map[platform.OpenInTarget]string
-	installedApps    *[]platform.InstalledApp
+	installedApps      *[]platform.InstalledApp
+	openWithIconsDirty bool // 后台按文件查询发现新的打开方式应用，触发 UI 预热菜单图标
 	properties       *propertiesResult
 	systemFileViewer *systemFileViewerResult
 	externalOpen     *externalOpenBatch
@@ -966,6 +967,9 @@ func (s *AppState) applyOpResult(op opResult) {
 		if changed || (s.MenuAppsVersion == 0 && len(s.InstalledApps) > 0) {
 			s.MenuAppsVersion++
 		}
+	}
+	if op.openWithIconsDirty {
+		s.MenuAppsVersion++
 	}
 	if op.properties != nil {
 		s.applyPropertiesResult(*op.properties)

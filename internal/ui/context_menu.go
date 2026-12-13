@@ -278,20 +278,29 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 }
 
 // buildOpenWithMenu 构建文件条目的「打开方式」子菜单：
-// 基于内存缓存的本机已装应用按文件类型推荐候选并附带原生应用图标。
+// macOS 直接展示系统 Launch Services 登记的全部可用应用（默认应用置顶并标“默认”+ 分割线，对齐访达）；
+// Linux 及兜底分支基于本机已装应用按文件类型推荐候选并附带原生应用图标。
 // macOS 底部额外提供「其他…」原生应用选择器；Linux 没有等价的选择器语义
 // （GTK 文件框只能选可执行文件，无法携带目标文件），因此只保留推荐列表。
 func (v *AppView) buildOpenWithMenu(m *ui.Menu, entry fsops.Entry) {
 	lang := v.state.Lang
 	apps := v.state.RecommendOpenWithApps(entry)
-	for _, app := range apps {
+	defaultSuffix := i18n.T(lang, i18n.MenuOpenWithDefaultSuffix)
+	for i, app := range apps {
 		app := app
-		item := m.Item(app.Name)
+		label := app.Name
+		if app.IsDefault {
+			label += defaultSuffix
+		}
+		item := m.Item(label)
 		if icon := v.menuIcons.Get(app.Path); icon != nil {
 			item.Icon(icon)
 		}
 		if item.Chosen() {
 			v.state.OpenWithApp(entry.Path, app.Path)
+		}
+		if app.IsDefault && i == 0 && len(apps) > 1 {
+			m.Separator()
 		}
 	}
 	if runtime.GOOS == "linux" {

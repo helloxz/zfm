@@ -430,22 +430,22 @@ func main() {
 			flushRecentSync()
 			sessionStore.FlushSync(state.RestoreTabs, state.SessionSnapshot())
 		})
-		// 注入「打开方式 → 其他…」原生应用选择对话框（macOS 默认定位至 /Applications）
-		platform.SetPickOpenWithAppHandler(func(title string) (string, error) {
-			opts := mygo.OpenDialogOptions{
-				Parent: win,
-				Title:  title,
-			}
-			if runtime.GOOS == "darwin" {
-				opts.DefaultPath = "/Applications"
-				opts.Filters = []mygo.FileFilter{{Name: "Applications", Extensions: []string{"app"}}}
-			}
-			paths, err := mygo.Dialog.Open(opts)
-			if err != nil || len(paths) == 0 {
-				return "", err
-			}
-			return paths[0], nil
-		})
+		// 注入「打开方式 → 其他…」应用选择对话框：
+		// macOS 直接使用 platform 层原生 NSOpenPanel（显式传 UTType com.apple.application，
+		// 避免经由文件扩展名 "app" 推导 UTType 时因默认要求符合 public.data 导致所有 .app 变灰）；
+		// 其他平台继续复用 MyGo 原生文件选择对话框。
+		if runtime.GOOS != "darwin" {
+			platform.SetPickOpenWithAppHandler(func(title string) (string, error) {
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent: win,
+					Title:  title,
+				})
+				if err != nil || len(paths) == 0 {
+					return "", err
+				}
+				return paths[0], nil
+			})
+		}
 		// 后台目录扫描完成后，通过无锁合并的 Invalidate 唤醒主线程重绘
 		state.SetOnWake(win.Invalidate)
 		// 启动当前可见面板的单层目录监听（仅盯当前激活标签页的 1~2 个可见目录，零轮询、无 CGO）

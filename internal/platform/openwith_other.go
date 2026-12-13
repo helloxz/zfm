@@ -30,3 +30,11 @@ func writeClipboardTextPlatform(text string) error {
 func listInstalledAppsPlatform() ([]InstalledApp, error) {
 	return nil, nil
 }
+
+func openWithAppsForFilePlatform(_ string) ([]InstalledApp, bool, error) {
+	return nil, false, nil
+}
+
+func pickOpenWithAppPlatform(_ string) (string, error) {
+	return "", ErrPickAppUnsupported
+}

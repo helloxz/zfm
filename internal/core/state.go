@@ -441,6 +441,12 @@ type AppState struct {
 	InstalledApps   []platform.InstalledApp
 	MenuAppsVersion uint64 // OpenInTargets 或 InstalledApps 更新时递增，触发 UI 层一次性预热菜单图标
 
+	// 按文件缓存的系统「打开方式」查询结果（macOS 走 Launch Services），减少重复跨进程查询并支持后台预热
+	openWithMu            sync.Mutex
+	openWithCache         map[string]openWithCacheEntry
+	openWithInflight      map[string]struct{}
+	openWithDiscoveredSet map[string]struct{}
+
 	// 全局浏览与外观偏好
 	ViewMode     ViewMode
 	ShowHidden   bool

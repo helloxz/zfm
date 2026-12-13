@@ -365,9 +365,10 @@ type AppView struct {
 	state                   *core.AppState
 	paneViews               map[uint64]*paneViewState
 	nativeIcons             *nativeIconCache
-	menuIcons               *menuIconCache
-	thumbs                  *imageThumbCache
-	lastMenuAppsVer         uint64
+	menuIcons                  *menuIconCache
+	thumbs                     *imageThumbCache
+	lastMenuAppsVer            uint64
+	lastPrefetchedOpenWithPath string
 	slots                   [2]paneSlot
 	sidebarCollapsed        bool
 	sidebarWidth            float32               // 侧边栏实际渲染宽度（ui.Split 拖动时直接写入）
@@ -534,6 +535,8 @@ func (v *AppView) View(c *ui.Context) {
 		v.state.SetWindowActive(true)
 		v.state.RefreshVolumesAsync()
 		v.state.RefreshVisibleSilent()
+		v.state.ClearOpenWithCache()
+		v.lastPrefetchedOpenWithPath = ""
 		if v.lastAppProbeAt.IsZero() || time.Since(v.lastAppProbeAt) >= windowAppProbeCooldown {
 			v.lastAppProbeAt = time.Now()
 			v.state.RefreshOpenInTargetsAsync()
@@ -576,6 +579,16 @@ func (v *AppView) View(c *ui.Context) {
 	tb := v.state.ActiveTab()
 	pane := v.state.ActivePane()
 	pv := v.paneViewFor(pane)
+
+	// 当前单选焦点落在普通文件时，在后台轻量预查询系统「打开方式」与菜单图标，
+	// 使后续右键菜单展开时直接命中内存缓存（零阻塞且首次即显示全部图标）。
+	if pane != nil && !pane.IsVirtualTrash() && pane.SelectedRow >= 0 && pane.SelectedRow < len(pane.Visible) {
+		sel := pane.Visible[pane.SelectedRow]
+		if !sel.IsDir && sel.Kind != fsops.KindApp && sel.Path != "" && sel.Path != v.lastPrefetchedOpenWithPath {
+			v.lastPrefetchedOpenWithPath = sel.Path
+			v.state.PrefetchOpenWithForPathAsync(sel.Path)
+		}
+	}
 
 	// 上一帧空格触发的快速预览在此落地：此时尚未渲染，弹窗打开后本帧不会再注册
 	// 工作区空格快捷键，后续空格才能落到弹窗自身（图片查看器关闭）。

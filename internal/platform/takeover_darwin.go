@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,9 +51,57 @@ const (
 	launchServicesPath = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/LaunchServices"
 	appKitPath         = "/System/Library/Frameworks/AppKit.framework/AppKit"
 	utTypePath         = "/System/Library/Frameworks/UniformTypeIdentifiers.framework/UniformTypeIdentifiers"
+	libObjcPath        = "/usr/lib/libobjc.A.dylib"
 	lsRegisterPath     = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister"
 	defaultsBinPath    = "/usr/bin/defaults"
 )
+
+type objcAutoreleasePoolAPI struct {
+	push    func() uintptr
+	pop     func(pool uintptr)
+	clsPool objc.Class
+	selNew  objc.SEL
+	selDrn  objc.SEL
+}
+
+var objcAutoreleasePoolOnce = sync.OnceValue(func() *objcAutoreleasePoolAPI {
+	api := &objcAutoreleasePoolAPI{}
+	if lib, err := purego.Dlopen(libObjcPath, purego.RTLD_LAZY); err == nil {
+		if _, err1 := purego.Dlsym(lib, "objc_autoreleasePoolPush"); err1 == nil {
+			if _, err2 := purego.Dlsym(lib, "objc_autoreleasePoolPop"); err2 == nil {
+				purego.RegisterLibFunc(&api.push, lib, "objc_autoreleasePoolPush")
+				purego.RegisterLibFunc(&api.pop, lib, "objc_autoreleasePoolPop")
+				return api
+			}
+		}
+	}
+	api.clsPool = objc.GetClass("NSAutoreleasePool")
+	api.selNew = objc.RegisterName("new")
+	api.selDrn = objc.RegisterName("drain")
+	return api
+})
+
+// withAutoreleasePool 在锁定当前 OS 线程的前提下建立并销毁 Objective-C 自动释放池。
+// macOS 的 AutoreleasePoolPage 严格绑定在线程局部存储（TLS）上，Go 协程在未 LockOSThread 时
+// 若在 push/pop 之间因系统调用或调度切换了 OS 线程，会触发 libobjc AutoreleasePoolPage::pop 段错误。
+// 调用方应保持 fn 尽量短小，只包含纯 ObjC 调用，避免在锁线程期间做阻塞等待或 Go 文件 I/O。
+func withAutoreleasePool(fn func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	api := objcAutoreleasePoolOnce()
+	if api.push != nil && api.pop != nil {
+		pool := api.push()
+		defer api.pop(pool)
+		fn()
+		return
+	}
+	if api.clsPool != 0 {
+		pool := objc.ID(api.clsPool).Send(api.selNew)
+		defer pool.Send(api.selDrn)
+	}
+	fn()
+}
 
 var errNotAppBundle = errors.New("not running inside an .app bundle")
 
@@ -149,14 +198,11 @@ func (api *launchServicesAPI) defaultHandler(contentType string) (string, error)
 // 相比已废弃的 LSSetDefaultRoleHandlerForContentType，新接口直接按 .app 包 URL 绑定，
 // 在较新 macOS（含 macOS 26）上兼容性更好，并能在系统需要时走原生授权流程。
 type workspaceTakeOverAPI struct {
-	clsPool      objc.Class
 	clsWorkspace objc.Class
 	clsURL       objc.Class
 	clsBundle    objc.Class
 	clsUTType    objc.Class
 
-	selNew                  objc.SEL
-	selDrain                objc.SEL
 	selSharedWorkspace      objc.SEL
 	selRespondsToSelector   objc.SEL
 	selFileURLWithPath      objc.SEL
@@ -178,13 +224,10 @@ var workspaceTakeOverOnce = sync.OnceValues(func() (*workspaceTakeOverAPI, error
 		return nil, fmt.Errorf("load UniformTypeIdentifiers: %w", err)
 	}
 	api := &workspaceTakeOverAPI{
-		clsPool:                 objc.GetClass("NSAutoreleasePool"),
 		clsWorkspace:            objc.GetClass("NSWorkspace"),
 		clsURL:                  objc.GetClass("NSURL"),
 		clsBundle:               objc.GetClass("NSBundle"),
 		clsUTType:               objc.GetClass("UTType"),
-		selNew:                  objc.RegisterName("new"),
-		selDrain:                objc.RegisterName("drain"),
 		selSharedWorkspace:      objc.RegisterName("sharedWorkspace"),
 		selRespondsToSelector:   objc.RegisterName("respondsToSelector:"),
 		selFileURLWithPath:      objc.RegisterName("fileURLWithPath:"),
@@ -197,7 +240,7 @@ var workspaceTakeOverOnce = sync.OnceValues(func() (*workspaceTakeOverAPI, error
 		selCode:                 objc.RegisterName("code"),
 		selLocalizedDescription: objc.RegisterName("localizedDescription"),
 	}
-	if api.clsPool == 0 || api.clsWorkspace == 0 || api.clsURL == 0 || api.clsBundle == 0 || api.clsUTType == 0 {
+	if api.clsWorkspace == 0 || api.clsURL == 0 || api.clsBundle == 0 || api.clsUTType == 0 {
 		return nil, errors.New("NSWorkspace / UTType classes unavailable")
 	}
 	return api, nil
@@ -222,47 +265,55 @@ func (w *workspaceTakeOverAPI) decodeNSError(ls *launchServicesAPI, nsErr objc.I
 // setDefaultHandler 通过 NSWorkspace.setDefaultApplicationAtURL:toOpenContentType:completionHandler:
 // 切换 contentType 的默认应用，等待系统回调结束（含可能的系统授权确认）。
 func (w *workspaceTakeOverAPI) setDefaultHandler(ls *launchServicesAPI, contentType, appPath string) error {
-	pool := objc.ID(w.clsPool).Send(w.selNew)
-	defer pool.Send(w.selDrain)
-
-	ws := objc.ID(w.clsWorkspace).Send(w.selSharedWorkspace)
-	if ws == 0 || uint8(ws.Send(w.selRespondsToSelector, w.selSetDefaultApp)) == 0 {
-		return errors.New("NSWorkspace setDefaultApplicationAtURL:toOpenContentType:completionHandler: unavailable")
-	}
-
-	pathCF, err := ls.cfString(appPath)
-	if err != nil {
-		return err
-	}
-	defer ls.releaseRef(pathCF)
-
-	utiCF, err := ls.cfString(contentType)
-	if err != nil {
-		return err
-	}
-	defer ls.releaseRef(utiCF)
-
-	appURL := objc.ID(w.clsURL).Send(w.selFileURLWithPath, objc.ID(pathCF))
-	utType := objc.ID(w.clsUTType).Send(w.selTypeWithIdentifier, objc.ID(utiCF))
-	if appURL == 0 || utType == 0 {
-		return fmt.Errorf("NSWorkspace invalid URL or UTType for %s", contentType)
-	}
-
 	done := make(chan error, 1)
 	var once sync.Once
 	blk := objc.NewBlock(func(_ objc.Block, nsErr objc.ID) {
 		var cbErr error
 		if nsErr != 0 {
-			// 回调可能运行在 GCD 后台队列，为 NSError 属性访问建立独立 autorelease pool。
-			cbPool := objc.ID(w.clsPool).Send(w.selNew)
-			cbErr = w.decodeNSError(ls, nsErr)
-			cbPool.Send(w.selDrain)
+			// 回调可能运行在 GCD 后台队列，在锁定线程的独立 autorelease pool 内读取 NSError。
+			withAutoreleasePool(func() {
+				cbErr = w.decodeNSError(ls, nsErr)
+			})
 		}
 		once.Do(func() { done <- cbErr })
 	})
 	defer blk.Release()
 
-	ws.Send(w.selSetDefaultApp, appURL, utType, blk)
+	var startErr error
+	// 仅把发起 ObjC 异步调用的短窗口放进 autorelease pool；
+	// 严禁在持有 pool 或 LockOSThread 时阻塞等待 channel。
+	withAutoreleasePool(func() {
+		ws := objc.ID(w.clsWorkspace).Send(w.selSharedWorkspace)
+		if ws == 0 || uint8(ws.Send(w.selRespondsToSelector, w.selSetDefaultApp)) == 0 {
+			startErr = errors.New("NSWorkspace setDefaultApplicationAtURL:toOpenContentType:completionHandler: unavailable")
+			return
+		}
+
+		pathCF, err := ls.cfString(appPath)
+		if err != nil {
+			startErr = err
+			return
+		}
+		defer ls.releaseRef(pathCF)
+
+		utiCF, err := ls.cfString(contentType)
+		if err != nil {
+			startErr = err
+			return
+		}
+		defer ls.releaseRef(utiCF)
+
+		appURL := objc.ID(w.clsURL).Send(w.selFileURLWithPath, objc.ID(pathCF))
+		utType := objc.ID(w.clsUTType).Send(w.selTypeWithIdentifier, objc.ID(utiCF))
+		if appURL == 0 || utType == 0 {
+			startErr = fmt.Errorf("NSWorkspace invalid URL or UTType for %s", contentType)
+			return
+		}
+		ws.Send(w.selSetDefaultApp, appURL, utType, blk)
+	})
+	if startErr != nil {
+		return startErr
+	}
 
 	select {
 	case err := <-done:
@@ -274,32 +325,37 @@ func (w *workspaceTakeOverAPI) setDefaultHandler(ls *launchServicesAPI, contentT
 
 // defaultHandler 通过 NSWorkspace.URLForApplicationToOpenContentType: 读取当前默认应用的 bundle ID。
 func (w *workspaceTakeOverAPI) defaultHandler(ls *launchServicesAPI, contentType string) (string, error) {
-	pool := objc.ID(w.clsPool).Send(w.selNew)
-	defer pool.Send(w.selDrain)
+	var (
+		bundleID string
+		retErr   error
+	)
+	withAutoreleasePool(func() {
+		ws := objc.ID(w.clsWorkspace).Send(w.selSharedWorkspace)
+		if ws == 0 || uint8(ws.Send(w.selRespondsToSelector, w.selURLForAppToOpen)) == 0 {
+			return
+		}
+		utiCF, err := ls.cfString(contentType)
+		if err != nil {
+			retErr = err
+			return
+		}
+		defer ls.releaseRef(utiCF)
 
-	ws := objc.ID(w.clsWorkspace).Send(w.selSharedWorkspace)
-	if ws == 0 || uint8(ws.Send(w.selRespondsToSelector, w.selURLForAppToOpen)) == 0 {
-		return "", nil
-	}
-	utiCF, err := ls.cfString(contentType)
-	if err != nil {
-		return "", err
-	}
-	defer ls.releaseRef(utiCF)
-
-	utType := objc.ID(w.clsUTType).Send(w.selTypeWithIdentifier, objc.ID(utiCF))
-	if utType == 0 {
-		return "", nil
-	}
-	appURL := ws.Send(w.selURLForAppToOpen, utType)
-	if appURL == 0 {
-		return "", nil
-	}
-	bundle := objc.ID(w.clsBundle).Send(w.selBundleWithURL, appURL)
-	if bundle == 0 {
-		return "", nil
-	}
-	return ls.goString(uintptr(bundle.Send(w.selBundleIdentifier))), nil
+		utType := objc.ID(w.clsUTType).Send(w.selTypeWithIdentifier, objc.ID(utiCF))
+		if utType == 0 {
+			return
+		}
+		appURL := ws.Send(w.selURLForAppToOpen, utType)
+		if appURL == 0 {
+			return
+		}
+		bundle := objc.ID(w.clsBundle).Send(w.selBundleWithURL, appURL)
+		if bundle == 0 {
+			return
+		}
+		bundleID = ls.goString(uintptr(bundle.Send(w.selBundleIdentifier)))
+	})
+	return bundleID, retErr
 }
 
 // runningAppBundlePath 返回当前进程所属的 .app 包路径；非包内运行时返回空字符串。

@@ -12,8 +12,8 @@ import (
 const (
 	// 32px 对应原生菜单 16×16pt 在 2x Retina 屏下的高清像素尺寸（与 mygo.NewMenuIcon 推荐尺寸一致）。
 	menuIconPixelSize  = 32
-	maxCachedMenuIcons = 128
-	menuIconQueueCap   = 64
+	maxCachedMenuIcons = 256
+	menuIconQueueCap   = 128
 )
 
 var (
