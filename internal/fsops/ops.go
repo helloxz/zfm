@@ -193,10 +193,28 @@ const (
 	ConflictSkip                           // 跳过已存在同名项的源文件
 )
 
+// isDirEmpty 通过单次 ReadDir(1) 轻量探测目录是否完全为空，
+// 用于批量粘贴到空目录时跳过上万次目标路径 os.Lstat 冲突探测。
+func isDirEmpty(dir string) bool {
+	f, err := os.Open(dir)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, err = f.ReadDir(1)
+	return errors.Is(err, io.EOF)
+}
+
 // DetectNameConflicts 检查跨目录复制/移动中目标目录已存在同名项的源文件基名列表（保持源顺序去重）。
 // 同目录内操作（原地复制建副本 / 原地剪切无操作）不视为冲突。
 func DetectNameConflicts(sources []string, destDir string) []string {
+	if len(sources) == 0 {
+		return nil
+	}
 	cleanDest := filepath.Clean(destDir)
+	if len(sources) > 1 && isDirEmpty(cleanDest) {
+		return nil
+	}
 	var conflicts []string
 	seen := make(map[string]struct{}, len(sources))
 	for _, src := range sources {
@@ -585,6 +603,11 @@ func copyPathRecursive(ctx context.Context, src, dst string, info os.FileInfo, b
 	}
 	if !info.IsDir() {
 		rep.startEntry(filepath.Base(src))
+		if mode.IsRegular() && tryCloneFile(src, dst) {
+			rep.addBytes(info.Size())
+			rep.finishEntry()
+			return nil
+		}
 		if err := copyFileStream(ctx, src, dst, mode.Perm(), buf, rep); err != nil {
 			return err
 		}

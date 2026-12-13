@@ -403,11 +403,15 @@ func (s *AppState) PasteIntoCurrent() {
 }
 
 // pasteSources 解析本次粘贴的来源与移动语义：
-// 应用内剪贴板与系统文件剪贴板一致时沿用内部状态（保留剪切/移动）；
-// 不一致说明用户在访达等外部应用重新复制了文件，改以系统剪贴板为准并退化为复制。
+// 应用内剪贴板非空且系统剪贴板自本应用写入后未被外部修改时（O(1) 探针），直接复用内部列表，
+// 避免批量复制上万文件后在主线程重复反序列化 URL 与排序比对；
+// 否则读取系统文件剪贴板：内容一致时沿用内部状态（保留剪切/移动），不一致则以系统为准并退化为复制。
 func (s *AppState) pasteSources() ([]string, bool) {
 	internal := s.Clipboard.Paths
 	move := s.Clipboard.Cut
+	if len(internal) > 0 && platform.ClipboardFilesUnchanged() {
+		return slices.Clone(internal), move
+	}
 	if sysPaths, err := platform.ReadClipboardFiles(); err == nil {
 		clean := clipboardFilePaths(sysPaths)
 		if len(clean) > 0 && !sameClipboardPaths(clean, internal) {
@@ -542,6 +546,24 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 	taskID, ctx, finishTask := s.beginTransferTask(sources, destDir, move)
 	defer finishTask()
 
+	// 传输期间暂停受影响目录的监听静默刷新：大批量复制/移动会持续产生上万次目录写入事件，
+	// 若每秒全量 ReadDir + Lstat + 排序既与拷贝争抢目录锁/I/O，又会让列表反复重排抖动；
+	// 传输结束后释放持有并由最终一次静默刷新统一校准视图。
+	for _, d := range dirs {
+		s.holdWatchDir(d)
+	}
+	watchReleased := false
+	releaseWatch := func() {
+		if watchReleased {
+			return
+		}
+		watchReleased = true
+		for _, d := range dirs {
+			s.releaseWatchDir(d)
+		}
+	}
+	defer releaseWatch()
+
 	speedTracker := newTransferSpeedTracker()
 	created, err := fsops.CopyOrMoveWithProgress(ctx, sources, destDir, move, policy, func(prog fsops.TransferProgress) {
 		var speed float64
@@ -550,25 +572,28 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 		}
 		s.updateTransferTask(taskID, prog, speed)
 	})
+	releaseWatch()
 	finishTask()
 
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, err)
 			s.enqueueOpResult(opResult{
-				paneID:      destPaneID,
-				refreshDirs: dirs,
-				selectPaths: created,
-				toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastTransferCanceled), Desc: formatCountDesc(lang, sources)},
+				paneID:        destPaneID,
+				refreshDirs:   dirs,
+				refreshSilent: true,
+				selectPaths:   created,
+				toast:         &ToastNotice{Title: i18n.T(lang, i18n.ToastTransferCanceled), Desc: formatCountDesc(lang, sources)},
 			})
 			return
 		}
 		logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, err)
 		s.enqueueOpResult(opResult{
-			paneID:      destPaneID,
-			refreshDirs: dirs,
-			selectPaths: created,
-			toast:       &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: err.Error(), IsError: true},
+			paneID:        destPaneID,
+			refreshDirs:   dirs,
+			refreshSilent: true,
+			selectPaths:   created,
+			toast:         &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: err.Error(), IsError: true},
 		})
 		return
 	}
@@ -601,12 +626,13 @@ func (s *AppState) runTransferWork(destPaneID uint64, destDir string, sources []
 
 	logOpSummary(logKind, len(sources), len(created), srcDir, destDir, created, nil)
 	s.enqueueOpResult(opResult{
-		paneID:      destPaneID,
-		refreshDirs: dirs,
-		selectPaths: created,
-		clearClip:   clearClip,
-		movedRecent: movedPairs,
-		toast:       &ToastNotice{Title: outcomeTitle(lang, titleKey, formatCountDesc(lang, created))},
+		paneID:        destPaneID,
+		refreshDirs:   dirs,
+		refreshSilent: true,
+		selectPaths:   created,
+		clearClip:     clearClip,
+		movedRecent:   movedPairs,
+		toast:         &ToastNotice{Title: outcomeTitle(lang, titleKey, formatCountDesc(lang, created))},
 	})
 }
 
@@ -626,10 +652,20 @@ func (s *AppState) TrashPaths(paths []string) {
 	targets := slices.Clone(paths)
 	lang := s.Lang
 
+	refreshDirs := collectAffectedDirs(dir, targets)
+	for _, d := range refreshDirs {
+		s.holdWatchDir(d)
+	}
+
 	s.loadGroup.Add(1)
 	go func() {
 		defer s.loadGroup.Done()
 		defer applog.Recover("trash")
+		defer func() {
+			for _, d := range refreshDirs {
+				s.releaseWatchDir(d)
+			}
+		}()
 		var firstErr error
 		var trashed []string
 		done := 0
@@ -643,23 +679,24 @@ func (s *AppState) TrashPaths(paths []string) {
 			trashed = append(trashed, target)
 			done++
 		}
-		refreshDirs := collectAffectedDirs(dir, targets)
 		// 只记录一条概要：永久不可逆操作之外，移入回收站也保留可回看的历史。
 		logOpSummary(applog.KindTrash, len(targets), done, dir, "", targets, firstErr)
 		if firstErr != nil {
 			s.enqueueOpResult(opResult{
-				paneID:       paneID,
-				refreshDirs:  refreshDirs,
-				removeRecent: trashed,
-				toast:        &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: firstErr.Error(), IsError: true},
+				paneID:        paneID,
+				refreshDirs:   refreshDirs,
+				refreshSilent: true,
+				removeRecent:  trashed,
+				toast:         &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: firstErr.Error(), IsError: true},
 			})
 			return
 		}
 		s.enqueueOpResult(opResult{
-			paneID:       paneID,
-			refreshDirs:  refreshDirs,
-			removeRecent: trashed,
-			toast:        &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, targets))},
+			paneID:        paneID,
+			refreshDirs:   refreshDirs,
+			refreshSilent: true,
+			removeRecent:  trashed,
+			toast:         &ToastNotice{Title: outcomeTitle(lang, i18n.ToastMovedTrash, formatCountDesc(lang, targets))},
 		})
 	}()
 }

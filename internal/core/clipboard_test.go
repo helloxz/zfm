@@ -106,3 +106,61 @@ func TestCopyCutSyncSystemClipboardAndExternalPaste(t *testing.T) {
 		t.Fatalf("expected silent degrade without clipboard host, got %+v", toasts)
 	}
 }
+
+// TestPasteSkipsSystemClipboardReadWhenUnchanged 验证 O(1) 系统剪贴板未变更探针生效时，
+// 应用内直接粘贴不再调用 ReadClipboardFiles 反序列化与排序；外部改写后探针转 false 则自动回读系统剪贴板。
+func TestPasteSkipsSystemClipboardReadWhenUnchanged(t *testing.T) {
+	root := t.TempDir()
+	srcFile := filepath.Join(root, "local.txt")
+	extFile := filepath.Join(root, "external.txt")
+	dest := filepath.Join(root, "dest")
+	if err := os.WriteFile(srcFile, []byte("local"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(extFile, []byte("ext"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	readCalls := 0
+	unchanged := true
+	platform.SetClipboardFilesHandler(
+		func(paths []string) error { return nil },
+		func() ([]string, error) {
+			readCalls++
+			return []string{extFile}, nil
+		},
+	)
+	platform.SetClipboardFilesUnchangedProbe(func() bool { return unchanged })
+	defer platform.SetClipboardFilesHandler(nil, nil)
+
+	s := NewAppStateWithPath(root)
+	s.WaitAllAsync()
+
+	s.CopyPaths([]string{srcFile})
+	s.NavigateCurrent(dest)
+	s.WaitAllAsync()
+
+	// 系统剪贴板未变更：应直接复用应用内路径，零次调用 ReadClipboardFiles
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+	if readCalls != 0 {
+		t.Fatalf("expected 0 ReadClipboardFiles calls when unchanged, got %d", readCalls)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "local.txt")); err != nil {
+		t.Fatalf("expected local.txt pasted: %v", err)
+	}
+
+	// 模拟外部应用覆盖系统剪贴板：探针返回 false，粘贴应回读并采纳外部文件
+	unchanged = false
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+	if readCalls != 1 {
+		t.Fatalf("expected 1 ReadClipboardFiles call after external change, got %d", readCalls)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "external.txt")); err != nil {
+		t.Fatalf("expected external.txt pasted after change: %v", err)
+	}
+}

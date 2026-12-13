@@ -124,9 +124,9 @@ func (s *AppState) SetWindowActive(active bool) {
 	s.watchMu.Unlock()
 }
 
-// holdWatchDir 让指定目录在永久删除期间暂停监听驱动的静默刷新（引用计数）。
-// 大目录逐项 unlink 会持续产生目录 NOTE_WRITE，若每次都全量重扫既浪费 I/O，
-// 又会让列表在删除中途反复抖动；删除结束后由最终一次静默刷新统一校准。
+// holdWatchDir 让指定目录在批量文件操作（复制/移动/永久删除/移入回收站）期间暂停监听驱动的静默刷新（引用计数）。
+// 大目录逐项创建或 unlink 会持续产生目录 NOTE_WRITE，若每次都全量重扫既浪费 I/O，
+// 又会让列表在操作中途反复抖动；操作结束后由最终一次静默刷新统一校准。
 func (s *AppState) holdWatchDir(dir string) {
 	if dir == "" {
 		return
@@ -552,7 +552,8 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 		nextVisible, nextUnfiltered = fsops.FilterAndSortInto(nil, res.entries, wantShowHidden, p.SearchQuery, p.SortBy, p.SortAsc, wantFoldersFirst)
 	}
 
-	// 可视列表、过滤总数、直属子目录与错误态完全一致：静默更新底层 Entries（以防隐藏文件变动）并跳过 Version 递增与重绘
+	// 可视列表、过滤总数、直属子目录与错误态完全一致：静默更新底层 Entries（以防隐藏文件变动）并跳过 Version 递增与重绘；
+	// 若存在待定位目标（例如同名替换恰好大小与秒级修改时间相同），仍需消费 PendingSelect/Rename 确保高亮生效。
 	if p.ErrMsg == "" &&
 		!p.ErrIsPermission &&
 		p.UnfilteredCount == nextUnfiltered &&
@@ -560,6 +561,13 @@ func (s *AppState) commitSilentSnapshot(p *PaneState, res loadResult) bool {
 		visibleEntriesEqual(p.Visible, nextVisible) &&
 		subdirsEqual(p.Subdirs, res.subdirs) {
 		p.Entries = res.entries
+		if p.PendingSelectPath != "" || len(p.PendingSelectPaths) > 0 || p.PendingRenamePath != "" {
+			s.applyPendingFocus(p)
+			if len(p.SelectSyncPaths) > 0 || p.FocusRename {
+				p.Version++
+				return true
+			}
+		}
 		return false
 	}
 

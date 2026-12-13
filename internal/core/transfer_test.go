@@ -2,11 +2,13 @@ package core
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"zfm/internal/fsops"
+	"zfm/internal/platform"
 )
 
 func TestTransferTaskLifecycleAndCoalescing(t *testing.T) {
@@ -105,5 +107,52 @@ func TestAggregateTransferProgress(t *testing.T) {
 	}
 	if got := AggregateTransferProgress(prep); got != -1 {
 		t.Fatalf("preparing aggregate = %v, want -1", got)
+	}
+}
+
+// TestTransferHoldsWatchAndRefreshesSilently 验证复制结束后：
+// 1. 目标目录的监听持有计数已完整释放（不泄露 watchHolds）；
+// 2. 结束刷新走静默路径（不闪烁 Loading），并正确同步选中新落地条目。
+func TestTransferHoldsWatchAndRefreshesSilently(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	dstDir := filepath.Join(root, "dst")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcFile := filepath.Join(srcDir, "sample.txt")
+	if err := os.WriteFile(srcFile, []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(dstDir)
+	s.WaitAllAsync()
+	if err := s.StartDirWatch(); err != nil {
+		t.Fatalf("StartDirWatch: %v", err)
+	}
+	defer s.Close()
+
+	s.CopyPaths([]string{srcFile})
+	s.PasteIntoCurrent()
+	s.WaitAllAsync()
+
+	if s.watchDirHeld(platform.CleanPath(dstDir)) {
+		t.Fatalf("expected watch hold released for %s after transfer", dstDir)
+	}
+	p := s.ActivePane()
+	if p == nil {
+		t.Fatal("expected active pane")
+	}
+	if p.Loading {
+		t.Fatalf("expected silent refresh after transfer without Loading=true")
+	}
+	if len(p.Visible) != 1 || p.Visible[0].Name != "sample.txt" {
+		t.Fatalf("expected sample.txt visible after paste, got %+v", p.Visible)
+	}
+	if len(p.SelectSyncPaths) != 1 || filepath.Base(p.SelectSyncPaths[0]) != "sample.txt" {
+		t.Fatalf("expected pasted file queued for selection sync, got %+v", p.SelectSyncPaths)
 	}
 }
