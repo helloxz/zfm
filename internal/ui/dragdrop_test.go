@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -83,6 +84,9 @@ func moveModifierForTest() ui.Modifiers {
 }
 
 func dragBetween(tt *ui.Tester, x1, y1, x2, y2 float32, mods ui.Modifiers, midCheck func()) {
+	// 虚拟时钟不随 Frame 推进，连续两次同坐标 Press 会被 MyGo 计成双击；
+	// 每次独立拖拽前推进超过双击阈值（500ms），避免误触发条目双击打开。
+	tt.Advance(600 * time.Millisecond)
 	tt.Press(x1, y1)
 	tt.Frame()
 	tt.Move(x1+10, y1+6)
@@ -104,6 +108,13 @@ func dragBetween(tt *ui.Tester, x1, y1, x2, y2 float32, mods ui.Modifiers, midCh
 
 func TestDragDropCrossPaneMoveCopyAndConflict(t *testing.T) {
 	root, sub := makeSampleDir(t)
+
+	var openedPaths []string
+	platform.SetOpenDefaultHandler(func(path string) error {
+		openedPaths = append(openedPaths, path)
+		return nil
+	})
+	t.Cleanup(func() { platform.SetOpenDefaultHandler(noopOpenDefault) })
 
 	state := core.NewAppStateWithPath(root)
 	state.WaitAllAsync()
@@ -231,6 +242,10 @@ func TestDragDropCrossPaneMoveCopyAndConflict(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(sub, "architecture.png")); err != nil {
 		t.Fatalf("expected architecture.png moved into dest: %v", err)
+	}
+
+	if len(openedPaths) != 0 {
+		t.Fatalf("drag gestures must not open files with the system default app, got %v", openedPaths)
 	}
 }
 

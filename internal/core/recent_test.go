@@ -83,10 +83,7 @@ func TestRecentViewLoadSortIsolationAndActions(t *testing.T) {
 		}
 	}
 
-	// 注入打开处理器，不真正启动系统程序
-	platform.SetOpenDefaultHandler(func(string) error { return nil })
-	defer platform.SetOpenDefaultHandler(nil)
-
+	// OpenDefault 已由 TestMain 统一替换为空实现，不真正启动系统程序。
 	s := NewAppStateWithPath(root)
 	s.HomeDir = root
 	s.WaitAsync()

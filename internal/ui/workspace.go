@@ -595,12 +595,13 @@ func (v *AppView) renderStatusBar(c *ui.Context, pal *theme.Palette, tb *core.Ta
 		}
 	}
 
-	// 当前目录正好是卷根时才显示该卷容量：进入子目录后不显示，
-	// 避免用户误以为「可用 / 共」属于当前文件夹。与选中项互斥展示，
-	// 避免底栏同时塞入两段长文本；网络卷、回收站与容量未知时整段省略。
+	// 容量默认常驻左侧「位置与设备」，侧边栏展开时底栏不再重复同一组数字。
+	// 只有侧边栏收起时才在底栏兜底：仍限定当前目录正好是卷根且未选中条目，
+	// 进入子目录后不显示，避免误以为「可用 / 共」属于当前文件夹；
+	// 网络卷、回收站与容量未知时整段省略。
 	var capacityFree, capacityTotal uint64
 	capacityKnown := false
-	if pane != nil && selectedCount == 0 {
+	if pane != nil && v.sidebarCollapsed && selectedCount == 0 {
 		capacityFree, capacityTotal, capacityKnown = platform.VolumeCapacityAtRoot(pane.Path)
 	}
 

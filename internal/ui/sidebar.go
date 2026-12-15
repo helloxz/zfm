@@ -1,12 +1,14 @@
 package zfmui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"zfm/assets/icons"
 	"zfm/internal/core"
+	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
 )
@@ -22,6 +24,8 @@ const (
 	sidebarRowHeight  float32 = 28
 	sidebarRowGap     float32 = 4
 	sidebarMarkerSlot float32 = 12 // 分组箭头与收藏颜色圆点共用的右侧标记槽，保证两者中心线对齐
+	// sidebarCapacityIndent 让容量进度条与容量文字和卷名左对齐（图标 14 + 间距 8），不缩进到图标下方。
+	sidebarCapacityIndent float32 = 22
 	// 左侧底栏（废纸篓 + 设置）与右侧状态栏共用统一高度，确保底部操作项与状态栏文字保持同一水平基线。
 	statusHeight float32 = 36
 )
@@ -204,6 +208,68 @@ func renderSidebarGroupHeader(c *ui.Context, pal *theme.Palette, title, key stri
 	return header.Clicked()
 }
 
+// sidebarEntryCapacity 返回「位置与设备」条目可展示的容量信息。
+// 只有总容量已知的本地卷才展示；网络卷、光驱与未知容量保持单行，不占额外高度。
+// 可用空间异常大于总容量时钳制到总容量，避免进度条比例越界。
+func sidebarEntryCapacity(entry core.SidebarEntry) (usedRatio float64, free, total uint64, ok bool) {
+	if entry.Group != core.GroupLocations || entry.TotalBytes == 0 {
+		return 0, 0, 0, false
+	}
+	total = entry.TotalBytes
+	free = entry.FreeBytes
+	if free > total {
+		free = total
+	}
+	usedRatio = float64(total-free) / float64(total)
+	return usedRatio, free, total, true
+}
+
+// renderSidebarEntryContent 渲染条目的图标、名称与可选容量区。
+// 容量区缩进到卷名下方：一条表示已用比例的细进度条和「可用 X / 共 Y」文字。
+// 所有数值来自主线程的卷快照，渲染帧只做格式化与绘制，不访问磁盘。
+func renderSidebarEntryContent(c *ui.Context, pal *theme.Palette, lang i18n.Lang, entry core.SidebarEntry, iconColor, textColor ui.Color, active bool) {
+	ui.Column(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).MinWidth(0).Children(func() {
+			ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
+			t := ui.Text(c, entry.Label(lang)).
+				FontSize(13).
+				TextColor(textColor).
+				SingleLine().
+				Grow(1).
+				MinWidth(0)
+			if active {
+				t.FontWeight(500)
+			}
+		})
+
+		usedRatio, free, total, ok := sidebarEntryCapacity(entry)
+		if !ok {
+			return
+		}
+		ui.Column(c).
+			PaddingLeft(sidebarCapacityIndent).
+			PaddingTop(4).
+			Gap(4).
+			AlignItems(ui.Stretch).
+			MinWidth(0).
+			Children(func() {
+				ui.Progress(c.Key(entry.ID+"-capacity"), usedRatio).
+					FillWidth().
+					Height(4).
+					Radius(2).
+					TextColor(pal.Accent).
+					Background(pal.BorderStrong)
+				ui.Text(c, fmt.Sprintf(i18n.T(lang, i18n.SpaceLine),
+					fsops.FormatCapacity(free), fsops.FormatCapacity(total))).
+					FontSize(11).
+					TextColor(pal.TextMuted).
+					FontFeatures("tnum").
+					SingleLine().
+					MinWidth(0)
+			})
+	})
+}
+
 // renderSidebarSection 渲染系统生成的导航分组（快速访问 / 位置与设备）。
 // 标题行是折叠开关，折叠后只保留标题，条目不参与渲染（也不占用滚动高度）。
 func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title, headerKey string, collapsed bool, entries []core.SidebarEntry, onToggle func()) {
@@ -219,19 +285,23 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 		for _, entry := range entries {
 			entry := entry
 			active := v.state.SidebarSelected == entry.ID
+			_, _, _, hasCapacity := sidebarEntryCapacity(entry)
+
+			iconColor := pal.TextMuted
+			textColor := pal.TextSecondary
 
 			if !entry.Ejectable {
 				item := ui.ButtonBase(c.Key(entry.ID)).
-					Height(sidebarRowHeight).
-					Padding(0, 10).
-					Gap(8).
 					Radius(7).
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
 					Label(entry.Label(lang))
+				if hasCapacity {
+					item.Padding(6, 10)
+				} else {
+					item.Height(sidebarRowHeight).Padding(0, 10)
+				}
 
-				iconColor := pal.TextMuted
-				textColor := pal.TextSecondary
 				if active {
 					item.Background(pal.AccentSoft)
 					iconColor = pal.Accent
@@ -244,16 +314,7 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 				}
 
 				item.Children(func() {
-					ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
-					t := ui.Text(c, entry.Label(lang)).
-						FontSize(13).
-						TextColor(textColor).
-						SingleLine().
-						Grow(1).
-						MinWidth(0)
-					if active {
-						t.FontWeight(500)
-					}
+					renderSidebarEntryContent(c, pal, lang, entry, iconColor, textColor, active)
 				})
 
 				if item.Clicked() {
@@ -271,19 +332,20 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 
 			// 可弹出卷（如 macOS DMG 镜像/外置磁盘）：导航区与右侧常显 ⏏ 弹出按钮并列拆分，避免点击弹出时误触发进入该卷。
 			row := ui.Row(c.Key(entry.ID)).
-				Height(sidebarRowHeight).
 				Padding(0, 4, 0, 0).
 				Gap(2).
 				Radius(7).
-				AlignItems(ui.Center).
 				ContextMenu(func(m *ui.Menu) {
 					if m.Item(i18n.T(lang, i18n.EjectVolume)).Chosen() {
 						v.state.EjectVolume(entry.Path)
 					}
 				})
+			if hasCapacity {
+				row.AlignItems(ui.Start)
+			} else {
+				row.Height(sidebarRowHeight).AlignItems(ui.Center)
+			}
 
-			iconColor := pal.TextMuted
-			textColor := pal.TextSecondary
 			if active {
 				row.Background(pal.AccentSoft)
 				iconColor = pal.Accent
@@ -294,29 +356,22 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 			}
 
 			row.Children(func() {
-				navBtn := ui.ButtonBase(c.Key(entry.ID+"-nav")).
+				navBtn := ui.ButtonBase(c.Key(entry.ID + "-nav")).
 					Grow(1).
 					MinWidth(0).
-					Height(sidebarRowHeight).
-					Padding(0, 4, 0, 10).
-					Gap(8).
 					AlignItems(ui.Center).
 					Cursor(ui.CursorPointer).
 					Label(entry.Label(lang))
+				if hasCapacity {
+					navBtn.Padding(6, 10)
+				} else {
+					navBtn.Height(sidebarRowHeight).Padding(0, 10)
+				}
 				if !active && navBtn.Pressed() {
 					row.Background(pal.SurfaceActive)
 				}
 				navBtn.Children(func() {
-					ui.Icon(c, icons.Get(entry.Icon)).FontSize(14).TextColor(iconColor).Shrink(0)
-					t := ui.Text(c, entry.Label(lang)).
-						FontSize(13).
-						TextColor(textColor).
-						SingleLine().
-						Grow(1).
-						MinWidth(0)
-					if active {
-						t.FontWeight(500)
-					}
+					renderSidebarEntryContent(c, pal, lang, entry, iconColor, textColor, active)
 				})
 				if navBtn.Clicked() {
 					if navBtn.ClickModifiers()&ui.Cmd != 0 {
@@ -340,6 +395,10 @@ func (v *AppView) renderSidebarSection(c *ui.Context, pal *theme.Palette, title,
 					Cursor(ui.CursorPointer).
 					Label(ejectLabel).
 					Tooltip(i18n.T(lang, i18n.EjectVolume))
+				if hasCapacity {
+					// 容量行更高，弹出按钮只与标题行对齐，不随整块内容垂直居中。
+					ejectBtn.MarginTop(4)
+				}
 				ejectColor := pal.TextMuted
 				if ejectBtn.Pressed() {
 					ejectBtn.Background(pal.SurfaceActive)
