@@ -92,3 +92,49 @@ func TestRecentSidebarAndViewUI(t *testing.T) {
 		t.Fatal("VirtualRecentPath must reject drops")
 	}
 }
+
+// TestRecentRecordsArchiveSpacePreview 验证空格预览压缩包后，「最近打开」视图能看到该压缩包。
+func TestRecentRecordsArchiveSpacePreview(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "project.zip")
+	writeUITestZip(t, zipPath, map[string]string{"README.md": "# Project"})
+
+	state := core.NewAppStateWithPath(dir)
+	defer state.Close()
+	state.WaitAllAsync()
+	app := NewAppView(state, nil)
+	tt := ui.NewTester(app.View, 1000, 680)
+	tt.SetDark(true)
+	tt.Frame()
+
+	clickRow(t, tt, "project.zip")
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	state.WaitAllAsync()
+	tt.Frame()
+	if !state.ArchivePreview.Open {
+		t.Fatal("expected Space to open archive preview")
+	}
+	tt.Key(0, ui.KeySpace)
+	tt.Frame()
+	if state.ArchivePreview.Open {
+		t.Fatal("expected Space to close archive preview")
+	}
+
+	if state.RecentCount() != 1 || state.RecentSnapshot()[0].Path != zipPath {
+		t.Fatalf("expected archive preview recorded in recent, got %+v", state.RecentSnapshot())
+	}
+
+	// 点击侧边栏「最近打开」后能看到刚预览过的压缩包
+	if err := tt.Click(i18n.T(state.Lang, i18n.Recent)); err != nil {
+		t.Fatalf("click recent sidebar entry: %v", err)
+	}
+	state.WaitAllAsync()
+	tt.Frame()
+	if !state.ActivePane().IsRecent() {
+		t.Fatalf("expected active pane in recent view, got %q", state.ActivePane().Path)
+	}
+	if !tt.HasText("project.zip") {
+		t.Fatalf("expected previewed archive project.zip visible in recent view, texts=%v", tt.Texts())
+	}
+}

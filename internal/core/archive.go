@@ -205,6 +205,10 @@ func (s *AppState) applyArchiveInspectResult(res archiveInspectResult) {
 		}
 	}
 	sess.Version++
+	// 扫描成功才算真正打开压缩包，与文本编辑器“加载成功后才记录”保持一致：
+	// 损坏/无法读取而停在错误态的不污染「最近打开」；超预览上限与加密包仍算成功预览。
+	// RecordRecentFile 内部已过滤废纸篓与虚拟路径，并负责去重置顶与刷新最近打开视图。
+	s.RecordRecentFile(sess.ArchivePath)
 }
 
 // ArchiveNavigateDir 将预览弹窗切换到压缩包内指定相对目录（空字符串表示根目录）。

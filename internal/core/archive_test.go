@@ -119,6 +119,55 @@ func TestArchivePreviewSessionNavigateAndExtract(t *testing.T) {
 	}
 }
 
+// TestArchivePreviewRecordsRecentOnSuccessOnly 验证压缩包预览成功扫描后进入「最近打开」，
+// 损坏压缩包停留在读取失败态时不产生最近打开记录。
+func TestArchivePreviewRecordsRecentOnSuccessOnly(t *testing.T) {
+	dir := t.TempDir()
+	zipPath := filepath.Join(dir, "bundle.zip")
+	writeCoreTestZip(t, zipPath, map[string]string{"README.md": "hello"})
+	badPath := filepath.Join(dir, "broken.zip")
+	if err := os.WriteFile(badPath, []byte("not a zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewAppStateWithPath(dir)
+	defer s.Close()
+	s.WaitAllAsync()
+
+	pane := s.ActivePane()
+	entryByName := func(name string) fsops.Entry {
+		for _, e := range pane.Visible {
+			if e.Name == name {
+				return e
+			}
+		}
+		t.Fatalf("%s not found in pane", name)
+		return fsops.Entry{}
+	}
+
+	// 成功预览：扫描完成后记入最近打开
+	s.OpenArchivePreview(pane, entryByName("bundle.zip"))
+	s.WaitAllAsync()
+	if s.ArchivePreview.ErrMsg != "" {
+		t.Fatalf("unexpected preview error: %q", s.ArchivePreview.ErrMsg)
+	}
+	snap := s.RecentSnapshot()
+	if len(snap) != 1 || snap[0].Path != zipPath {
+		t.Fatalf("expected successful preview recorded in recent, got %+v", snap)
+	}
+	s.CloseArchivePreview()
+
+	// 损坏压缩包：读取失败不记录
+	s.OpenArchivePreview(pane, entryByName("broken.zip"))
+	s.WaitAllAsync()
+	if s.ArchivePreview.ErrMsg == "" {
+		t.Fatal("expected broken archive preview to fail")
+	}
+	if s.RecentCount() != 1 || s.RecentSnapshot()[0].Path != zipPath {
+		t.Fatalf("failed preview must not change recent list, got %+v", s.RecentSnapshot())
+	}
+}
+
 func TestArchivePreviewTooLargeStillAllowsExtract(t *testing.T) {
 	dir := t.TempDir()
 	zipPath := filepath.Join(dir, "large.zip")
