@@ -278,6 +278,13 @@ func (p *PaneState) IsVirtual() bool {
 	return platform.IsVirtualPath(p.Path)
 }
 
+// CanEditPath 返回当前面板是否允许手动编辑路径。
+// 废纸篓（含 macOS 的 ~/.Trash 与 Windows 虚拟回收站）和「最近打开」属于特殊/虚拟视图，
+// 没有对应的可编辑目录语义，也不提供子目录补全，因此不开放路径输入。
+func (p *PaneState) CanEditPath() bool {
+	return !p.IsTrash() && !p.IsVirtual()
+}
+
 // DisplayName 提取当前目录的末级展示名称，用于 Tab 标题展示。
 // 根路径（macOS "/"、Windows "C:\"）优先展示所在卷的友好名称（如 "Macintosh HD"、
 // "本地磁盘 (C:)"），避免多个盘符都退化成完全相同的 "/" 或 "\"。
@@ -1447,9 +1454,10 @@ func (s *AppState) OpenSidebarInNewTab(entry SidebarEntry) {
 }
 
 // StartEditPath 进入当前面板的路径编辑模式。
+// 废纸篓与「最近打开」等特殊/虚拟视图禁用路径编辑（Cmd/Ctrl+L 与面包屑尾部点击均由此统一拦截）。
 func (s *AppState) StartEditPath() {
 	p := s.ActivePane()
-	if p == nil {
+	if p == nil || !p.CanEditPath() {
 		return
 	}
 	p.EditingPath = true

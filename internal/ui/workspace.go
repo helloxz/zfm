@@ -284,7 +284,7 @@ func (v *AppView) renderPaneHeader(c *ui.Context, pal *theme.Palette, pane *core
 
 					verticalDivider(c, pal, 16)
 
-					if pane.EditingPath {
+					if pane.EditingPath && pane.CanEditPath() {
 						v.renderPathEditor(c, pal, pane, pv, slotIdx, true)
 					} else {
 						v.renderBreadcrumbs(c, pal, pane, slotIdx, true, isActive)

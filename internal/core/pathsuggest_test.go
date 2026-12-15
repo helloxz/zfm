@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"zfm/internal/platform"
 )
 
 func TestSplitPathInput(t *testing.T) {
@@ -143,4 +145,57 @@ func TestPathSuggestionsAsyncForOtherDir(t *testing.T) {
 	if len(p.Suggestions) != 2 || p.Suggestions[0] != "cur" || p.Suggestions[1] != "zz-cmd" {
 		t.Fatalf("expected cached [cur zz-cmd], got %+v", p.Suggestions)
 	}
+}
+
+// TestPathEditDisabledInRecentAndTrash 验证「最近打开」与废纸篓/回收站视图禁用路径编辑：
+// 不进入编辑态、不产生候选；普通目录不受影响。
+func TestPathEditDisabledInRecentAndTrash(t *testing.T) {
+	root := t.TempDir()
+	trashDir := filepath.Join(root, ".Trash")
+	if err := os.MkdirAll(trashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform.SetTrashDirHandler(func() string { return trashDir })
+	defer platform.SetTrashDirHandler(nil)
+
+	s := NewAppStateWithPath(root)
+	defer s.Close()
+	s.WaitAllAsync()
+	p := s.ActivePane()
+	if p == nil || !p.CanEditPath() {
+		t.Fatalf("expected normal directory editable, pane=%+v", p)
+	}
+
+	// 最近打开：禁用路径编辑
+	s.NavigateCurrent(platform.VirtualRecentPath)
+	s.WaitAllAsync()
+	if !p.IsRecent() || p.CanEditPath() {
+		t.Fatalf("expected recent view non-editable, path=%q", p.Path)
+	}
+	s.StartEditPath()
+	if p.EditingPath || p.PathInput != "" || p.FocusPathInput || len(p.Suggestions) != 0 {
+		t.Fatalf("expected StartEditPath no-op in recent view, editing=%v input=%q focus=%v sugg=%+v",
+			p.EditingPath, p.PathInput, p.FocusPathInput, p.Suggestions)
+	}
+
+	// 回收站：禁用路径编辑
+	s.OpenTrash()
+	s.WaitAllAsync()
+	if !p.IsTrash() || p.CanEditPath() {
+		t.Fatalf("expected trash view non-editable, path=%q", p.Path)
+	}
+	s.StartEditPath()
+	if p.EditingPath || p.PathInput != "" || p.FocusPathInput || len(p.Suggestions) != 0 {
+		t.Fatalf("expected StartEditPath no-op in trash view, editing=%v input=%q focus=%v sugg=%+v",
+			p.EditingPath, p.PathInput, p.FocusPathInput, p.Suggestions)
+	}
+
+	// 回到普通目录：路径编辑恢复正常
+	s.NavigateCurrent(root)
+	s.WaitAllAsync()
+	s.StartEditPath()
+	if !p.EditingPath || p.PathInput != root {
+		t.Fatalf("expected normal directory path editing restored, editing=%v input=%q", p.EditingPath, p.PathInput)
+	}
+	s.CancelEditPath()
 }

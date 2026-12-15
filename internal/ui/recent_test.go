@@ -93,6 +93,73 @@ func TestRecentSidebarAndViewUI(t *testing.T) {
 	}
 }
 
+// TestRecentAndTrashDisablePathInput 验证「最近打开」与废纸篓/回收站视图不提供路径输入：
+// Cmd/Ctrl+L 不进入编辑态、面包屑尾部不再有可点击的编辑热区；普通目录保持原行为。
+func TestRecentAndTrashDisablePathInput(t *testing.T) {
+	root := t.TempDir()
+	trashDir := filepath.Join(root, ".Trash")
+	if err := os.MkdirAll(trashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform.SetTrashDirHandler(func() string { return trashDir })
+	defer platform.SetTrashDirHandler(nil)
+
+	state := core.NewAppStateWithPath(root)
+	state.HomeDir = root
+	defer state.Close()
+	state.WaitAllAsync()
+
+	app := NewAppView(state, nil)
+	app.disableNativeDrag = true
+	tt := ui.NewTester(app.View, 1280, 800)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	editLabel := i18n.T(i18n.LangZH, i18n.EditPath)
+	placeholder := i18n.T(i18n.LangZH, i18n.PathPlaceholder)
+	assertPathInputDisabled := func(name string) {
+		t.Helper()
+		state.WaitAllAsync()
+		tt.Frame()
+		if _, ok := tt.Find(editLabel); ok {
+			t.Fatalf("%s: breadcrumb edit area must not be rendered, texts=%v", name, tt.Texts())
+		}
+		tt.Key(ui.Cmd, ui.KeyL)
+		tt.Frame()
+		if state.ActivePane().EditingPath {
+			t.Fatalf("%s: Cmd+L must not enter path editing", name)
+		}
+		if _, ok := tt.Find(placeholder); ok {
+			t.Fatalf("%s: path editor placeholder must not appear", name)
+		}
+	}
+
+	state.NavigateCurrent(platform.VirtualRecentPath)
+	if !state.ActivePane().IsRecent() {
+		t.Fatalf("expected recent view, got %q", state.ActivePane().Path)
+	}
+	assertPathInputDisabled("recent")
+
+	state.OpenTrash()
+	if !state.ActivePane().IsTrash() {
+		t.Fatalf("expected trash view, got %q", state.ActivePane().Path)
+	}
+	assertPathInputDisabled("trash")
+
+	// 普通目录仍保留路径编辑入口与 Cmd+L 快捷键
+	state.NavigateCurrent(root)
+	state.WaitAllAsync()
+	tt.Frame()
+	if _, ok := tt.Find(editLabel); !ok {
+		t.Fatalf("expected breadcrumb edit area in normal directory, texts=%v", tt.Texts())
+	}
+	tt.Key(ui.Cmd, ui.KeyL)
+	tt.Frame()
+	if !state.ActivePane().EditingPath {
+		t.Fatal("expected Cmd+L to enter path editing in normal directory")
+	}
+}
+
 // TestRecentRecordsArchiveSpacePreview 验证空格预览压缩包后，「最近打开」视图能看到该压缩包。
 func TestRecentRecordsArchiveSpacePreview(t *testing.T) {
 	dir := t.TempDir()

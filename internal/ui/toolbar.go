@@ -61,7 +61,7 @@ func (v *AppView) renderToolbar(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 
 				verticalDivider(c, pal, 16)
 
-				if pane.EditingPath {
+				if pane.EditingPath && pane.CanEditPath() {
 					v.renderPathEditor(c, pal, pane, pv, 0, false)
 				} else {
 					v.renderBreadcrumbs(c, pal, pane, 0, false, true)
@@ -504,20 +504,25 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 			})
 		}
 
-		// 面包屑末尾空白区域：直接点击即可进入手动路径编辑模式（无需独立编辑图标按钮，也可按 Cmd/Ctrl+L）
-		editArea := ui.ButtonBase(c.Key("edit-path-area")).
-			Grow(1).
-			MinWidth(20).
-			Height(rowH).
-			Radius(6).
-			Cursor(ui.CursorText).
-			Label(i18n.T(lang, i18n.EditPath)).
-			Tooltip(i18n.T(lang, i18n.EditPath))
-		if editArea.Hovered() {
-			editArea.Background(pal.SurfaceBg)
-		}
-		if editArea.Clicked() {
-			v.state.StartEditPathPane(slotIdx)
+		// 面包屑末尾空白区域：普通目录可直接点击进入手动路径编辑模式（无需独立编辑图标按钮，也可按 Cmd/Ctrl+L）；
+		// 废纸篓与「最近打开」等特殊/虚拟视图没有可编辑路径，仅保留不可交互的占位空白，避免误导性悬停提示与光标。
+		if pane.CanEditPath() {
+			editArea := ui.ButtonBase(c.Key("edit-path-area")).
+				Grow(1).
+				MinWidth(20).
+				Height(rowH).
+				Radius(6).
+				Cursor(ui.CursorText).
+				Label(i18n.T(lang, i18n.EditPath)).
+				Tooltip(i18n.T(lang, i18n.EditPath))
+			if editArea.Hovered() {
+				editArea.Background(pal.SurfaceBg)
+			}
+			if editArea.Clicked() {
+				v.state.StartEditPathPane(slotIdx)
+			}
+		} else {
+			ui.Box(c).Grow(1).MinWidth(20)
 		}
 	})
 }
