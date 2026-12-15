@@ -138,6 +138,16 @@ func TestRootVolumeLabel(t *testing.T) {
 	}
 }
 
+// TestSettingsQuickAccessLabel 校验设置中的快速访问入口分组标题在中英文下均已填写。
+func TestSettingsQuickAccessLabel(t *testing.T) {
+	if got := T(LangZH, SettingsQuickAccess); got != "快速访问入口" {
+		t.Fatalf("zh SettingsQuickAccess = %q", got)
+	}
+	if got := T(LangEN, SettingsQuickAccess); got != "Quick Access Items" {
+		t.Fatalf("en SettingsQuickAccess = %q", got)
+	}
+}
+
 // TestOneDriveLabel 校验 OneDrive 入口文案在中英文下均已填写。
 func TestOneDriveLabel(t *testing.T) {
 	if got := T(LangZH, OneDrive); got != "OneDrive" {

@@ -42,9 +42,10 @@ func TestSettingsFinderTakeOverFlow(t *testing.T) {
 		t.Fatalf("expected takeover row, got %v", tt.Texts())
 	}
 
-	// 首次开启需二次确认：展开确认区后点击确认按钮
+	// 首次开启需二次确认：展开确认区后点击确认按钮（系统集成分区在快速访问入口列表下方，先滚动到底部）
 	v.takeOverConfirm = true
 	tt.Frame()
+	scrollSettingsToBottom(v, tt)
 	saveSnapshot(t, tt, "settings_finder_takeover_confirm_zh.png")
 	if err := tt.Click(i18n.T(i18n.LangZH, i18n.TakeOverEnable)); err != nil {
 		t.Fatalf("click takeover confirm: %v", err)

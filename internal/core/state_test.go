@@ -731,6 +731,137 @@ func TestOneDriveQuickAccessEntries(t *testing.T) {
 	}
 }
 
+// TestQuickAccessVisibilityOptions 验证快速访问入口开关的完整状态机：
+// 选项由平台实际探测到的入口生成（OneDrive 多账户合并、未知 ID 忽略）；
+// 隐藏/显示只重建可见列表与高亮并通过偏好回调落盘；全部隐藏后保持选项供重新开启。
+func TestQuickAccessVisibilityOptions(t *testing.T) {
+	root := t.TempDir()
+	primary := filepath.Join(root, "OneDrive")
+	business := filepath.Join(root, "OneDrive - 公司")
+	desktop := filepath.Join(root, "Desktop")
+	pictures := filepath.Join(root, "Pictures")
+	for _, dir := range []string{primary, business, desktop, pictures} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	platform.SetKnownFoldersHandler(func() []platform.KnownFolder {
+		return []platform.KnownFolder{
+			{ID: platform.KnownFolderDesktop, Path: desktop},
+			{ID: platform.KnownFolderPictures, Path: pictures},
+		}
+	})
+	defer platform.SetKnownFoldersHandler(nil)
+	platform.SetOneDriveRootsHandler(func() []platform.OneDriveRoot {
+		return []platform.OneDriveRoot{{Path: primary}, {Path: business}}
+	})
+	defer platform.SetOneDriveRootsHandler(nil)
+
+	s := NewAppStateWithPath(root)
+	prefs := 0
+	s.SetOnPrefsChange(func() { prefs++ })
+
+	options := s.QuickAccessOptions()
+	wantIDs := []string{"recent", "home", "onedrive", "desktop", "pictures"}
+	if len(options) != len(wantIDs) {
+		t.Fatalf("QuickAccessOptions = %+v, want IDs %v", options, wantIDs)
+	}
+	for i, wantID := range wantIDs {
+		if options[i].ID != wantID || !options[i].Visible {
+			t.Fatalf("option[%d] = %+v, want ID %q visible", i, options[i], wantID)
+		}
+	}
+	if options[2].Label(i18n.LangZH) != "OneDrive" || options[2].Icon != icons.Cloud {
+		t.Fatalf("unexpected OneDrive option: %+v", options[2])
+	}
+
+	// 关闭 OneDrive 开关：隐藏全部关联账户入口，并触发一次偏好落盘回调。
+	if !s.SetQuickAccessVisible("onedrive", false) {
+		t.Fatal("expected hiding onedrive option to succeed")
+	}
+	if prefs != 1 {
+		t.Fatalf("prefs callbacks = %d, want 1", prefs)
+	}
+	for _, e := range s.QuickAccess {
+		if e.ID == "onedrive:"+bookmarkPathKey(primary) || e.ID == "onedrive:"+bookmarkPathKey(business) {
+			t.Fatalf("hidden OneDrive entry still visible: %+v", e)
+		}
+	}
+	// 重复设置同一状态应为 no-op，不重复通知落盘。
+	if s.SetQuickAccessVisible("onedrive", false) || prefs != 1 {
+		t.Fatalf("duplicate hide should be a no-op, prefs=%d", prefs)
+	}
+
+	// 关闭图片入口：当前正位于图片目录时高亮清除；隐藏后仍视为系统快速访问路径，不允许重复收藏。
+	s.NavigateCurrent(pictures)
+	s.WaitAsync()
+	if !s.SetQuickAccessVisible("pictures", false) {
+		t.Fatal("expected hiding pictures option to succeed")
+	}
+	if s.SidebarSelected != "" {
+		t.Fatalf("hidden entry should not keep sidebar highlight, got %q", s.SidebarSelected)
+	}
+	if !s.IsQuickAccessPath(pictures) {
+		t.Fatal("hidden system entry should remain a quick access path")
+	}
+	if _, err := s.addBookmark(pictures); !errors.Is(err, ErrBookmarkQuickAccess) {
+		t.Fatalf("addBookmark(hidden quick access) = %v, want ErrBookmarkQuickAccess", err)
+	}
+	if got := s.QuickAccessHiddenIDs(); len(got) != 2 || got[0] != "onedrive" || got[1] != "pictures" {
+		t.Fatalf("QuickAccessHiddenIDs = %v, want [onedrive pictures]", got)
+	}
+
+	// 未知选项 ID 不允许切换；显式应用隐藏集合应保留未知 ID（兼容账户暂时离线）。
+	if s.SetQuickAccessVisible("does-not-exist", false) {
+		t.Fatal("unknown option ID must be ignored")
+	}
+	s.ApplyQuickAccessHidden([]string{" pictures ", "onedrive", "", "future-option"})
+	if got := s.QuickAccessHiddenIDs(); len(got) != 3 || got[0] != "future-option" || got[1] != "onedrive" || got[2] != "pictures" {
+		t.Fatalf("ApplyQuickAccessHidden IDs = %v", got)
+	}
+
+	// 全部隐藏后 QuickAccess 为空但选项目录仍完整，可逐个重新开启。
+	for _, opt := range s.QuickAccessOptions() {
+		s.SetQuickAccessVisible(opt.ID, false)
+	}
+	if len(s.QuickAccess) != 0 {
+		t.Fatalf("expected no visible quick access entries, got %+v", s.QuickAccess)
+	}
+	s.ApplyQuickAccessHidden(nil)
+	// 完整目录：最近打开 + 主目录 + 2 个 OneDrive 账户 + 桌面 + 图片，共 6 条。
+	if len(s.QuickAccess) != 6 {
+		t.Fatalf("ApplyQuickAccessHidden(nil) should restore all 6 entries, got %+v", s.QuickAccess)
+	}
+}
+
+// TestQuickAccessOptionsReflectPlatformEntries 验证设置选项严格跟随平台实际探测结果：
+// 没有 OneDrive 时不出现 onedrive 选项，未探测到的已知文件夹也不出现。
+func TestQuickAccessOptionsReflectPlatformEntries(t *testing.T) {
+	root := t.TempDir()
+	downloads := filepath.Join(root, "Downloads")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	platform.SetKnownFoldersHandler(func() []platform.KnownFolder {
+		return []platform.KnownFolder{{ID: platform.KnownFolderDownloads, Path: downloads}}
+	})
+	defer platform.SetKnownFoldersHandler(nil)
+	platform.SetOneDriveRootsHandler(func() []platform.OneDriveRoot { return nil })
+	defer platform.SetOneDriveRootsHandler(nil)
+
+	s := NewAppStateWithPath(root)
+	options := s.QuickAccessOptions()
+	wantIDs := []string{"recent", "home", "downloads"}
+	if len(options) != len(wantIDs) {
+		t.Fatalf("QuickAccessOptions = %+v, want IDs %v", options, wantIDs)
+	}
+	for i, id := range wantIDs {
+		if options[i].ID != id {
+			t.Fatalf("option[%d].ID = %q, want %q", i, options[i].ID, id)
+		}
+	}
+}
+
 func TestSplitPaneLifecycleFocusAndTransfer(t *testing.T) {
 	root := t.TempDir()
 	subA := filepath.Join(root, "alpha")

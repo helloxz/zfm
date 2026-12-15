@@ -75,6 +75,36 @@ var knownFolderQuickAccessList = [...]knownFolderQuickAccess{
 	{platform.KnownFolderMovies, i18n.Movies, icons.Film},
 }
 
+// oneDriveQuickAccessOptionID 是 Windows 多账户 OneDrive 入口在设置面板中的合并开关 ID。
+const oneDriveQuickAccessOptionID = "onedrive"
+
+// QuickAccessOption 描述设置面板中一个可开关的快速访问入口选项。
+// ID 使用稳定标识（recent / home / onedrive / desktop / ...），不随语言或平台展示文案变化。
+type QuickAccessOption struct {
+	ID          string
+	LabelKey    i18n.Key
+	CustomLabel string
+	Icon        icons.Name
+	Visible     bool
+}
+
+// Label 返回当前语言下的选项名称：自定义名称优先，其次为内置本地化文案。
+func (o QuickAccessOption) Label(lang i18n.Lang) string {
+	if o.CustomLabel != "" {
+		return o.CustomLabel
+	}
+	return i18n.T(lang, o.LabelKey)
+}
+
+// quickAccessOptionID 把快速访问条目 ID 映射到设置开关 ID：
+// 多个 OneDrive 同步根（onedrive:<path>）合并为同一个 onedrive 选项。
+func quickAccessOptionID(entryID string) string {
+	if strings.HasPrefix(entryID, oneDriveQuickAccessOptionID+":") {
+		return oneDriveQuickAccessOptionID
+	}
+	return entryID
+}
+
 // oneDriveQuickAccessEntries 依据平台探测到的 OneDrive 本地同步根构建快速访问入口：
 // Windows 上支持多个已登录账户，每个同步根一条；同步根目录名为默认的 OneDrive 时使用内置文案，
 // 否则直接使用文件夹名作为展示名（如商业版「OneDrive - 公司」）。
@@ -113,10 +143,12 @@ func oneDriveQuickAccessEntries() []SidebarEntry {
 	return entries
 }
 
-// defaultQuickAccess 依据平台真实探测到的「已知文件夹」与 OneDrive 同步根构建快速访问：
+// defaultQuickAccess 依据平台真实探测到的「已知文件夹」与 OneDrive 同步根构建快速访问完整目录：
 // 「最近打开」置顶第一位，主目录紧随其后，OneDrive 入口次之，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
 // 平台层返回的路径已兼容 macOS 目录名、Windows 已知文件夹重定向与 OneDrive 场景。
-// 该分组由系统探测与内置虚拟视图驱动、用户不可增删；用户自己挑选的目录属于「个人收藏」（Bookmarks）。
+// 返回的完整目录（含设置中被隐藏的入口）会缓存到 AppState.quickAccessCatalog，
+// 供设置面板展示平台实际可选项并在开关切换后重建可见列表。
+// 该分组由系统探测与内置虚拟视图驱动，不提供用户新增自定义入口；用户自己挑选的目录属于「个人收藏」（Bookmarks）。
 func defaultQuickAccess(home string) []SidebarEntry {
 	folders := platform.KnownFolders()
 	entries := make([]SidebarEntry, 0, 2+len(folders))
@@ -478,6 +510,8 @@ type AppState struct {
 	// 侧边栏导航项与选中状态
 	QuickAccess          []SidebarEntry
 	Bookmarks            []Bookmark
+	quickAccessCatalog   []SidebarEntry // 启动时探测到的全部系统快速访问入口（含被隐藏项）
+	quickAccessHidden    map[string]bool // 用户在设置中隐藏的快速访问选项 ID（按稳定选项 ID 持久化）
 	QuickAccessCollapsed bool
 	BookmarksCollapsed   bool
 	LocationsCollapsed   bool
@@ -663,7 +697,8 @@ func NewAppStateWithPath(initialPath string) *AppState {
 		watchPolicy:    defaultWatchPolicy(),
 	}
 
-	s.QuickAccess = defaultQuickAccess(home)
+	s.quickAccessCatalog = defaultQuickAccess(home)
+	s.rebuildQuickAccess()
 
 	s.RefreshVolumes()
 	s.RefreshOpenInTargetsAsync()
@@ -1655,6 +1690,123 @@ func (s *AppState) SetSidebarWidth(w float32) {
 	}
 	s.SidebarWidth = w
 	s.notifyPrefsChange()
+}
+
+// rebuildQuickAccess 依据完整系统入口目录与当前隐藏集合重建侧边栏可见的 QuickAccess 列表。
+// 仅在启动、加载设置或用户切换开关时调用，渲染帧直接消费结果，不做过滤计算。
+func (s *AppState) rebuildQuickAccess() {
+	visible := make([]SidebarEntry, 0, len(s.quickAccessCatalog))
+	for _, e := range s.quickAccessCatalog {
+		if s.quickAccessHidden[quickAccessOptionID(e.ID)] {
+			continue
+		}
+		visible = append(visible, e)
+	}
+	if len(visible) == 0 {
+		s.QuickAccess = nil
+		return
+	}
+	s.QuickAccess = visible
+}
+
+// QuickAccessOptions 返回设置面板可展示的快速访问入口选项（按侧边栏顺序，平台实际探测到的项，
+// 多账户 OneDrive 合并为单个 onedrive 选项）。数据来自启动时缓存目录，渲染帧零 I/O。
+func (s *AppState) QuickAccessOptions() []QuickAccessOption {
+	if len(s.quickAccessCatalog) == 0 {
+		return nil
+	}
+	options := make([]QuickAccessOption, 0, len(s.quickAccessCatalog))
+	seen := make(map[string]struct{}, len(s.quickAccessCatalog))
+	for _, e := range s.quickAccessCatalog {
+		id := quickAccessOptionID(e.ID)
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		labelKey, customLabel, icon := e.LabelKey, e.CustomLabel, e.Icon
+		if id == oneDriveQuickAccessOptionID {
+			labelKey = i18n.OneDrive
+			customLabel = ""
+			icon = icons.Cloud
+		}
+		options = append(options, QuickAccessOption{
+			ID:          id,
+			LabelKey:    labelKey,
+			CustomLabel: customLabel,
+			Icon:        icon,
+			Visible:     !s.quickAccessHidden[id],
+		})
+	}
+	return options
+}
+
+// hasQuickAccessOption 判断选项 ID 是否对应当前平台实际探测到的快速访问入口。
+func (s *AppState) hasQuickAccessOption(id string) bool {
+	for _, e := range s.quickAccessCatalog {
+		if quickAccessOptionID(e.ID) == id {
+			return true
+		}
+	}
+	return false
+}
+
+// SetQuickAccessVisible 在设置中显示或隐藏某个快速访问入口：
+// 仅内存重建可见列表与侧边栏高亮，并通过既有偏好回调异步落盘；不重新探测平台目录。
+func (s *AppState) SetQuickAccessVisible(id string, visible bool) bool {
+	if !s.hasQuickAccessOption(id) {
+		return false
+	}
+	wasHidden := s.quickAccessHidden[id]
+	if visible == !wasHidden {
+		return false
+	}
+	if visible {
+		delete(s.quickAccessHidden, id)
+		if len(s.quickAccessHidden) == 0 {
+			s.quickAccessHidden = nil
+		}
+	} else {
+		if s.quickAccessHidden == nil {
+			s.quickAccessHidden = make(map[string]bool)
+		}
+		s.quickAccessHidden[id] = true
+	}
+	s.rebuildQuickAccess()
+	s.syncSidebarHighlight()
+	s.notifyPrefsChange()
+	return true
+}
+
+// ApplyQuickAccessHidden 在启动加载设置时应用隐藏选项集合（保持未知 ID，避免账户暂时离线时丢失偏好）。
+// 仅重建内存列表与高亮，不触发偏好落盘回调。
+func (s *AppState) ApplyQuickAccessHidden(ids []string) {
+	var hidden map[string]bool
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if hidden == nil {
+			hidden = make(map[string]bool, len(ids))
+		}
+		hidden[id] = true
+	}
+	s.quickAccessHidden = hidden
+	s.rebuildQuickAccess()
+	s.syncSidebarHighlight()
+}
+
+// QuickAccessHiddenIDs 返回按字典序排序的隐藏选项 ID 列表，供 settings.json 稳定落盘。
+func (s *AppState) QuickAccessHiddenIDs() []string {
+	if len(s.quickAccessHidden) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(s.quickAccessHidden))
+	for id := range s.quickAccessHidden {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // SetQuickAccessCollapsed 记忆「快速访问」分组的折叠状态，并触发全局偏好异步落盘。

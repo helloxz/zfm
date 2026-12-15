@@ -46,6 +46,9 @@ type Settings struct {
 	BookmarksCollapsed bool `json:"bookmarks_collapsed"`
 	// QuickAccessCollapsed 记忆侧边栏「快速访问」分组的折叠状态（默认展开）。
 	QuickAccessCollapsed bool `json:"quick_access_collapsed"`
+	// QuickAccessHidden 是用户在设置中隐藏的快速访问入口选项 ID 列表（如 recent/home/onedrive/desktop…），
+	// 缺省为空表示全部显示；只保存稳定 ID，不受界面语言或平台展示名影响。
+	QuickAccessHidden []string `json:"quick_access_hidden,omitempty"`
 	// LocationsCollapsed 记忆侧边栏「位置与设备」分组的折叠状态（默认展开）。
 	LocationsCollapsed bool `json:"locations_collapsed"`
 	// SidebarWidth 是左侧边栏的用户拖拽宽度（DIP），越界值加载时统一钳制。
@@ -336,6 +339,7 @@ func Apply(s *core.AppState, p Settings) {
 	s.AnonymousStats = p.AnonymousStats
 	s.BookmarksCollapsed = p.BookmarksCollapsed
 	s.QuickAccessCollapsed = p.QuickAccessCollapsed
+	s.ApplyQuickAccessHidden(p.QuickAccessHidden)
 	s.LocationsCollapsed = p.LocationsCollapsed
 	s.SidebarWidth = core.ClampSidebarWidth(p.SidebarWidth)
 	s.SetAudioVolume(p.AudioVolume)
@@ -387,6 +391,7 @@ func Snapshot(s *core.AppState) Settings {
 	p.AnonymousStats = s.AnonymousStats
 	p.BookmarksCollapsed = s.BookmarksCollapsed
 	p.QuickAccessCollapsed = s.QuickAccessCollapsed
+	p.QuickAccessHidden = s.QuickAccessHiddenIDs()
 	p.LocationsCollapsed = s.LocationsCollapsed
 	p.SidebarWidth = core.ClampSidebarWidth(s.SidebarWidth)
 	p.AudioVolume = s.AudioVolumePreference()

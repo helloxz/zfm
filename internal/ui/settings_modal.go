@@ -4,8 +4,17 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"zfm/assets/icons"
+	"zfm/internal/core"
 	"zfm/internal/i18n"
 	"zfm/internal/theme"
+)
+
+const (
+	// settingsModalWidth 与 settingsModalBodyMaxHeight 构成设置弹窗的固定宽度与内容区最大高度；
+	// 内容超出时仅内容区纵向滚动，保证最小窗口 1120×720 下弹窗完整可见。
+	settingsModalWidth           float32 = 420
+	settingsModalBodyMaxHeight   float32 = 520
+	settingsQuickAccessRowHeight float32 = 30
 )
 
 // renderSettingsModal 渲染居中的轻量设置弹窗，统一承载外观主题与界面语言等全局偏好。
@@ -13,13 +22,24 @@ import (
 func (v *AppView) renderSettingsModal(c *ui.Context, pal *theme.Palette) {
 	lang := v.state.Lang
 
+	// 每次重新打开设置弹窗时回到顶部并将「快速访问入口」恢复为默认折叠，避免继承上次的滚动位置与展开态。
+	if v.state.SettingsOpen {
+		if !v.settingsWasOpen {
+			v.settingsWasOpen = true
+			v.settingsScroll = ui.ScrollState{}
+			v.quickAccessSettingsCollapsed = true
+		}
+	} else {
+		v.settingsWasOpen = false
+	}
+
 	ui.Modal(c, &v.state.SettingsOpen, func() {
 		ui.Column(c).
-			Width(420).
+			Width(settingsModalWidth).
 			Gap(16).
 			AlignItems(ui.Stretch).
 			Children(func() {
-				// 弹窗标题栏
+				// 弹窗标题栏固定不随内容滚动
 				ui.Row(c).
 					Padding(0, 0, 12, 0).
 					AlignItems(ui.Center).
@@ -41,58 +61,68 @@ func (v *AppView) renderSettingsModal(c *ui.Context, pal *theme.Palette) {
 						}
 					})
 
-				// 设置内容区
-				ui.Column(c).Gap(16).AlignItems(ui.Stretch).Children(func() {
-					// 1. 外观主题（跟随系统 / 亮色 / 暗色）
-					ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-						ui.Text(c, i18n.T(lang, i18n.SettingsAppearance)).
-							FontSize(12).
-							FontWeight(500).
-							TextColor(pal.TextSecondary)
+				// 设置内容区：最大高度内统一纵向滚动，滚动条按 MyGo 默认行为在悬停/滚动时显示，避免常显挤占布局。
+				ui.Scroll(c.Key("settings-scroll")).
+					FillWidth().
+					MaxHeight(settingsModalBodyMaxHeight).
+					TrackScroll(&v.settingsScroll).
+					Children(func() {
+						// 右侧留出窄滚动条槽位，避免滚动条覆盖开关。
+						ui.Column(c).FillWidth().Padding(0, 6, 0, 0).Gap(16).AlignItems(ui.Stretch).Children(func() {
+							// 1. 外观主题（跟随系统 / 亮色 / 暗色）
+							ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+								ui.Text(c, i18n.T(lang, i18n.SettingsAppearance)).
+									FontSize(12).
+									FontWeight(500).
+									TextColor(pal.TextSecondary)
 
-						ui.Row(c).
-							Padding(3).
-							Gap(3).
-							Radius(8).
-							Background(pal.SurfaceBg).
-							Border(1, pal.Border).
-							Children(func() {
-								v.renderThemeOption(c, pal, theme.ModeSystem, icons.Globe, i18n.T(lang, i18n.ThemeSystem))
-								v.renderThemeOption(c, pal, theme.ModeLight, icons.Sun, i18n.T(lang, i18n.ThemeLight))
-								v.renderThemeOption(c, pal, theme.ModeDark, icons.Moon, i18n.T(lang, i18n.ThemeDark))
+								ui.Row(c).
+									Padding(3).
+									Gap(3).
+									Radius(8).
+									Background(pal.SurfaceBg).
+									Border(1, pal.Border).
+									Children(func() {
+										v.renderThemeOption(c, pal, theme.ModeSystem, icons.Globe, i18n.T(lang, i18n.ThemeSystem))
+										v.renderThemeOption(c, pal, theme.ModeLight, icons.Sun, i18n.T(lang, i18n.ThemeLight))
+										v.renderThemeOption(c, pal, theme.ModeDark, icons.Moon, i18n.T(lang, i18n.ThemeDark))
+									})
 							})
-					})
 
-					// 2. 界面语言（简体中文 / English）
-					ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-						ui.Text(c, i18n.T(lang, i18n.SettingsLanguage)).
-							FontSize(12).
-							FontWeight(500).
-							TextColor(pal.TextSecondary)
+							// 2. 界面语言（简体中文 / English）
+							ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+								ui.Text(c, i18n.T(lang, i18n.SettingsLanguage)).
+									FontSize(12).
+									FontWeight(500).
+									TextColor(pal.TextSecondary)
 
-						ui.Row(c).
-							Padding(3).
-							Gap(3).
-							Radius(8).
-							Background(pal.SurfaceBg).
-							Border(1, pal.Border).
-							Children(func() {
-								v.renderLangOption(c, pal, i18n.LangZH, i18n.T(lang, i18n.LangZHName))
-								v.renderLangOption(c, pal, i18n.LangEN, i18n.T(lang, i18n.LangENName))
+								ui.Row(c).
+									Padding(3).
+									Gap(3).
+									Radius(8).
+									Background(pal.SurfaceBg).
+									Border(1, pal.Border).
+									Children(func() {
+										v.renderLangOption(c, pal, i18n.LangZH, i18n.T(lang, i18n.LangZHName))
+										v.renderLangOption(c, pal, i18n.LangEN, i18n.T(lang, i18n.LangENName))
+									})
 							})
+
+							// 3. 启动：恢复上次打开的标签页（默认关闭，按需开启）
+							v.renderStartupSection(c, pal, lang)
+
+							// 4. 快速访问入口显示/隐藏（可折叠，默认折叠）
+							v.renderQuickAccessSettingsSection(c, pal, lang)
+
+							// 5. 系统集成：接管访达打开（仅在 macOS 运行于 .app 包内时提供）
+							if v.state.FinderTakeOverSupported {
+								v.renderFinderTakeOverSection(c, pal, lang)
+							}
+
+							// 6. 隐私：匿名使用统计（默认开启，关闭后立即停止上报）
+							v.renderAnonymousStatsSection(c, pal, lang)
+						})
 					})
-
-					// 3. 启动：恢复上次打开的标签页（默认关闭，按需开启）
-					v.renderStartupSection(c, pal, lang)
-
-					// 4. 系统集成：接管访达打开（仅在 macOS 运行于 .app 包内时提供）
-					if v.state.FinderTakeOverSupported {
-						v.renderFinderTakeOverSection(c, pal, lang)
-					}
-
-					// 5. 隐私：匿名使用统计（默认开启，关闭后立即停止上报）
-					v.renderAnonymousStatsSection(c, pal, lang)
-				})
 			})
 	})
 }
@@ -237,6 +267,85 @@ func (v *AppView) renderStartupSection(c *ui.Context, pal *theme.Palette, lang i
 	})
 }
 
+// renderQuickAccessSettingsSection 渲染可折叠的「快速访问入口」设置分组：
+// 列出当前平台实际探测到的快速访问项（OneDrive 多账户合并为一条），每行可按需开启/关闭。
+func (v *AppView) renderQuickAccessSettingsSection(c *ui.Context, pal *theme.Palette, lang i18n.Lang) {
+	options := v.state.QuickAccessOptions()
+	if len(options) == 0 {
+		return
+	}
+	title := i18n.T(lang, i18n.SettingsQuickAccess)
+	ui.Column(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+		header := ui.ButtonBase(c.Key("quick-access-settings-toggle")).
+			FillWidth().
+			Height(24).
+			Gap(6).
+			AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).
+			Label(title)
+		chevron := icons.ChevronDown
+		if v.quickAccessSettingsCollapsed {
+			chevron = icons.ChevronRight
+		}
+		header.Children(func() {
+			titleColor := pal.TextSecondary
+			if header.Hovered() {
+				titleColor = pal.TextPrimary
+			}
+			ui.Text(c, title).
+				FontSize(12).
+				FontWeight(500).
+				TextColor(titleColor).
+				SingleLine().
+				Grow(1)
+			ui.Icon(c, icons.Get(chevron)).FontSize(11).TextColor(pal.TextMuted).Shrink(0)
+		})
+		if header.Clicked() {
+			v.quickAccessSettingsCollapsed = !v.quickAccessSettingsCollapsed
+		}
+		if v.quickAccessSettingsCollapsed {
+			return
+		}
+
+		ui.Column(c).
+			Padding(6, 10).
+			Gap(2).
+			Radius(8).
+			Background(pal.SurfaceBg).
+			Border(1, pal.Border).
+			Children(func() {
+				for _, option := range options {
+					v.renderQuickAccessOptionRow(c, pal, lang, option)
+				}
+			})
+	})
+}
+
+// renderQuickAccessOptionRow 渲染单条快速访问入口开关：图标 + 单行名称（过长省略）+ 胶囊开关。
+func (v *AppView) renderQuickAccessOptionRow(c *ui.Context, pal *theme.Palette, lang i18n.Lang, option core.QuickAccessOption) {
+	label := option.Label(lang)
+	ui.Row(c).
+		Height(settingsQuickAccessRowHeight).
+		Gap(8).
+		AlignItems(ui.Center).
+		MinWidth(0).
+		Children(func() {
+			ui.Icon(c, icons.Get(option.Icon)).
+				FontSize(14).
+				TextColor(pal.TextSecondary).
+				Shrink(0)
+			ui.Text(c, label).
+				FontSize(12).
+				TextColor(pal.TextPrimary).
+				SingleLine().
+				Grow(1).
+				MinWidth(0)
+			if v.renderSettingsSwitch(c, pal, "quick-access-switch-"+option.ID, label, option.Visible) {
+				v.state.SetQuickAccessVisible(option.ID, !option.Visible)
+			}
+		})
+}
+
 // renderFinderTakeOverSection 渲染「系统集成 → 接管访达打开」开关。
 // 仅在 macOS 运行于 .app 包内时出现（LaunchServices 才能登记本应用为文件夹处理器）。
 func (v *AppView) renderFinderTakeOverSection(c *ui.Context, pal *theme.Palette, lang i18n.Lang) {
@@ -332,6 +441,7 @@ func (v *AppView) renderSettingsSwitch(c *ui.Context, pal *theme.Palette, key, l
 		Radius(10).
 		Padding(2).
 		AlignItems(ui.Center).
+		Shrink(0).
 		Cursor(ui.CursorPointer).
 		Label(label)
 

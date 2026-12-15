@@ -1,6 +1,7 @@
 package zfmui
 
 import (
+	"math"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -33,6 +34,8 @@ func TestSettingsAnonymousStatsToggle(t *testing.T) {
 	}
 	saveSnapshot(t, tt, "settings_privacy.png")
 
+	// 设置内容区可滚动，隐私分区位于快速访问入口列表下方，先滚动到底部再点击开关。
+	scrollSettingsToBottom(v, tt)
 	// 开关文案与行标题相同，取最靠右的那个可访问节点（开关位于行尾）。
 	clickRightmostNamed(t, tt, label)
 	if state.AnonymousStats {
@@ -85,6 +88,12 @@ func TestSettingsRestoreTabsToggle(t *testing.T) {
 	if state.RestoreTabs {
 		t.Fatal("clicking the switch again should turn restore tabs off")
 	}
+}
+
+// scrollSettingsToBottom 将设置弹窗内容区滚到末尾（测试中直接设置 ScrollState 并重绘）。
+func scrollSettingsToBottom(v *AppView, tt *ui.Tester) {
+	v.settingsScroll.Y = math.MaxFloat32
+	tt.Frame()
 }
 
 // clickRightmostNamed 点击同名可访问节点中最靠右的一个，用于定位与标题同名的开关。

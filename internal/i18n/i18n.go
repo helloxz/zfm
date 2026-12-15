@@ -316,6 +316,8 @@ const (
 	SettingsStartup
 	SettingsRestoreTabs
 	SettingsRestoreTabsDesc
+	// 设置：侧边栏快速访问入口的显示/隐藏。
+	SettingsQuickAccess
 	// 隐私：匿名使用统计开关。
 	SettingsPrivacy
 	SettingsAnonymousStats
@@ -788,6 +790,7 @@ var zhTable = [keyCount]string{
 	SettingsStartup:             "启动",
 	SettingsRestoreTabs:         "恢复上次打开的标签页",
 	SettingsRestoreTabsDesc:     "启动时自动打开上次关闭前的标签页与分栏布局。",
+	SettingsQuickAccess:         "快速访问入口",
 	SettingsPrivacy:             "隐私",
 	SettingsAnonymousStats:      "匿名使用统计",
 	SettingsAnonymousStatsDesc:  "启用后会上报应用版本、操作系统版本和架构信息，仅用于评估安装量、日活设备数和版本分布。不会发送其它内容，关闭后不再上报。",
@@ -1244,6 +1247,7 @@ var enTable = [keyCount]string{
 	SettingsStartup:             "Startup",
 	SettingsRestoreTabs:         "Reopen previous tabs",
 	SettingsRestoreTabsDesc:     "Automatically reopen tabs and split panes from your last session on launch.",
+	SettingsQuickAccess:         "Quick Access Items",
 	SettingsPrivacy:             "Privacy",
 	SettingsAnonymousStats:      "Anonymous Usage Statistics",
 	SettingsAnonymousStatsDesc:  "Sends the app version, OS version and architecture only, to estimate installs, daily active devices and version distribution. Nothing else is sent; turning it off stops all reporting.",

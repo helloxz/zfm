@@ -408,6 +408,10 @@ type AppView struct {
 	visibleDeletesBuf     []core.DeleteTask
 	// takeOverConfirm 记录「接管访达打开」的首次确认是否展开（UI 瞬态，不落盘）。
 	takeOverConfirm bool
+	// 设置弹窗内容区的滚动与快速访问分组的折叠态（UI 瞬态，不落盘）。
+	settingsScroll               ui.ScrollState
+	settingsWasOpen              bool
+	quickAccessSettingsCollapsed bool
 	// logs 是本地日志弹窗的界面态（快照、筛选与展开行）。
 	logs logsViewState
 	// imgURLModal 保存独立「图床设置」弹窗的草稿与瞬态（取消时丢弃，保存时写回核心状态）。

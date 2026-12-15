@@ -284,12 +284,19 @@ func (s *AppState) IsBookmarked(path string) bool {
 
 // IsQuickAccessPath 判断目录是否已由系统自动列在「快速访问」中：
 // 这类路径不再重复收藏，避免侧边栏出现两条完全相同的入口。
+// 在设置中被隐藏的系统入口仍保留快速访问路径身份，防止「隐藏 → 收藏 → 重新显示」产生重复条目。
 func (s *AppState) IsQuickAccessPath(path string) bool {
 	clean, ok := normalizeBookmarkPath(path)
 	if !ok {
 		return false
 	}
 	key := bookmarkPathKey(clean)
+	for _, e := range s.quickAccessCatalog {
+		if bookmarkPathKey(platform.CleanPath(e.Path)) == key {
+			return true
+		}
+	}
+	// 兼容测试或调用方直接替换 QuickAccess 列表的场景。
 	for _, e := range s.QuickAccess {
 		if bookmarkPathKey(platform.CleanPath(e.Path)) == key {
 			return true

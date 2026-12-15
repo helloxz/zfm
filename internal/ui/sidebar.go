@@ -53,9 +53,12 @@ func (v *AppView) renderSidebar(c *ui.Context, pal *theme.Palette, bar ui.TitleB
 			scrollEl := ui.Scroll(c).Grow(1).MinHeight(0).TrackScroll(&v.sidebarScroll)
 			scrollEl.Children(func() {
 				ui.Column(c).Padding(6, 10, 10, 10).Gap(14).Children(func() {
-					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.QuickAccess), "quick-access-header",
-						v.state.QuickAccessCollapsed, v.state.QuickAccess,
-						func() { v.state.SetQuickAccessCollapsed(!v.state.QuickAccessCollapsed) })
+					// 快速访问分组全部入口被设置隐藏时整组隐藏，不留空标题。
+					if len(v.state.QuickAccess) > 0 {
+						v.renderSidebarSection(c, pal, i18n.T(lang, i18n.QuickAccess), "quick-access-header",
+							v.state.QuickAccessCollapsed, v.state.QuickAccess,
+							func() { v.state.SetQuickAccessCollapsed(!v.state.QuickAccessCollapsed) })
+					}
 					v.renderBookmarksSection(c, pal)
 					v.renderSidebarSection(c, pal, i18n.T(lang, i18n.Locations), "locations-header",
 						v.state.LocationsCollapsed, v.state.Locations,

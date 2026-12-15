@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"zfm/internal/core"
@@ -16,7 +17,7 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 
 	// 文件不存在时回退默认值
 	got := LoadFrom(path)
-	if got != DefaultSettings() {
+	if !reflect.DeepEqual(got, DefaultSettings()) {
 		t.Fatalf("expected defaults, got %+v", got)
 	}
 
@@ -32,6 +33,7 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 		// 收藏 / 快速访问 / 位置与设备的折叠状态属于纯界面偏好，与主题、语言一起走 settings.json
 		BookmarksCollapsed:   true,
 		QuickAccessCollapsed: true,
+		QuickAccessHidden:    []string{"movies", "music"},
 		LocationsCollapsed:   true,
 		// 侧边栏宽度同样持久化，加载后应原样恢复
 		SidebarWidth: 288,
@@ -45,7 +47,7 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	}
 
 	loaded := LoadFrom(path)
-	if loaded != want {
+	if !reflect.DeepEqual(loaded, want) {
 		t.Fatalf("round-trip mismatch: got %+v, want %+v", loaded, want)
 	}
 
@@ -68,6 +70,9 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	if !st.QuickAccessCollapsed || !st.LocationsCollapsed {
 		t.Fatal("Apply should restore the quick access / locations collapsed preference")
 	}
+	if hidden := st.QuickAccessHiddenIDs(); !reflect.DeepEqual(hidden, []string{"movies", "music"}) {
+		t.Fatalf("Apply should restore quick access hidden IDs, got %v", hidden)
+	}
 	if st.SidebarWidth != 288 {
 		t.Fatalf("Apply should restore the sidebar width, got %v", st.SidebarWidth)
 	}
@@ -80,7 +85,7 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	if pane := st.ActivePane(); pane == nil || pane.SortBy != fsops.SortSize || !pane.SortAsc {
 		t.Fatalf("Apply sort not propagated to pane: %+v", pane)
 	}
-	if snap := Snapshot(st); snap != want {
+	if snap := Snapshot(st); !reflect.DeepEqual(snap, want) {
 		t.Fatalf("Snapshot mismatch: got %+v, want %+v", snap, want)
 	}
 
@@ -88,7 +93,7 @@ func TestSettingsLoadSaveRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{corrupt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if fallback := LoadFrom(path); fallback != DefaultSettings() {
+	if fallback := LoadFrom(path); !reflect.DeepEqual(fallback, DefaultSettings()) {
 		t.Fatalf("expected fallback to defaults on corrupt JSON, got %+v", fallback)
 	}
 }
@@ -126,6 +131,10 @@ func TestSettingsLegacySortMigration(t *testing.T) {
 	// 老配置缺少 restore_tabs 时保持默认关闭。
 	if got.RestoreTabs {
 		t.Fatal("missing restore_tabs should default to false")
+	}
+	// 老配置缺少 quick_access_hidden 时默认全部显示。
+	if len(got.QuickAccessHidden) != 0 {
+		t.Fatalf("missing quick_access_hidden should show all entries, got %v", got.QuickAccessHidden)
 	}
 
 	// 未知排序标识回退名称排序，不 panic
