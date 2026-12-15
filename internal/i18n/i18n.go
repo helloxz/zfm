@@ -479,6 +479,11 @@ const (
 	ToastExtractCanceled
 	ToastExtractFailed
 	ToastExtractEncrypted
+	MenuEmptyTrash
+	EmptyTrashConfirmTitle
+	EmptyTrashConfirmOK
+	EmptyTrashConfirmOne
+	EmptyTrashConfirmMany
 	keyCount
 )
 
@@ -930,6 +935,11 @@ var zhTable = [keyCount]string{
 	ToastExtractCanceled:         "已取消解压",
 	ToastExtractFailed:           "解压失败",
 	ToastExtractEncrypted:        "暂不支持解压加密压缩包",
+	MenuEmptyTrash:               "清空废纸篓…",
+	EmptyTrashConfirmTitle:       "清空废纸篓？",
+	EmptyTrashConfirmOK:          "清空废纸篓",
+	EmptyTrashConfirmOne:         "将永久删除废纸篓中的 1 个项目，且无法恢复。",
+	EmptyTrashConfirmMany:        "将永久删除废纸篓中的 %d 个项目，且无法恢复。",
 }
 
 var enTable = [keyCount]string{
@@ -1380,6 +1390,11 @@ var enTable = [keyCount]string{
 	ToastExtractCanceled:         "Extraction canceled",
 	ToastExtractFailed:           "Extraction failed",
 	ToastExtractEncrypted:        "Encrypted archives are not supported",
+	MenuEmptyTrash:               "Empty Trash…",
+	EmptyTrashConfirmTitle:       "Empty Trash?",
+	EmptyTrashConfirmOK:          "Empty Trash",
+	EmptyTrashConfirmOne:         "This will permanently delete the item in Trash and cannot be undone.",
+	EmptyTrashConfirmMany:        "This will permanently delete %d items in Trash and cannot be undone.",
 }
 
 func init() {
@@ -1402,6 +1417,11 @@ func applyPlatformStrings(goos string) {
 		zhTable[OpenInFileManager] = "在资源管理器中打开"
 		zhTable[AppFileManager] = "资源管理器"
 		zhTable[EmptyTrashDir] = "回收站为空"
+		zhTable[MenuEmptyTrash] = "清空回收站…"
+		zhTable[EmptyTrashConfirmTitle] = "清空回收站？"
+		zhTable[EmptyTrashConfirmOK] = "清空回收站"
+		zhTable[EmptyTrashConfirmOne] = "将永久删除回收站中的 1 个项目，且无法恢复。"
+		zhTable[EmptyTrashConfirmMany] = "将永久删除回收站中的 %d 个项目，且无法恢复。"
 		// Windows 资源管理器将视频目录称为「视频」，这里按平台术语覆盖，保持与系统一致。
 		zhTable[Movies] = "视频"
 
@@ -1414,6 +1434,11 @@ func applyPlatformStrings(goos string) {
 		enTable[OpenInFileManager] = "Open in Explorer"
 		enTable[AppFileManager] = "Explorer"
 		enTable[EmptyTrashDir] = "Recycle Bin is empty"
+		enTable[MenuEmptyTrash] = "Empty Recycle Bin…"
+		enTable[EmptyTrashConfirmTitle] = "Empty Recycle Bin?"
+		enTable[EmptyTrashConfirmOK] = "Empty Recycle Bin"
+		enTable[EmptyTrashConfirmOne] = "This will permanently delete the item in Recycle Bin and cannot be undone."
+		enTable[EmptyTrashConfirmMany] = "This will permanently delete %d items in Recycle Bin and cannot be undone."
 		zhTable[MenuProperties] = "属性"
 		zhTable[PropertiesTitle] = "属性"
 		enTable[MenuProperties] = "Properties"
@@ -1429,6 +1454,11 @@ func applyPlatformStrings(goos string) {
 		zhTable[OpenInFileManager] = "在文件管理器中打开"
 		zhTable[AppFileManager] = "文件管理器"
 		zhTable[EmptyTrashDir] = "回收站为空"
+		zhTable[MenuEmptyTrash] = "清空回收站…"
+		zhTable[EmptyTrashConfirmTitle] = "清空回收站？"
+		zhTable[EmptyTrashConfirmOK] = "清空回收站"
+		zhTable[EmptyTrashConfirmOne] = "将永久删除回收站中的 1 个项目，且无法恢复。"
+		zhTable[EmptyTrashConfirmMany] = "将永久删除回收站中的 %d 个项目，且无法恢复。"
 		zhTable[Movies] = "视频"
 
 		enTable[Trash] = "Trash"
@@ -1440,6 +1470,11 @@ func applyPlatformStrings(goos string) {
 		enTable[OpenInFileManager] = "Open in File Manager"
 		enTable[AppFileManager] = "File Manager"
 		enTable[EmptyTrashDir] = "Trash is empty"
+		enTable[MenuEmptyTrash] = "Empty Trash…"
+		enTable[EmptyTrashConfirmTitle] = "Empty Trash?"
+		enTable[EmptyTrashConfirmOK] = "Empty Trash"
+		enTable[EmptyTrashConfirmOne] = "This will permanently delete the item in Trash and cannot be undone."
+		enTable[EmptyTrashConfirmMany] = "This will permanently delete %d items in Trash and cannot be undone."
 		zhTable[MenuProperties] = "属性"
 		zhTable[PropertiesTitle] = "属性"
 		enTable[MenuProperties] = "Properties"
@@ -1455,6 +1490,11 @@ func applyPlatformStrings(goos string) {
 		zhTable[OpenInFileManager] = "在访达中打开"
 		zhTable[AppFileManager] = "访达"
 		zhTable[EmptyTrashDir] = "废纸篓为空"
+		zhTable[MenuEmptyTrash] = "清空废纸篓…"
+		zhTable[EmptyTrashConfirmTitle] = "清空废纸篓？"
+		zhTable[EmptyTrashConfirmOK] = "清空废纸篓"
+		zhTable[EmptyTrashConfirmOne] = "将永久删除废纸篓中的 1 个项目，且无法恢复。"
+		zhTable[EmptyTrashConfirmMany] = "将永久删除废纸篓中的 %d 个项目，且无法恢复。"
 		zhTable[Movies] = "影片"
 
 		enTable[Trash] = "Trash"
@@ -1466,6 +1506,11 @@ func applyPlatformStrings(goos string) {
 		enTable[OpenInFileManager] = "Open in Finder"
 		enTable[AppFileManager] = "Finder"
 		enTable[EmptyTrashDir] = "Trash is empty"
+		enTable[MenuEmptyTrash] = "Empty Trash…"
+		enTable[EmptyTrashConfirmTitle] = "Empty Trash?"
+		enTable[EmptyTrashConfirmOK] = "Empty Trash"
+		enTable[EmptyTrashConfirmOne] = "This will permanently delete the item in Trash and cannot be undone."
+		enTable[EmptyTrashConfirmMany] = "This will permanently delete %d items in Trash and cannot be undone."
 		zhTable[MenuProperties] = "显示简介"
 		zhTable[PropertiesTitle] = "显示简介"
 		enTable[MenuProperties] = "Get Info"

@@ -863,6 +863,120 @@ func (s *AppState) ConfirmPermanentDelete() {
 	}()
 }
 
+// CanEmptyTrash 返回当前激活面板是否允许触发「清空废纸篓/回收站」：
+// 必须位于系统回收站、列表已加载且非空、无读取错误，并且当前没有进行中的永久删除任务。
+func (s *AppState) CanEmptyTrash() bool {
+	p := s.ActivePane()
+	return p != nil && p.IsTrash() && len(p.Entries) > 0 && !p.Loading && p.ErrMsg == "" && len(s.Deletes) == 0
+}
+
+// RequestEmptyTrash 打开「清空废纸篓/回收站」二次确认弹窗。
+// 绝不直接删除：用户确认后由 ConfirmEmptyTrash 在后台重新枚举回收站真实内容并执行。
+func (s *AppState) RequestEmptyTrash() {
+	if !s.CanEmptyTrash() {
+		return
+	}
+	// 确认框展示当前快照中的条目数；真正删除时由 fsops 重新枚举真实内容（含过滤/隐藏项）。
+	s.EmptyTrashConfirmCount = len(s.ActivePane().Entries)
+	s.EmptyTrashConfirmOpen = true
+}
+
+// CancelEmptyTrash 关闭清空回收站确认弹窗并重置计数。
+func (s *AppState) CancelEmptyTrash() {
+	s.EmptyTrashConfirmOpen = false
+	s.EmptyTrashConfirmCount = 0
+}
+
+// ConfirmEmptyTrash 用户确认后在后台清空回收站。
+// 与永久删除一致：先同步登记任务快照并在状态栏展示进度胶囊，期间暂停监听刷新；
+// 删除期间回收站目录被重新枚举，逐项上报真实进度，结束后统一静默刷新所有停在回收站的标签页/分栏，
+// 并按成功/失败数量汇总 Toast 与操作日志。
+func (s *AppState) ConfirmEmptyTrash() {
+	if !s.EmptyTrashConfirmOpen {
+		return
+	}
+	p := s.ActivePane()
+	if p == nil || !p.IsTrash() || len(s.Deletes) > 0 {
+		s.CancelEmptyTrash()
+		return
+	}
+	paneID := p.ID
+	dir := p.Path
+	displayCount := s.EmptyTrashConfirmCount
+	lang := s.Lang
+	s.CancelEmptyTrash()
+
+	s.nextDeleteID++
+	task := DeleteTask{
+		ID:        s.nextDeleteID,
+		Count:     displayCount,
+		StartedAt: time.Now(),
+	}
+	s.Deletes = append(s.Deletes, task)
+	s.holdWatchDir(dir)
+
+	s.loadGroup.Add(1)
+	go func() {
+		defer s.loadGroup.Done()
+		defer applog.Recover("emptytrash")
+		defer s.releaseWatchDir(dir)
+
+		var lastEmit time.Time
+		onProgress := func(prog fsops.DeleteProgress) {
+			now := time.Now()
+			// 与永久删除保持同一节流节奏，避免大回收站清空时每项都唤醒主线程。
+			if prog.Done < prog.Total && !lastEmit.IsZero() && now.Sub(lastEmit) < deleteProgressMinInterval {
+				return
+			}
+			lastEmit = now
+			snapshot := task
+			if prog.Total > 0 {
+				snapshot.Count = prog.Total
+			}
+			snapshot.Done = prog.Done
+			if prog.Current != "" {
+				snapshot.Current = prog.Current
+			}
+			s.enqueueOpResult(opResult{deleteProgress: &snapshot})
+		}
+
+		res := fsops.EmptyTrashWithProgress(context.Background(), onProgress)
+
+		logOpSummary(applog.KindDelete, res.Deleted+len(res.Failed), res.Deleted, dir, "", nil, res.FirstErr)
+
+		out := opResult{
+			paneID:         paneID,
+			refreshDirs:    []string{dir},
+			refreshSilent:  true,
+			deleteTaskDone: task.ID,
+		}
+		switch {
+		case res.FirstErr == nil && len(res.Failed) == 0:
+			if res.Deleted > 0 {
+				countDesc := fmt.Sprintf("%d %s", res.Deleted, i18n.T(lang, i18n.ItemsUnit))
+				out.toast = &ToastNotice{Title: outcomeTitle(lang, i18n.ToastDeleted, countDesc)}
+			}
+		case res.Deleted == 0:
+			desc := ""
+			if res.FirstErr != nil {
+				desc = res.FirstErr.Error()
+			}
+			out.toast = &ToastNotice{Title: i18n.T(lang, i18n.ToastOpFailed), Desc: desc, IsError: true}
+		default:
+			desc := ""
+			if res.FirstErr != nil {
+				desc = res.FirstErr.Error()
+			}
+			out.toast = &ToastNotice{
+				Title:   fmt.Sprintf(i18n.T(lang, i18n.ToastDeletedPartial), res.Deleted, len(res.Failed)),
+				Desc:    desc,
+				IsError: true,
+			}
+		}
+		s.enqueueOpResult(out)
+	}()
+}
+
 // EjectVolume 在后台异步弹出指定的磁盘卷/DMG 镜像：
 // 若当前有标签页正位于该卷内部目录，先自动将其退回主目录避免句柄占用；完成后刷新侧边栏卷列表。
 func (s *AppState) EjectVolume(volumePath string) {

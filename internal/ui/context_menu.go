@@ -275,6 +275,14 @@ func (v *AppView) buildBackgroundMenu(m *ui.Menu) {
 			})
 		}
 	}
+	// 回收站空白区右键菜单末尾提供危险色「清空废纸篓/回收站…」：作为面包屑行内按钮的补充入口，
+	// 回收站为空或已有删除任务进行中时置灰禁用；条目右键不提供，避免误触。
+	if pane != nil && pane.IsTrash() {
+		m.Separator()
+		if m.Item(i18n.T(lang, i18n.MenuEmptyTrash)).Danger().Disabled(!v.state.CanEmptyTrash()).Chosen() {
+			v.state.RequestEmptyTrash()
+		}
+	}
 }
 
 // buildOpenWithMenu 构建文件条目的「打开方式」子菜单：

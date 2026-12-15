@@ -339,6 +339,44 @@ func (v *AppView) renderBreadcrumbs(c *ui.Context, pal *theme.Palette, pane *cor
 						TextColor(textColor).
 						SingleLine()
 				})
+			// 面包屑行内紧邻标签提供「清空废纸篓/回收站…」轻量危险动作按钮（与「清空最近打开」同一位置习惯）：
+			// 仅在回收站非空、加载完成且无读取错误时出现；有永久删除任务进行中时禁用，防止并发重复清空。
+			// 双栏紧凑栏头空间有限，与「清空最近打开」一致仅在单栏显示，双栏仍可通过空白区右键菜单触发。
+			if !compact && len(pane.Entries) > 0 && !pane.Loading && pane.ErrMsg == "" {
+				emptyBusy := len(v.state.Deletes) > 0
+				emptyLabel := i18n.T(lang, i18n.MenuEmptyTrash)
+				emptyBtn := ui.ButtonBase(c.Key("trash-empty-btn")).
+					Height(24).
+					Padding(0, 8).
+					Gap(4).
+					Radius(5).
+					AlignItems(ui.Center).
+					Justify(ui.Center).
+					Shrink(0).
+					Disabled(emptyBusy).
+					Label(emptyLabel).
+					Tooltip(emptyLabel)
+				fg := pal.Danger
+				if emptyBusy {
+					fg = pal.TextMuted
+					emptyBtn.Opacity(0.5)
+				} else {
+					emptyBtn.Cursor(ui.CursorPointer)
+					if emptyBtn.Pressed() || emptyBtn.Hovered() {
+						emptyBtn.Background(pal.DangerSoft)
+					}
+				}
+				emptyBtn.Children(func() {
+					ui.Icon(c, icons.Get(icons.Trash)).FontSize(12).TextColor(fg).Shrink(0)
+					ui.Text(c, emptyLabel).
+						FontSize(11).
+						TextColor(fg).
+						SingleLine()
+				})
+				if !emptyBusy && emptyBtn.Clicked() {
+					v.state.RequestEmptyTrash()
+				}
+			}
 		} else if pane.IsRecent() {
 			// 「最近打开」虚拟视图直接展示语义化图标与名称，避免暴露内部协议路径；
 			// 有记录时右侧提供轻量「清空」按钮，零学习成本。

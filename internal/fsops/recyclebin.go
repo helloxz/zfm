@@ -124,19 +124,21 @@ func windowsBaseName(origPath string) string {
 	return s
 }
 
-// ReadVirtualTrash 聚合读取当前用户所有磁盘的 Windows 回收站目录，返回还原原始文件名后的只读快照。
-func ReadVirtualTrash(ctx context.Context) ([]Entry, error) {
+// recycleBinDirs 返回当前用户各卷的 $Recycle.Bin\<SID> 目录列表，
+// 优先使用单测注入处理器，便于虚拟回收站读取与清空共用同一套来源。
+func recycleBinDirs() []string {
 	recycleBinDirsMu.RLock()
 	fn := recycleBinDirsFn
 	recycleBinDirsMu.RUnlock()
-
-	var dirs []string
 	if fn != nil {
-		dirs = fn()
-	} else {
-		dirs = recycleBinDirsPlatform()
+		return fn()
 	}
-	return ReadRecycleBinDirs(ctx, dirs)
+	return recycleBinDirsPlatform()
+}
+
+// ReadVirtualTrash 聚合读取当前用户所有磁盘的 Windows 回收站目录，返回还原原始文件名后的只读快照。
+func ReadVirtualTrash(ctx context.Context) ([]Entry, error) {
+	return ReadRecycleBinDirs(ctx, recycleBinDirs())
 }
 
 // ReadRecycleBinDirs 扫描一组 $Recycle.Bin\<SID> 目录，配对解析 $R* 数据项与 $I* 元数据。

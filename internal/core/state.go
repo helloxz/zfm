@@ -509,6 +509,9 @@ type AppState struct {
 	DeleteConfirmOpen  bool
 	DeleteConfirmPaths []string
 	DeleteConfirmNames []string // 与 DeleteConfirmPaths 一一对应的展示名（兼容 Windows 回收站 $R* 还原原名）
+	// 「清空废纸篓/回收站」二次确认弹窗状态（与单项永久删除确认分开，文案面向整桶清空）
+	EmptyTrashConfirmOpen  bool
+	EmptyTrashConfirmCount int
 	// 「设为可执行并运行」二次确认弹窗状态（仅 Linux 白名单类型缺少执行位时出现）
 	RunConfirmOpen   bool
 	RunConfirmPath   string

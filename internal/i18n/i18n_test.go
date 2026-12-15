@@ -30,6 +30,18 @@ func TestPlatformTrashTerminology(t *testing.T) {
 	if got := T(LangZH, EmptyTrashDir); got != "回收站为空" {
 		t.Fatalf("windows zh EmptyTrashDir = %q, want 回收站为空", got)
 	}
+	if got := T(LangZH, MenuEmptyTrash); got != "清空回收站…" {
+		t.Fatalf("windows zh MenuEmptyTrash = %q, want 清空回收站…", got)
+	}
+	if got := T(LangEN, MenuEmptyTrash); got != "Empty Recycle Bin…" {
+		t.Fatalf("windows en MenuEmptyTrash = %q, want Empty Recycle Bin…", got)
+	}
+	if got := T(LangZH, EmptyTrashConfirmTitle); got != "清空回收站？" {
+		t.Fatalf("windows zh EmptyTrashConfirmTitle = %q, want 清空回收站？", got)
+	}
+	if got := T(LangEN, EmptyTrashConfirmOK); got != "Empty Recycle Bin" {
+		t.Fatalf("windows en EmptyTrashConfirmOK = %q, want Empty Recycle Bin", got)
+	}
 
 	applyPlatformStrings("darwin")
 	if got := T(LangZH, Trash); got != "废纸篓" {
@@ -52,6 +64,18 @@ func TestPlatformTrashTerminology(t *testing.T) {
 	}
 	if got := T(LangZH, EmptyTrashDir); got != "废纸篓为空" {
 		t.Fatalf("darwin zh EmptyTrashDir = %q, want 废纸篓为空", got)
+	}
+	if got := T(LangZH, MenuEmptyTrash); got != "清空废纸篓…" {
+		t.Fatalf("darwin zh MenuEmptyTrash = %q, want 清空废纸篓…", got)
+	}
+	if got := T(LangEN, MenuEmptyTrash); got != "Empty Trash…" {
+		t.Fatalf("darwin en MenuEmptyTrash = %q, want Empty Trash…", got)
+	}
+	if got := T(LangZH, EmptyTrashConfirmTitle); got != "清空废纸篓？" {
+		t.Fatalf("darwin zh EmptyTrashConfirmTitle = %q, want 清空废纸篓？", got)
+	}
+	if got := T(LangEN, EmptyTrashConfirmOK); got != "Empty Trash" {
+		t.Fatalf("darwin en EmptyTrashConfirmOK = %q, want Empty Trash", got)
 	}
 }
 
@@ -80,6 +104,10 @@ func TestPlatformLinuxTerminology(t *testing.T) {
 		{LangZH, AppFileManager, "文件管理器"},
 		{LangEN, AppFileManager, "File Manager"},
 		{LangZH, EmptyTrashDir, "回收站为空"},
+		{LangZH, MenuEmptyTrash, "清空回收站…"},
+		{LangEN, MenuEmptyTrash, "Empty Trash…"},
+		{LangZH, EmptyTrashConfirmTitle, "清空回收站？"},
+		{LangEN, EmptyTrashConfirmOK, "Empty Trash"},
 		{LangZH, MenuProperties, "属性"},
 		{LangEN, MenuProperties, "Properties"},
 		{LangZH, Movies, "视频"},
@@ -139,6 +167,22 @@ func TestLogsKeysTranslated(t *testing.T) {
 	}
 }
 
+// TestEmptyTrashKeysTranslated 校验清空回收站相关文案在中英文表格中均已填写，
+// 避免新增键只补了一半导致界面出现空白按钮或弹窗。
+func TestEmptyTrashKeysTranslated(t *testing.T) {
+	keys := []Key{
+		MenuEmptyTrash, EmptyTrashConfirmTitle, EmptyTrashConfirmOK,
+		EmptyTrashConfirmOne, EmptyTrashConfirmMany,
+	}
+	for _, lang := range []Lang{LangZH, LangEN} {
+		for _, k := range keys {
+			if got := T(lang, k); got == "" {
+				t.Fatalf("missing translation lang=%d key=%d", lang, k)
+			}
+		}
+	}
+}
+
 func TestDirErrorKeysTranslated(t *testing.T) {
 	keys := []Key{
 		ErrBackToLastGood, ErrGoHome,
@@ -154,4 +198,3 @@ func TestDirErrorKeysTranslated(t *testing.T) {
 		}
 	}
 }
-

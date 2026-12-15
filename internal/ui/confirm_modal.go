@@ -91,6 +91,85 @@ func (v *AppView) renderDeleteConfirmModal(c *ui.Context, pal *theme.Palette) {
 	})
 }
 
+// renderEmptyTrashConfirmModal 渲染「清空废纸篓/回收站」二次确认弹窗：
+// 与单项永久删除确认弹窗分开，明确展示将永久删除的项目数量与不可恢复提示。
+func (v *AppView) renderEmptyTrashConfirmModal(c *ui.Context, pal *theme.Palette) {
+	lang := v.state.Lang
+	count := v.state.EmptyTrashConfirmCount
+
+	ui.Modal(c, &v.state.EmptyTrashConfirmOpen, func() {
+		desc := i18n.T(lang, i18n.EmptyTrashConfirmOne)
+		if count != 1 {
+			desc = fmt.Sprintf(i18n.T(lang, i18n.EmptyTrashConfirmMany), count)
+		}
+
+		ui.Column(c).
+			Width(360).
+			Gap(14).
+			AlignItems(ui.Stretch).
+			Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					ui.Box(c).
+						Width(32).
+						Height(32).
+						Radius(8).
+						Background(pal.DangerSoft).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Shrink(0).
+						Children(func() {
+							ui.Icon(c, icons.Get(icons.Trash)).FontSize(16).TextColor(pal.Danger)
+						})
+
+					ui.Text(c, i18n.T(lang, i18n.EmptyTrashConfirmTitle)).
+						FontSize(14).
+						Bold().
+						TextColor(pal.TextPrimary).
+						SingleLine()
+				})
+
+				ui.Text(c, desc).
+					FontSize(12).
+					TextColor(pal.TextSecondary)
+
+				ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Padding(4, 0, 0, 0).Children(func() {
+					if ui.Button(c.Key("empty-trash-cancel"), i18n.T(lang, i18n.Cancel)).Clicked() {
+						v.state.CancelEmptyTrash()
+					}
+
+					okLabel := i18n.T(lang, i18n.EmptyTrashConfirmOK)
+					okBtn := ui.ButtonBase(c.Key("empty-trash-confirm")).
+						Height(30).
+						Padding(0, 14).
+						Radius(7).
+						AlignItems(ui.Center).
+						Justify(ui.Center).
+						Cursor(ui.CursorPointer).
+						Background(pal.Danger).
+						Label(okLabel)
+					if okBtn.Hovered() {
+						okBtn.Opacity(0.9)
+					}
+					okBtn.Children(func() {
+						ui.Text(c, okLabel).
+							FontSize(12).
+							FontWeight(500).
+							TextColor(pal.AccentText).
+							SingleLine()
+					})
+					if okBtn.Clicked() {
+						v.state.ConfirmEmptyTrash()
+					}
+				})
+			})
+	})
+
+	// 通过 Esc、遮罩或取消按钮关闭后，立即清理确认计数等会话状态。
+	if !v.state.EmptyTrashConfirmOpen && v.state.EmptyTrashConfirmCount != 0 {
+		v.state.CancelEmptyTrash()
+	}
+}
+
 // renderRunConfirmModal 渲染「设为可执行并运行」的二次确认弹窗：
 // Linux 白名单内的可执行包（.appimage/.run/.bin）缺少执行位时，必须先明确告知会改动文件权限，
 // 用户确认后才补齐执行位并运行，避免静默修改用户文件。

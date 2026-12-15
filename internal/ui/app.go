@@ -496,7 +496,7 @@ func (v *AppView) HandleCloseCommand() {
 		v.state.CloseImgURLSettings()
 		return
 	}
-	if v.state.DeleteConfirmOpen {
+	if v.state.DeleteConfirmOpen || v.state.EmptyTrashConfirmOpen {
 		return
 	}
 	if v.state.TransferConflict.Open {
@@ -663,6 +663,7 @@ func (v *AppView) View(c *ui.Context) {
 	v.renderLogsModal(c, pal)
 	v.renderPropertiesModal(c, pal)
 	v.renderDeleteConfirmModal(c, pal)
+	v.renderEmptyTrashConfirmModal(c, pal)
 	v.renderRunConfirmModal(c, pal)
 	v.renderConflictModal(c, pal)
 	v.renderTextEditorModal(c, pal)
@@ -933,6 +934,7 @@ func (v *AppView) hasModalOpen() bool {
 		v.state.LogsOpen ||
 		v.state.Properties.Open ||
 		v.state.DeleteConfirmOpen ||
+		v.state.EmptyTrashConfirmOpen ||
 		v.state.TransferConflict.Open ||
 		v.state.Editor.Open ||
 		v.state.ImageViewer.Open ||
@@ -1005,7 +1007,7 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 	if c.Shortcut(ui.Cmd|ui.Shift, ui.KeyL) {
 		v.state.ToggleLogs()
 	}
-	if v.state.SettingsOpen || v.state.ImgURLOpen || v.state.AboutOpen || v.state.LogsOpen || v.state.DeleteConfirmOpen || v.state.TransferConflict.Open {
+	if v.state.SettingsOpen || v.state.ImgURLOpen || v.state.AboutOpen || v.state.LogsOpen || v.state.DeleteConfirmOpen || v.state.EmptyTrashConfirmOpen || v.state.TransferConflict.Open {
 		return
 	}
 	if c.Shortcut(ui.Cmd, ui.KeyT) {
