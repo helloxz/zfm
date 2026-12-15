@@ -1377,6 +1377,75 @@ func TestTabBarCloseNonLastTabNoPanic(t *testing.T) {
 	}
 }
 
+func TestTabBarDragReorder(t *testing.T) {
+	root := t.TempDir()
+	dirs := make([]string, 0, 3)
+	for _, name := range []string{"alpha", "beta", "gamma"} {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+
+	state := core.NewAppStateWithPath(dirs[0])
+	state.WaitAllAsync()
+	state.NewTab(dirs[1])
+	state.WaitAllAsync()
+	state.NewTab(dirs[2])
+	state.WaitAllAsync()
+	ids := []int{state.Tabs[0].ID, state.Tabs[1].ID, state.Tabs[2].ID}
+	activeBefore := state.ActiveTabID
+
+	v := NewAppView(state, nil)
+	tt := ui.NewTester(v.View, 1120, 720)
+	tt.SetTitleBar(ui.TitleBar{Height: 42, Left: 76})
+	tt.Frame()
+
+	// 把首个标签 alpha 拖到末尾 gamma 上：应占据目标位置（[alpha beta gamma] -> [beta gamma alpha]）
+	first, ok := tt.Find("alpha")
+	if !ok {
+		t.Fatalf("find alpha tab")
+	}
+	last, ok := tt.Find("gamma")
+	if !ok {
+		t.Fatalf("find gamma tab")
+	}
+	x1, y1 := first.X+first.W/2, first.Y+first.H/2
+	x2, y2 := last.X+last.W/2, last.Y+last.H/2
+	tt.Press(x1, y1)
+	tt.Frame()
+	tt.Move(x1+10, y1+4)
+	tt.Frame()
+	tt.Move(x2, y2)
+	tt.Frame()
+	tt.Release(x2, y2)
+	tt.Frame()
+	tt.Frame()
+
+	want := []int{ids[1], ids[2], ids[0]}
+	if len(state.Tabs) != 3 {
+		t.Fatalf("expected 3 tabs after drag, got %d", len(state.Tabs))
+	}
+	for i, id := range want {
+		if state.Tabs[i].ID != id {
+			t.Fatalf("after drag order = [%d %d %d], want %v", state.Tabs[0].ID, state.Tabs[1].ID, state.Tabs[2].ID, want)
+		}
+	}
+	if state.ActiveTabID != activeBefore {
+		t.Fatalf("drag reorder must not change active tab: got %d, want %d", state.ActiveTabID, activeBefore)
+	}
+
+	// 拖拽不吞点击：重排后点击非激活标签 beta 仍能正常切换
+	if err := tt.Click("beta"); err != nil {
+		t.Fatalf("click beta tab after drag: %v", err)
+	}
+	tt.Frame()
+	if state.ActiveTabID != ids[1] {
+		t.Fatalf("clicking beta after drag should activate it, got active %d want %d", state.ActiveTabID, ids[1])
+	}
+}
+
 func TestTabMiddleClickAndContextMenu(t *testing.T) {
 	root := t.TempDir()
 	dirs := make([]string, 0, 3)

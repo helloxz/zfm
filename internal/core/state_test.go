@@ -277,6 +277,85 @@ func TestCloseTabsLeftRight(t *testing.T) {
 	}
 }
 
+func TestMoveTabReorder(t *testing.T) {
+	root := t.TempDir()
+	dirs := make([]string, 0, 4)
+	for _, name := range []string{"alpha", "beta", "gamma", "delta"} {
+		d := filepath.Join(root, name)
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, d)
+	}
+
+	s := NewAppStateWithPath(dirs[0])
+	s.WaitAllAsync()
+	ids := []int{s.ActiveTab().ID}
+	for _, dir := range dirs[1:] {
+		ids = append(ids, s.NewTab(dir).ID)
+		s.WaitAllAsync()
+	}
+	activeBefore := s.ActiveTabID
+	changed := 0
+	s.SetOnSessionChange(func() { changed++ })
+
+	// 向左拖：把末位标签放到第 2 位（[alpha beta gamma delta] -> [alpha delta beta gamma]）
+	if !s.MoveTab(3, 1) {
+		t.Fatalf("MoveTab(3, 1) should report a change")
+	}
+	want := []int{ids[0], ids[3], ids[1], ids[2]}
+	for i, id := range want {
+		if s.Tabs[i].ID != id {
+			t.Fatalf("after MoveTab(3,1) order = %v, want %v", tabIDs(s.Tabs), want)
+		}
+	}
+	if s.ActiveTabID != activeBefore {
+		t.Fatalf("MoveTab must not change active tab: got %d, want %d", s.ActiveTabID, activeBefore)
+	}
+	if changed != 1 {
+		t.Fatalf("MoveTab should notify session change once, got %d", changed)
+	}
+	// 会话快照按新顺序保存路径，开启恢复上次会话时保持拖拽后的顺序
+	snap := s.SessionSnapshot()
+	if len(snap.Tabs) != 4 || snap.Tabs[1].Panes[0] != dirs[3] || snap.Tabs[2].Panes[0] != dirs[1] {
+		t.Fatalf("unexpected session snapshot order after MoveTab: %+v", snap.Tabs)
+	}
+
+	// 向右拖：把首位标签放到末位（[alpha delta beta gamma] -> [delta beta gamma alpha]）
+	if !s.MoveTab(0, 3) {
+		t.Fatalf("MoveTab(0, 3) should report a change")
+	}
+	want = []int{ids[3], ids[1], ids[2], ids[0]}
+	for i, id := range want {
+		if s.Tabs[i].ID != id {
+			t.Fatalf("after MoveTab(0,3) order = %v, want %v", tabIDs(s.Tabs), want)
+		}
+	}
+
+	// 非法下标与同位置移动均为无操作，且不触发会话落盘
+	for _, tc := range [][2]int{{0, 0}, {-1, 2}, {0, 4}, {4, 0}} {
+		if s.MoveTab(tc[0], tc[1]) {
+			t.Fatalf("MoveTab(%d, %d) should be a no-op", tc[0], tc[1])
+		}
+	}
+	if changed != 2 {
+		t.Fatalf("no-op MoveTab must not notify session change, got %d", changed)
+	}
+	for i, id := range want {
+		if s.Tabs[i].ID != id {
+			t.Fatalf("no-op MoveTab changed order: got %v, want %v", tabIDs(s.Tabs), want)
+		}
+	}
+}
+
+func tabIDs(tabs []*Tab) []int {
+	out := make([]int, len(tabs))
+	for i, tb := range tabs {
+		out[i] = tb.ID
+	}
+	return out
+}
+
 func TestDuplicateTabCopiesSingleAndSplit(t *testing.T) {
 	root := t.TempDir()
 	dirs := make([]string, 0, 3)

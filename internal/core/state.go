@@ -1076,6 +1076,26 @@ func (s *AppState) TabIndex(id int) int {
 	return -1
 }
 
+// MoveTab 把 from 位置的标签页移动到 to（拖拽排序落点：目标标签占据的位置）。
+// 仅调整 Tabs 顺序，不改变激活标签、面板快照与监听状态（均按 ID 关联）；
+// 顺序变化触发会话快照更新，开启「启动时恢复标签页」时会保留新顺序。
+// 采用原地搬移且不分配新切片，避免让已渲染的 Tab 指针或底层数组短暂失效。
+func (s *AppState) MoveTab(from, to int) bool {
+	n := len(s.Tabs)
+	if from < 0 || from >= n || to < 0 || to >= n || from == to {
+		return false
+	}
+	tb := s.Tabs[from]
+	if from < to {
+		copy(s.Tabs[from:], s.Tabs[from+1:to+1])
+	} else {
+		copy(s.Tabs[to+1:], s.Tabs[to:from])
+	}
+	s.Tabs[to] = tb
+	s.notifySessionChange()
+	return true
+}
+
 // CloseTabsLeftOf 关闭指定标签左侧的全部标签页，anchor 自身始终保留；返回实际关闭数量。
 func (s *AppState) CloseTabsLeftOf(id int) int {
 	return s.closeTabsOnSide(id, true)

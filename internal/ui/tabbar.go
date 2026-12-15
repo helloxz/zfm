@@ -20,6 +20,20 @@ const (
 	tabActionClose
 )
 
+// tabDragPayload 是标签页拖拽排序的窗口内负载：只携带稳定 ID。
+// 与文件拖拽负载（fileDragPayload）、收藏排序负载（bookmarkDragPayload）类型不同，
+// 因此拖到文件区或收藏行不会误触发其他行为。
+type tabDragPayload struct {
+	ID int
+}
+
+// tabMove 是暂存到下一帧帧首的标签页排序变更，避免渲染遍历期间原地改动 Tabs。
+type tabMove struct {
+	from    int
+	to      int
+	pending bool
+}
+
 // renderTabBar 渲染方案 A 的顶部一体化多标签栏：
 // 隐藏横向滚动条，将 "+" 新建按钮与溢出时的 "⌄" 标签页下拉列表永远固定在末尾；空白区支持窗口拖拽。
 func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBar) {
@@ -53,8 +67,10 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 		DragWindow().
 		Shrink(0).
 		Children(func() {
+			// 标签拖拽排序进行中时，靠近标签条左右边缘自动横向滚动，便于把标签拖到屏幕外的位置
+			v.tabDragActive = false
 			// 标签滚动容器：不展示横向滚动条（保留触控板/滚轮横滑）；未溢出时贴合内容宽度，溢出时收缩让位给右侧固定按钮
-			ui.ScrollHorizontal(c).
+			scrollEl := ui.ScrollHorizontal(c).
 				Shrink(1).
 				MinWidth(0).
 				Scrollbars(false).
@@ -63,8 +79,8 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 						showClose := len(v.state.Tabs) > 1
 						var closeTabID, switchTabID int
-						for _, tb := range v.state.Tabs {
-							action, tabEl := v.renderTabItem(c, pal, tb, tb.ID == v.state.ActiveTabID, showClose)
+						for idx, tb := range v.state.Tabs {
+							action, tabEl := v.renderTabItem(c, pal, tb, idx, tb.ID == v.state.ActiveTabID, showClose)
 							if tb.ID == revealTabID {
 								tabEl.ScrollIntoView()
 							}
@@ -84,6 +100,7 @@ func (v *AppView) renderTabBar(c *ui.Context, pal *theme.Palette, bar ui.TitleBa
 						}
 					})
 				})
+			v.autoscrollDuringTabDrag(c, scrollEl)
 
 			// 新建标签页按钮（+）：永远固定在标签条末尾，不被溢出挤出视野
 			if iconButton(c.Key("new-tab"), pal, icons.Plus, i18n.T(lang, i18n.NewTab), 28, false) {
@@ -245,7 +262,7 @@ func tabDisplayTitle(tb *core.Tab, lang i18n.Lang) string {
 	return paneDisplayTitle(tb.Active(), lang)
 }
 
-func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, active, showClose bool) (tabAction, ui.Element) {
+func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab, idx int, active, showClose bool) (tabAction, ui.Element) {
 	lang := v.state.Lang
 	title := tabDisplayTitle(tb, lang)
 	isTrash := false
@@ -322,6 +339,21 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		textColor = pal.TextPrimary
 	}
 
+	// 拖拽排序：拖到目标标签即占据该标签的位置（与侧边栏收藏排序语义一致）。
+	// 起拖与落点均按稳定 ID 定位，避免依赖渲染时下标。
+	if payload, ok := ui.Drop[tabDragPayload](tab); ok {
+		if payload.ID != tb.ID {
+			if from := v.state.TabIndex(payload.ID); from >= 0 && from != idx {
+				v.pendingTabMove = tabMove{from: from, to: idx, pending: true}
+			}
+		}
+	}
+	if payload, ok := ui.DragOver[tabDragPayload](tab); ok && payload.ID != tb.ID {
+		tab.Background(pal.AccentSoft)
+		textColor = pal.TextPrimary
+	}
+	tab.Drag(tabDragPayload{ID: tb.ID})
+
 	closed := false
 	tab.Children(func() {
 		ui.Icon(c, icons.Get(iconName)).FontSize(13).TextColor(iconColor).Shrink(0)
@@ -357,6 +389,9 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		}
 	})
 
+	if tab.Dragging() {
+		v.tabDragActive = true
+	}
 	if closed {
 		return tabActionClose, tab
 	}
@@ -364,6 +399,33 @@ func (v *AppView) renderTabItem(c *ui.Context, pal *theme.Palette, tb *core.Tab,
 		return tabActionSwitch, tab
 	}
 	return tabActionNone, tab
+}
+
+// autoscrollDuringTabDrag 在拖拽标签页时按指针位置自动横向滚动标签条：
+// 左右各 36 DIP 为热区，每帧滚动 14 DIP，并持续请求下一帧，
+// 让指针停在边缘不动时也能继续滚向标签条两端被遮住的标签。
+func (v *AppView) autoscrollDuringTabDrag(c *ui.Context, scrollEl ui.Element) {
+	if !v.tabDragActive {
+		return
+	}
+	x, _, over := scrollEl.PointerPosition()
+	if !over {
+		return
+	}
+	const (
+		edge = 36.0
+		step = 14.0
+	)
+	w := scrollEl.Bounds().W
+	if x < edge && v.tabScroll.X > 0 {
+		v.tabScroll.X = max(0, v.tabScroll.X-step)
+		c.AnimationFrame()
+		return
+	}
+	if x > w-edge && v.tabScroll.X < v.tabScroll.MaxX {
+		v.tabScroll.X = min(v.tabScroll.MaxX, v.tabScroll.X+step)
+		c.AnimationFrame()
+	}
 }
 
 // tabMenuActionKind 标识标签页右键菜单触发的延迟操作。

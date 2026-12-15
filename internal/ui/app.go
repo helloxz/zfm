@@ -422,6 +422,11 @@ type AppView struct {
 	pendingBookmarkMove bookmarkMove
 	// bookmarkDragActive 标记本帧是否正在拖动收藏项，用于侧边栏拖拽自动滚动。
 	bookmarkDragActive bool
+	// pendingTabMove 暂存标签页拖拽排序结果，在下一帧开头落地，
+	// 避免在遍历标签页的渲染过程中原地改动 Tabs 顺序。
+	pendingTabMove tabMove
+	// tabDragActive 标记本帧是否正在拖动标签页，用于标签条横向拖拽自动滚动。
+	tabDragActive bool
 	sidebarScroll      ui.ScrollState
 	// AppVersion 是启动时缓存的版本号，供设置/关于弹窗在渲染帧零 I/O 读取。
 	AppVersion string
@@ -554,6 +559,11 @@ func (v *AppView) View(c *ui.Context) {
 	if v.pendingBookmarkMove.pending {
 		v.state.MoveBookmark(v.pendingBookmarkMove.from, v.pendingBookmarkMove.to)
 		v.pendingBookmarkMove = bookmarkMove{}
+	}
+	// 上一帧松手的标签页拖拽排序同样在帧首落地，避免渲染遍历期间改动 Tabs 切片
+	if v.pendingTabMove.pending {
+		v.state.MoveTab(v.pendingTabMove.from, v.pendingTabMove.to)
+		v.pendingTabMove = tabMove{}
 	}
 	// 当后台探测到新的外部打开目标或本机应用列表时，一次性异步预热菜单 16pt 应用图标
 	if v.state.MenuAppsVersion != v.lastMenuAppsVer {
