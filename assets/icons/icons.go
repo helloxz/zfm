@@ -76,6 +76,7 @@ const (
 	PlayerNext
 	Volume
 	Clock
+	Cloud
 	CloudUpload
 	iconCount
 )
@@ -140,6 +141,7 @@ var fileNames = [iconCount]string{
 	Volume:          "volume.svg",
 	ChevronUp:       "chevron-up.svg",
 	Clock:           "clock.svg",
+	Cloud:           "cloud.svg",
 	CloudUpload:     "cloud-upload.svg",
 }
 

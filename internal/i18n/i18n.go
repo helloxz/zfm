@@ -18,6 +18,7 @@ const (
 	Favorites
 	Locations
 	Home
+	OneDrive
 	Desktop
 	Documents
 	Downloads
@@ -492,6 +493,7 @@ var zhTable = [keyCount]string{
 	Favorites:                   "个人收藏",
 	Locations:                   "位置与设备",
 	Home:                        "主目录",
+	OneDrive:                    "OneDrive",
 	Desktop:                     "桌面",
 	Documents:                   "文稿",
 	Downloads:                   "下载",
@@ -947,6 +949,7 @@ var enTable = [keyCount]string{
 	Favorites:                   "Favorites",
 	Locations:                   "Locations",
 	Home:                        "Home",
+	OneDrive:                    "OneDrive",
 	Desktop:                     "Desktop",
 	Documents:                   "Documents",
 	Downloads:                   "Downloads",

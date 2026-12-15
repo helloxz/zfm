@@ -1064,6 +1064,15 @@ func (v *AppView) handleGlobalShortcuts(c *ui.Context, pane *core.PaneState, pv 
 		return
 	}
 
+	// 鼠标侧键前进/后退（MyGo 在 macOS/Windows/Linux 统一映射为无修饰键的 KeyBack / KeyForward，
+	// macOS 触控板横滑也复用同一按键）：只作用于当前激活面板的后退/前进历史栈。
+	if c.Shortcut(0, ui.KeyBack) {
+		v.state.BackCurrent()
+	}
+	if c.Shortcut(0, ui.KeyForward) {
+		v.state.ForwardCurrent()
+	}
+
 	// 个人收藏：Cmd/Ctrl+D 收藏或取消收藏当前目录（与浏览器书签一致，且未被其它快捷键占用）
 	if c.Shortcut(ui.Cmd, ui.KeyD) {
 		v.state.ToggleCurrentDirBookmark()

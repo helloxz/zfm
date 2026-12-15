@@ -138,6 +138,16 @@ func TestRootVolumeLabel(t *testing.T) {
 	}
 }
 
+// TestOneDriveLabel 校验 OneDrive 入口文案在中英文下均已填写。
+func TestOneDriveLabel(t *testing.T) {
+	if got := T(LangZH, OneDrive); got != "OneDrive" {
+		t.Fatalf("zh OneDrive = %q, want OneDrive", got)
+	}
+	if got := T(LangEN, OneDrive); got != "OneDrive" {
+		t.Fatalf("en OneDrive = %q, want OneDrive", got)
+	}
+}
+
 // TestSpaceLine 校验卷容量行的中英文格式都存在且可被格式化。
 func TestSpaceLine(t *testing.T) {
 	if got := T(LangZH, SpaceLine); got != "可用 %s / 共 %s" {

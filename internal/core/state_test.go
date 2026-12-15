@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"zfm/assets/icons"
 	"zfm/internal/fsops"
 	"zfm/internal/i18n"
 	"zfm/internal/platform"
@@ -638,6 +639,8 @@ func TestDefaultFavoritesUsesKnownFolders(t *testing.T) {
 		}
 	})
 	defer platform.SetKnownFoldersHandler(nil)
+	platform.SetOneDriveRootsHandler(func() []platform.OneDriveRoot { return nil })
+	defer platform.SetOneDriveRootsHandler(nil)
 
 	s := NewAppStateWithPath(root)
 	if len(s.QuickAccess) != 4 {
@@ -657,6 +660,74 @@ func TestDefaultFavoritesUsesKnownFolders(t *testing.T) {
 	}
 	if s.QuickAccess[3].Label(i18n.LangZH) != "图片" {
 		t.Fatalf("unexpected pictures label: %q", s.QuickAccess[3].Label(i18n.LangZH))
+	}
+}
+
+// TestOneDriveQuickAccessEntries 验证 OneDrive 同步根作为系统快速访问入口：
+// 位于主目录之后、已知文件夹之前；默认目录使用内置 OneDrive 文案与云图标；
+// 商业版等非默认目录名直接作为展示名；多账户 ID 唯一、可高亮、不可重复收藏。
+func TestOneDriveQuickAccessEntries(t *testing.T) {
+	root := t.TempDir()
+	primary := filepath.Join(root, "OneDrive")
+	business := filepath.Join(root, "OneDrive - 公司")
+	desktop := filepath.Join(root, "Desktop")
+	for _, dir := range []string{primary, business, desktop} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	platform.SetKnownFoldersHandler(func() []platform.KnownFolder {
+		return []platform.KnownFolder{{ID: platform.KnownFolderDesktop, Path: desktop}}
+	})
+	defer platform.SetKnownFoldersHandler(nil)
+	platform.SetOneDriveRootsHandler(func() []platform.OneDriveRoot {
+		return []platform.OneDriveRoot{{Path: primary}, {Path: business}, {Path: primary}}
+	})
+	defer platform.SetOneDriveRootsHandler(nil)
+
+	s := NewAppStateWithPath(root)
+	if len(s.QuickAccess) != 5 {
+		t.Fatalf("expected recent + home + 2 OneDrive + desktop, got %+v", s.QuickAccess)
+	}
+	if s.QuickAccess[0].ID != "recent" || s.QuickAccess[1].ID != "home" {
+		t.Fatalf("unexpected leading entries: %+v", s.QuickAccess[:2])
+	}
+
+	primaryEntry := s.QuickAccess[2]
+	if primaryEntry.Path != primary || primaryEntry.CustomLabel != "" {
+		t.Fatalf("unexpected primary OneDrive entry: %+v", primaryEntry)
+	}
+	if primaryEntry.Label(i18n.LangZH) != "OneDrive" || primaryEntry.Label(i18n.LangEN) != "OneDrive" {
+		t.Fatalf("unexpected primary OneDrive label: zh=%q en=%q", primaryEntry.Label(i18n.LangZH), primaryEntry.Label(i18n.LangEN))
+	}
+	if primaryEntry.Icon != icons.Cloud || primaryEntry.Group != GroupQuickAccess {
+		t.Fatalf("unexpected primary OneDrive icon/group: %+v", primaryEntry)
+	}
+
+	businessEntry := s.QuickAccess[3]
+	if businessEntry.Path != business || businessEntry.CustomLabel != "OneDrive - 公司" {
+		t.Fatalf("unexpected business OneDrive entry: %+v", businessEntry)
+	}
+	if businessEntry.Label(i18n.LangZH) != "OneDrive - 公司" || businessEntry.Label(i18n.LangEN) != "OneDrive - 公司" {
+		t.Fatalf("business OneDrive label should use dynamic folder name")
+	}
+	if primaryEntry.ID == businessEntry.ID {
+		t.Fatalf("OneDrive entries must have unique IDs, both got %q", primaryEntry.ID)
+	}
+	if s.QuickAccess[4].ID != string(platform.KnownFolderDesktop) {
+		t.Fatalf("expected desktop after OneDrive entries, got %+v", s.QuickAccess[4])
+	}
+
+	// OneDrive 同步根属于快速访问系统条目，不重复收藏。
+	if _, err := s.addBookmark(primary); !errors.Is(err, ErrBookmarkQuickAccess) {
+		t.Fatalf("addBookmark(OneDrive root) = %v, want ErrBookmarkQuickAccess", err)
+	}
+	// 进入 OneDrive 目录应同步侧边栏高亮到对应账户条目。
+	s.NavigateCurrent(business)
+	s.WaitAsync()
+	if s.SidebarSelected != businessEntry.ID {
+		t.Fatalf("SidebarSelected = %q, want %q", s.SidebarSelected, businessEntry.ID)
 	}
 }
 
@@ -1064,4 +1135,3 @@ func TestRecoverToLastGoodAndGoHome(t *testing.T) {
 		t.Fatal("expected GoHome=false when already at home")
 	}
 }
-

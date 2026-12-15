@@ -75,8 +75,46 @@ var knownFolderQuickAccessList = [...]knownFolderQuickAccess{
 	{platform.KnownFolderMovies, i18n.Movies, icons.Film},
 }
 
-// defaultQuickAccess 依据平台真实探测到的「已知文件夹」构建快速访问：
-// 「最近打开」置顶第一位，主目录紧随其后，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
+// oneDriveQuickAccessEntries 依据平台探测到的 OneDrive 本地同步根构建快速访问入口：
+// Windows 上支持多个已登录账户，每个同步根一条；同步根目录名为默认的 OneDrive 时使用内置文案，
+// 否则直接使用文件夹名作为展示名（如商业版「OneDrive - 公司」）。
+// ID 由规范化路径派生，保证多账户各自高亮且与个人收藏/已知文件夹 ID 不冲突。
+func oneDriveQuickAccessEntries() []SidebarEntry {
+	roots := platform.OneDriveRoots()
+	if len(roots) == 0 {
+		return nil
+	}
+	entries := make([]SidebarEntry, 0, len(roots))
+	seen := make(map[string]struct{}, len(roots))
+	for _, root := range roots {
+		clean := platform.CleanPath(root.Path)
+		if clean == "" || !filepath.IsAbs(clean) {
+			continue
+		}
+		key := bookmarkPathKey(clean)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+
+		customLabel := ""
+		if base := filepath.Base(clean); base != "" && base != "." && base != string(filepath.Separator) && !strings.EqualFold(base, "OneDrive") {
+			customLabel = base
+		}
+		entries = append(entries, SidebarEntry{
+			ID:          "onedrive:" + key,
+			Path:        clean,
+			LabelKey:    i18n.OneDrive,
+			CustomLabel: customLabel,
+			Icon:        icons.Cloud,
+			Group:       GroupQuickAccess,
+		})
+	}
+	return entries
+}
+
+// defaultQuickAccess 依据平台真实探测到的「已知文件夹」与 OneDrive 同步根构建快速访问：
+// 「最近打开」置顶第一位，主目录紧随其后，OneDrive 入口次之，其余仅在系统目录真实存在时出现，避免侧边栏出现点击即报错的死项。
 // 平台层返回的路径已兼容 macOS 目录名、Windows 已知文件夹重定向与 OneDrive 场景。
 // 该分组由系统探测与内置虚拟视图驱动、用户不可增删；用户自己挑选的目录属于「个人收藏」（Bookmarks）。
 func defaultQuickAccess(home string) []SidebarEntry {
@@ -84,6 +122,7 @@ func defaultQuickAccess(home string) []SidebarEntry {
 	entries := make([]SidebarEntry, 0, 2+len(folders))
 	entries = append(entries, SidebarEntry{ID: "recent", Path: platform.VirtualRecentPath, LabelKey: i18n.Recent, Icon: icons.Clock, Group: GroupQuickAccess})
 	entries = append(entries, SidebarEntry{ID: "home", Path: home, LabelKey: i18n.Home, Icon: icons.Home, Group: GroupQuickAccess})
+	entries = append(entries, oneDriveQuickAccessEntries()...)
 	for _, folder := range folders {
 		for _, mapping := range knownFolderQuickAccessList {
 			if mapping.id != folder.ID {
