@@ -54,7 +54,8 @@ func TestRecentSidebarAndViewUI(t *testing.T) {
 		t.Fatalf("recent tab tooltip must not expose internal protocol, got %q", tip)
 	}
 
-	// 2. 记录一条文件后，视图自动刷新并展示文件名、「打开时间」与「位置」列，且提供「清空最近打开」按钮
+	// 2. 记录一条文件后，视图自动刷新并展示文件名、「打开时间」与「位置」列；
+	// 面包屑行内不再渲染「清空最近打开」按钮，清空入口仅保留在空白区右键菜单。
 	state.RecordRecentFile(doc)
 	state.WaitAllAsync()
 	tt.Frame()
@@ -71,17 +72,25 @@ func TestRecentSidebarAndViewUI(t *testing.T) {
 	if !tt.HasText(filepath.Join("~", "notes")) {
 		t.Fatalf("expected folded parent location ~/notes visible, texts=%v", tt.Texts())
 	}
-
-	// 3. 点击面包屑右侧「清空最近打开」按钮应清空并回到空态
 	clearLabel := i18n.T(i18n.LangZH, i18n.MenuClearRecent)
-	if err := tt.Click(clearLabel); err != nil {
-		t.Fatalf("click clear button %q: %v", clearLabel, err)
+	if tt.HasText(clearLabel) {
+		t.Fatalf("expected no inline clear recent button in toolbar, texts=%v", tt.Texts())
+	}
+
+	// 3. 空白区右键菜单选择「清空最近打开」应清空并回到空态
+	tt.RightClickAt(760, 620)
+	tt.Frame()
+	if !menuContains(tt.Menu(), clearLabel) {
+		t.Fatalf("expected background menu item %q, menu=%v", clearLabel, tt.Menu())
+	}
+	if err := tt.ChooseMenuItem(clearLabel); err != nil {
+		t.Fatalf("choose clear recent from background menu: %v", err)
 	}
 	state.WaitAllAsync()
 	tt.Frame()
 
 	if state.RecentCount() != 0 {
-		t.Fatalf("expected 0 recent items after clicking clear, got %d", state.RecentCount())
+		t.Fatalf("expected 0 recent items after clearing from context menu, got %d", state.RecentCount())
 	}
 	if !tt.HasText(i18n.T(i18n.LangZH, i18n.EmptyRecentDir)) {
 		t.Fatalf("expected empty placeholder after clearing recent")

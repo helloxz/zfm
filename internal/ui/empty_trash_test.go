@@ -61,7 +61,7 @@ func TestEmptyTrashButtonConfirmAndContextMenu(t *testing.T) {
 		t.Fatalf("expected empty trash button hidden outside trash, texts=%v", tt.Texts())
 	}
 
-	// 打开回收站：非空时面包屑行内显示清空按钮。
+	// 打开回收站：面包屑行内不再渲染清空按钮，清空入口仅在空白区右键菜单中。
 	if err := tt.Click(i18n.T(i18n.LangZH, i18n.Trash)); err != nil {
 		t.Fatalf("click sidebar trash: %v", err)
 	}
@@ -70,8 +70,11 @@ func TestEmptyTrashButtonConfirmAndContextMenu(t *testing.T) {
 	if !state.ActivePane().IsTrash() {
 		t.Fatalf("expected active pane in trash, got %q", state.ActivePane().Path)
 	}
-	if !tt.HasText(label) {
-		t.Fatalf("expected empty trash button %q in trash view, texts=%v", label, tt.Texts())
+	if !state.CanEmptyTrash() {
+		t.Fatalf("expected non-empty trash to remain clearable via context menu")
+	}
+	if tt.HasText(label) {
+		t.Fatalf("expected no inline empty trash button in toolbar, texts=%v", tt.Texts())
 	}
 
 	// 条目右键菜单不提供清空废纸篓，避免误触。
@@ -122,13 +125,15 @@ func TestEmptyTrashButtonConfirmAndContextMenu(t *testing.T) {
 		}
 	}
 
-	// 点击面包屑行内按钮打开确认框，再点红色主按钮执行清空。
-	if err := tt.Click(label); err != nil {
-		t.Fatalf("click toolbar empty trash button: %v", err)
+	// 再次通过空白区右键菜单打开确认框，再点红色主按钮执行清空。
+	tt.RightClickAt(760, 620)
+	tt.Frame()
+	if err := tt.ChooseMenuItem(label); err != nil {
+		t.Fatalf("choose empty trash from background menu: %v", err)
 	}
 	tt.Frame()
 	if !state.EmptyTrashConfirmOpen {
-		t.Fatalf("expected confirm modal open from toolbar button")
+		t.Fatalf("expected confirm modal open from background menu")
 	}
 	if err := tt.Click(i18n.T(i18n.LangZH, i18n.EmptyTrashConfirmOK)); err != nil {
 		t.Fatalf("click confirm empty trash: %v", err)
@@ -148,7 +153,7 @@ func TestEmptyTrashButtonConfirmAndContextMenu(t *testing.T) {
 		t.Fatalf("expected trash dir emptied, entries=%d err=%v", len(entries), err)
 	}
 	if tt.HasText(label) {
-		t.Fatalf("expected empty trash button hidden after trash emptied, texts=%v", tt.Texts())
+		t.Fatalf("expected empty trash label absent from rendered view, texts=%v", tt.Texts())
 	}
 	if !tt.HasText(i18n.T(i18n.LangZH, i18n.EmptyTrashDir)) {
 		t.Fatalf("expected empty trash placeholder, texts=%v", tt.Texts())
